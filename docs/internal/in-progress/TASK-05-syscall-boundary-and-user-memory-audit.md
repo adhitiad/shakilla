@@ -1,7 +1,7 @@
 # TASK-05 — Syscall Boundary and User-Memory Safety Audit
 
 - Priority: P1
-- Status: In progress
+- Status: Not started
 - Audit: A-05
 - Depends on: none
 

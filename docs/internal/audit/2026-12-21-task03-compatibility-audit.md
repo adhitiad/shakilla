@@ -174,6 +174,24 @@ re-verification (lint, clippy, BIOS + UEFI) re-ran on the iteration tree
 before the second push; results are recorded in the task file evidence
 section.
 
+**Branch-hygiene incident and revert (same day).** The review-iteration
+commit `e11b802` was created with `git add -A` in a shared working tree and
+swept in incomplete TASK-05 work-in-progress from a concurrent session: the
+`Outcome::Frame` enum variant without its dispatch match arm (CI compile
+error E0004 on the PR merge ref), the unused `user::read_wstr` helper, and
+TASK-05 status markers. With the TASK-05 session paused (owner decision), a
+follow-up commit restored `kernel/src/syscalls/{mod,user}.rs`,
+`kernel/src/syscalls/exceptions.rs`, `docs/internal/in-progress/README.md`
+and the TASK-05 task file to their TASK-03-scoped state; the swept WIP is
+preserved in the `e11b802` history plus the patch
+`E:\opencode\tmp\task05-wip-uncommitted-2209.patch` for that session to
+re-apply on its own branch. The reverted tree re-verified green end to end
+before the third push: lint exit 0 (110 files), clippy kernel / pe+abi /
+ntdll+kernel32 exit 0, BIOS and UEFI all 20 markers incl. `CONFORM_ALL_OK`
+(117 checks), QEMU exit 33 (`E:\opencode\tmp\task03-iter3-*.log`). Lesson
+recorded for the workflow: commit with explicit paths in shared working
+trees, never `git add -A` while other sessions are active.
+
 ## Conformance suite (executable evidence)
 
 `userland/samples/conformance.h` + `conformance.c` + `conformance_fs.c`,
