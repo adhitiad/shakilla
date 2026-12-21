@@ -338,9 +338,16 @@ Before ring 3 the kernel maps and fills:
   `"C:\\Shakilla\\Apps\\hello.exe"`.
 - UTF-16 strings (NUL-terminated) in the arena `0x6000_3000..0x6000_5000`.
 
-The process runs with PID 1 and TID 1. There is exactly one process and one
-thread; there is no scheduler or context switching. FPU/SSE state is not saved
-or restored because only one thread exists and kernel code does not use SSE.
+The baseline smoke-test boot starts with process PID 1 and its initial
+thread TID 1. The kernel also contains thread-creation and scheduler paths for
+additional user threads; the scheduler currently switches cooperatively or at
+syscall boundaries and does not yet provide timer preemption during arbitrary
+user-mode execution. The documented QEMU test configuration uses one virtual
+CPU, so it is not evidence of SMP support. FPU/SSE state is not yet saved and
+restored per thread; correct architectural-state handling is tracked in
+[TASK-16](../internal/in-progress/TASK-16-cpu-feature-cache-simd-multicore-acceleration.md),
+while preemptive and multi-core scheduling are tracked in
+[TASK-13](../internal/in-progress/TASK-13-preemptive-scheduler-and-smp-foundation.md).
 
 ## Build pipeline (`xtask`)
 
