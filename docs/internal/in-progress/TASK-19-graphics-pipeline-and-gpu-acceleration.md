@@ -1,0 +1,64 @@
+# TASK-19 — Graphics Pipeline and GPU Acceleration
+
+- Priority: P2
+- Status: Not started
+- Depends on: TASK-14, TASK-15, TASK-17
+
+## Objective
+
+Establish a testable display and graphics architecture, beginning with a correct software-rendering path and progressing to a selected virtual or physical GPU. Separate display output, composition, rendering APIs and hardware acceleration so each capability can be measured and reported accurately.
+
+## Current baseline and gap
+
+The documented baseline includes a bootloader framebuffer and VGA text console, plus a UVC preview rendered as a VGA text-mode colour mosaic. This is not a general desktop compositor, accelerated 2D/3D renderer or GPU compute runtime. TASK-15 owns the display/GPU driver framework and selected device support; this task owns the graphics pipeline above that driver interface.
+
+## Scope
+
+### Display and rendering architecture
+- Define display-device discovery, framebuffer metadata, pixel formats, stride, modes, ownership and safe mapping.
+- Define a display backend contract with explicit capabilities such as framebuffer presentation, page flipping, vertical synchronization and hardware cursor; do not expose unsupported features.
+- Build a basic software renderer/compositor first, with surfaces, clipping, damage regions, composition order and bounded memory use.
+- Define a frame lifecycle and presentation queue with measurable frame-time and dropped-frame behavior.
+- Keep display/input/window-management policy modular; a complete desktop shell is not required for the first graphics milestone.
+
+### GPU acceleration
+- Select one emulator-friendly target (for example virtio-gpu) after TASK-15's device lifecycle, interrupt, memory mapping and DMA contracts are ready.
+- Define command submission, fences/synchronization, buffer allocation/lifetime, mapping, reset and device-loss recovery for the chosen GPU.
+- Validate command buffers and all user-provided offsets, lengths and resource handles before device submission.
+- Implement accelerated 2D operations before considering 3D APIs; introduce 3D only with a specific API and device target.
+- Keep a reliable software-rendering fallback and avoid treating framebuffer access as proof of GPU acceleration.
+
+### Validation and performance
+- Add deterministic image/surface tests for clipping, blending, pixel formats, stride, bounds, resize and damage tracking.
+- Measure frame time, p50/p95 latency, dropped frames, composition cost, memory bandwidth and CPU utilization through TASK-17.
+- Test on a named QEMU virtual GPU profile first, then list physical devices individually with driver/firmware/feature evidence.
+- Keep GPU capability reporting separate from CPU SIMD support in TASK-16.
+
+## Checklist
+
+- [ ] Document display, surface, buffer and presentation contracts.
+- [ ] Establish a framebuffer software-rendering path with bounds and pixel-format tests.
+- [ ] Implement a basic compositor with clipping, damage tracking and bounded allocation.
+- [ ] Add reproducible off-screen rendering tests independent of physical display output.
+- [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
+- [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
+- [ ] Add command/resource validation and malformed-input tests before hardware submission.
+- [ ] Add accelerated 2D path only after the software reference path is stable.
+- [ ] Keep software fallback behavior covered by tests.
+- [ ] Measure frame-time distributions and CPU/GPU utilization where available.
+- [ ] Document QEMU and named physical GPU support separately; update public claims only with end-to-end evidence.
+
+## Acceptance criteria
+
+- Software rendering/composition produces deterministic output for the documented formats and operations.
+- The compositor handles bounds, clipping, resizing and resource exhaustion without corrupting kernel memory.
+- At least one selected virtual GPU target reaches a repeatable, tested acceleration milestone before any GPU-acceleration claim is made.
+- Device loss, malformed command/resource input and software fallback are tested for the implemented scope.
+- Performance claims identify device, driver, workload, resolution and measurement method.
+
+## Out of scope
+
+- Universal GPU support or binary Windows graphics-driver compatibility.
+- Claiming DirectX, Vulkan, OpenGL or WDDM compatibility without a separately scoped implementation and conformance suite.
+- Treating CPU SIMD, a boot framebuffer or VGA text output as GPU acceleration.
+- GPU general-purpose compute; that requires a separately defined device compute API/runtime after the graphics/device foundation is proven.
