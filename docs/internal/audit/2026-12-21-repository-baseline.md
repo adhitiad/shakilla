@@ -32,6 +32,7 @@ The immediate blocker is verification: the latest inspected CI run reported succ
 - Impact: contributors and coding agents are directed to non-existent project guidance; roadmap and task state are fragmented.
 - Action: add a canonical internal index and roadmap, repair links, and define status transitions.
 - Task: [TASK-02](../in-progress/TASK-02-internal-documentation-integrity.md).
+- Resolution (2026-12-21, branch `main` at commit `89512f2` plus the TASK-02 documentation change): `docs/internal/README.md` and `docs/internal/roadmap.md` now exist and are linked from the repository root; the task lifecycle and evidence policy are defined in `docs/internal/README.md`; stale `pe/`, `userland/ntdll`, `userland/kernel32` and `xtask/src/qemu.rs` references were repaired across README, AGENTS.md, public docs, subsystem notes, agent skills and CONTRIBUTING. BIOS/UEFI verification run behind the repair and its findings: [task02-documentation-verification.md](2026-12-21-task02-documentation-verification.md).
 
 ### A-03 — Compatibility scope is narrow and must remain explicitly bounded
 - Severity: P1
@@ -112,6 +113,7 @@ The immediate blocker is verification: the latest inspected CI run reported succ
 - Impact: contributors cannot reliably tell implemented, tested, partial, planned, and broken features apart.
 - Action: define status vocabulary and require evidence links for every “working” claim; keep public and internal docs synchronized.
 - Task: [TASK-12](../in-progress/TASK-12-project-status-and-evidence-dashboard.md).
+- Partial progress (2026-12-21, TASK-02): the documentation drift listed here was repaired and `docs/public/api-reference.md` now distinguishes Working / Partial / "Implemented (untested)" with the verification contract stated explicitly. The full evidence dashboard and per-row conformance audit remain [TASK-12](../in-progress/TASK-12-project-status-and-evidence-dashboard.md) and [TASK-03](../in-progress/TASK-03-windows-compatibility-contract.md).
 
 ## Recommended execution order
 

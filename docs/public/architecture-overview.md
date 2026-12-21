@@ -12,10 +12,10 @@ the current status.
 
 | Layer | Modules | Status |
 | --- | --- | --- |
-| 1. Standalone `no_std` kernel | `kernel/` (arch, memory, scheduler, syscalls) | Implemented: paging, frame allocator, kernel heap, cooperative/syscall-bound scheduler, spinlocks. Kernel synchronization objects (events, mutexes, waits) are partial. |
-| 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal. Forwarded exports, TLS directory, delay-load imports and API sets are not implemented. |
-| 3. NT/Win32 compatibility | `userland/ntdll`, `userland/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x0E`, console/files/thread/memory/TLS APIs. `kernelbase`, process objects, APCs, richer handle semantics and most Win32 surface are missing. |
-| 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind, TLS callbacks and full PEB coverage are missing. |
+| 1. Standalone `no_std` kernel | `kernel/` (arch, memory, scheduler, syscalls) | Implemented: paging, frame allocator, kernel heap, cooperative/syscall-bound scheduler, spinlocks. Synchronization covers events and thread/process waits; mutexes and richer object semantics are missing. |
+| 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal, TLS-callback invocation (`loader/tls.rs`, unverified — see the PE loader section). Forwarded exports, delay-load imports, bound imports and API sets are not implemented. |
+| 3. NT/Win32 compatibility | `crates/wincompat/ntdll`, `crates/wincompat/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x1C`, console/files/thread/memory/TLS/event/VEH/process APIs. `kernelbase`, APCs, richer handle semantics and most Win32 surface are missing. |
+| 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind and full PEB coverage are missing; TLS-callback invocation exists but no current test image carries a TLS directory, so it is unverified. |
 
 ## Boot flow
 
@@ -239,7 +239,7 @@ with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 
 ### Syscall table
 
-| SSN | Name | Arguments | Milestone 0 behavior |
+| SSN | Name | Arguments | Behavior |
 | --- | --- | --- | --- |
 | `0x00` | `NtTerminateProcess` | `(ProcessHandle, ExitStatus)` | Only `CURRENT_PROCESS` (`usize::MAX`). Status 0 prints `USER_EXIT_OK` and exits QEMU with `0x10` (host code 33); nonzero prints `USER_EXIT_FAILURE` and exits with `0x11` (host code 35). |
 | `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Accepts `HANDLE_STDOUT` (`0x101`) and `HANDLE_STDERR` (`0x102`), max 16 MiB. Copies user buffer in 4 KiB chunks to COM1, then writes `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Event/APC/ByteOffset/Key ignored. |
@@ -259,9 +259,25 @@ with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 | `0x0F` | `NtCreateEvent` | `(EventHandle*, ManualReset, InitialState)` | Creates a process-local synchronization event. `kernel32.dll` exposes `CreateEventA`/`CreateEventW`. |
 | `0x10` | `NtSetEvent` | `(EventHandle)` | Signals the event and wakes every thread blocked on it; auto-reset events are consumed by the first waiter. |
 | `0x11` | `NtResetEvent` | `(EventHandle)` | Clears the event state. |
+| `0x12` | `NtResumeThread` | `(ThreadHandle)` | Moves a `Suspended` thread to `Ready`; returns the previous suspend count (`0` or `1`). Non-thread handles return `STATUS_INVALID_HANDLE`. Exercised by the test sample (`RESUME_THREAD_OK`). |
+| `0x13` | `NtWaitForMultipleObjects` | `(Handles*, Count, WaitAll, TimeoutPtr)` | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise for any one. Returns `WAIT_OBJECT_0 + index` of the first satisfied handle (or `WAIT_OBJECT_0` when `WaitAll`); timeouts use PIT ticks. Not verified end-to-end: the sample's `WAIT_MULTI_OK` marker does not appear in the serial log. |
+| `0x14` | `NtAddVectoredExceptionHandler` | `(First, Handler)` | Registers a vectored exception handler and returns the handler address as the handle value. Not exercised by the automated test suite. |
+| `0x15` | `NtRemoveVectoredExceptionHandler` | `(Handler)` | Removes a previously registered vectored exception handler. Not exercised by the automated test suite. |
+| `0x16` | `NtExceptionComplete` | `(Disposition)` | Called by the VEH trampoline after a handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes the faulting instruction, `EXCEPTION_CONTINUE_SEARCH` tries the next handler. Not exercised by the automated test suite. |
+| `0x17` | `NtCreateProcess` | `(ProcessHandle*, ImagePath, Flags, ProcessId*, ThreadHandle*)` | Loads a PE from the initramfs into a new address space and creates its main thread in Ready or Suspended state; the MVP ignores `ImagePath` and always loads `Apps/child.exe`. Only `CREATE_SUSPENDED` is accepted. Not exercised by the current test sample. |
+| `0x18` | `NtTerminateProcessEx` | `(ProcessHandle, ExitStatus)` | Terminates a process by handle; terminating the current process switches to another runnable process. The kernel dispatches this SSN, but `ntdll.dll` exports no syscall stub for it, so it is unreachable from user mode. |
+| `0x19` | `NtQueryDirectoryFile` | `(FileHandle, ..., Buffer, Length, FileInformationClass, ...)` | Enumerates the files of the per-process writable in-memory filesystem; only `FileNamesInformation` (class 9) and writable file handles are supported. Not exercised by the automated test suite. |
+| `0x1A` | `NtCreateKey` | `(KeyHandle*, Access, ObjectAttributes, ...)` | Creates or opens a key in the per-process in-memory registry. Not exercised by the automated test suite. |
+| `0x1B` | `NtSetValueKey` | `(KeyHandle, ValueName, ..., Data, DataLength)` | Writes a UTF-16 value into an in-memory registry key. Not exercised by the automated test suite. |
+| `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ...)` | Reads a value back from an in-memory registry key. Not exercised by the automated test suite. |
+
+The registry syscalls share one flat, per-process store: case-insensitive
+normalized UTF-16 paths mapping to UTF-16 values, bounded to 1024 keys and 256
+UTF-16 units per path/value. There is no persistence and no Win32 wrapper.
 
 `crates/abi/src/lib.rs` holds the SSNs, NTSTATUS values, handle constants and
-shared structures; `ntdll.dll` exports one naked syscall stub per entry.
+shared structures; `ntdll.dll` exports a naked syscall stub for every SSN
+except `NtTerminateProcessEx` (`0x18`).
 
 ## Scheduler and threads (`sched/`)
 
@@ -314,7 +330,13 @@ shared structures; `ntdll.dll` exports one naked syscall stub per entry.
   image pages can still be fixed up before user mode starts.
 - Load order is fixed in `process.rs`: `ntdll.dll`, `kernel32.dll`, then
   `Apps/hello.exe`. There is no on-demand DLL loading, no API sets, no KnownDLLs,
-  no TLS callbacks, no SEH/unwind registration, no resources or manifests.
+  no SEH/unwind registration, no resources or manifests.
+- TLS callbacks: `loader/tls.rs` collects the callback arrays from the TLS
+  directories of all loaded modules and chains them before the entry point
+  (invoked from `process.rs`). None of the current test images carries a TLS
+  directory — MinGW does not emit one for `-nostdlib` executables, verified
+  with `llvm-readobj` (`TLSTableRVA: 0x0` in `hello.exe`) — so this path is
+  implemented but not verified end-to-end.
 - Native `ntdll.dll` and `kernel32.dll` are built at their preferred bases
   (`0x180000000`, `0x180200000`); `hello.exe` links at `0x140000000` with no
   relocation table, so all three load at their preferred bases in milestone 0.
@@ -355,27 +377,36 @@ while preemptive and multi-core scheduling are tracked in
 
 `cargo run -p xtask -- build` performs:
 
-1. `cargo build --manifest-path userland/Cargo.toml --target x86_64-pc-windows-msvc --release --target-dir target/userland`
-   producing `ntdll.dll` and `kernel32.dll` (Rust `no_std` cdylibs; `ntdll`
-   performs the actual syscall instructions, `kernel32` imports it with
-   `raw-dylib`; crate builds pass `/BASE` via their `build.rs`).
+1. `cargo build -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
+   --release --target-dir target/userland` producing `ntdll.dll` and
+   `kernel32.dll` from the workspace members `crates/wincompat/ntdll` and
+   `crates/wincompat/kernel32` (Rust `no_std` cdylibs; `ntdll` performs the
+   actual syscall instructions, `kernel32` imports it with `raw-dylib`; crate
+   builds pass `/BASE` via their `build.rs`).
 2. `dlltool` generates `target/userland/samples/libkernel32.a` from
-   `userland/kernel32/kernel32.def`; MinGW `gcc` compiles
-   `userland/samples/hello.c` into `hello.exe` with `--subsystem,console`,
-   `--entry,entry`, `--image-base,0x140000000`, `--dynamicbase`, `-nostdlib`.
-3. `xtask` writes `target/initramfs.img` with `SHAKFS01`, three entries.
+   `crates/wincompat/kernel32/kernel32.def`; MinGW `gcc` compiles
+   `userland/samples/hello.c` into `hello.exe` (`--image-base,0x140000000`)
+   and `userland/samples/child.c` into `child.exe`
+   (`--image-base,0x150000000`), both with `--subsystem,console`,
+   `--entry,entry`, `--dynamicbase`, `-nostdlib`.
+3. `xtask` writes `target/initramfs.img` with `SHAKFS01` and five entries:
+   `System32/ntdll.dll`, `System32/kernel32.dll`, `Apps/hello.exe`,
+   `Apps/child.exe` and `Data/sample.txt`.
 4. `cargo build -p shakilla-kernel --target x86_64-unknown-none` embeds the
    archive via `kernel/build.rs`.
 5. `bootloader` creates `target/images/debug/shakilla-bios.img` and
    `shakilla-uefi.img`.
 
-The QEMU runner (`xtask/src/qemu.rs`) executes
+The QEMU runner (`xtask/src/qemu/mod.rs`, with `native.rs`, `wsl.rs` and
+`stdin.rs`) executes
 `qemu-system-x86_64 -m 256M -smp 1 -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04`
-with `-display none` and file-backed serial for tests. If no native QEMU is
+with `-display none`, COM1 serial to a log file and COM2 attached as the
+`charstdin` TCP chardev socket on both execution paths. If no native QEMU is
 found, it writes a bash script under `target/`, translates paths to
 `/mnt/<drive>/...`, copies the image to `/tmp/shakilla-boot.img` inside WSL
 (direct boot from drvfs failed) and runs QEMU there; the serial log and QEMU
-exit code are echoed back through the WSL stdout.
+exit code are echoed back through the WSL stdout. Both paths leave
+`target/serial.log` and `target/qemu-stderr.log` behind as failure artifacts.
 
 Kernel dependencies: `bootloader_api` (boot ABI/BootInfo), `linked_list_allocator`
 (heap), `spin` (locks), `shakilla-abi` (shared syscall constants/structs).

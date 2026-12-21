@@ -39,15 +39,16 @@ editing code:
 | Path | Purpose |
 | --- | --- |
 | `kernel/` | Freestanding `no_std` x86_64 kernel (boot, memory, arch, PE loader, syscalls) |
-| `userland/` | Windows-personality DLLs built as real PE files (`ntdll`, `kernel32`) + sample `.exe`s |
 | `crates/abi/` | Shared syscall numbers, status codes and structures |
+| `crates/pe/` | Allocation-free PE32/PE32+ parser crate used by the kernel loader |
+| `crates/wincompat/` | User-mode PE DLLs built as real PE files: `ntdll` (syscall stubs) and `kernel32` (Win32 wrappers) |
+| `userland/` | C sample programs compiled by xtask into the initramfs (`hello.exe`, `child.exe`) |
 | `xtask/` | Build orchestration: userland, initramfs, kernel, disk image, QEMU run/test |
 | `docs/public/` | Public docs: getting started, architecture overview, API reference |
 | `docs/internal/` | Internal docs: ADRs, roadmap, subsystem notes, debugging, release checklist, task workflow |
 | `CONTRIBUTING.md` | Contribution guide, toolchain and PR flow |
 | `CHANGELOG.md` | Release notes |
 | `.agents/` | Rules and reusable skills for agents |
-| `pe/` | Allocation-free PE32/PE32+ parser crate used by the kernel loader |
 | `opencode.json` | OpenCode project config (loads `.agents/rules/*.md` instructions and `.agents/skills` skills) |
 
 ## Commands

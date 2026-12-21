@@ -14,7 +14,7 @@ the SSN on entry and the NTSTATUS on return. `ntdll.dll` is the only caller.
 1. **ABI** — `crates/abi/src/lib.rs`
    - Add `pub const SSN_NT_<NAME>: u32 = ...;` (next free number, never reuse).
    - Add shared structs/constants if needed (`#[repr(C)]`).
-2. **ntdll** — `userland/ntdll/src/lib.rs`
+2. **ntdll** — `crates/wincompat/ntdll/src/lib.rs`
    - `syscall_stub!(Nt<Name>, shakilla_abi::SSN_NT_<NAME>);`
 3. **Kernel handler** — `kernel/src/syscalls/` (keep every file < 500 lines)
    - Implement `pub fn nt_<name>(ctx: &mut SyscallContext) -> i32` (or a typed helper).

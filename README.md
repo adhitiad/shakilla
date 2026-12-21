@@ -38,7 +38,8 @@ success trace. They are not, by themselves, proof that the latest CI run passed.
 2. The kernel initializes COM1 serial console, GDT/TSS, IDT, 8259 PIC, PIT,
    physical frame allocator, kernel heap, syscall MSRs and SSE.
 3. The embedded initramfs (`SHAKFS01`) provides `System32/ntdll.dll`,
-   `System32/kernel32.dll` and `Apps/hello.exe`.
+   `System32/kernel32.dll`, `Apps/hello.exe`, `Apps/child.exe` and
+   `Data/sample.txt`.
 4. The PE loader maps the images, applies base relocations and resolves imports
    by name/ordinal.
 5. The kernel builds TEB/PEB/process parameters, switches to the process page
@@ -47,7 +48,8 @@ success trace. They are not, by themselves, proof that the latest CI run passed.
    kernel syscall, allocates/frees memory, queries the performance counter,
    checks PID/TID and exits with `ExitProcess(0)`.
 
-The expected serial markers for the baseline scenario are:
+The serial markers the `test` command requires (exactly the entries of
+`REQUIRED_MARKERS`) are:
 
 ```
 KERNEL_OK
@@ -57,9 +59,22 @@ VALLOC_OK
 VFREE_OK
 QPC_OK
 IDS_OK
+THREAD_OK
+THREAD_WAIT_OK
+FS_READ_OK
+EVENT_OK
+RESUME_THREAD_OK
+TLS_OK
 USER_EXIT_OK
+UVC_SELFTEST_OK
+UVC_NEGOTIATE_OK
+UVC_CONSUMER_OK
+UVC_MJPEG_OK
 [xtask] QEMU exit code: 33
 ```
+
+The stdin scenario additionally prints `STDIN_READY` before the injected byte
+and `STDIN_OK` after it; a `STDIN_FAIL` marker fails the run.
 
 Only a small subset of Windows is implemented so far. See
 [docs/public/api-reference.md](docs/public/api-reference.md) for the exact API
@@ -71,14 +86,16 @@ planned; nothing on the roadmap should be assumed to work yet.
 | Path | Purpose |
 | --- | --- |
 | `kernel/` | Freestanding `no_std` x86_64 kernel: boot, arch, memory, initramfs, PE loader, Windows environment, syscalls |
-| `userland/` | Windows-personality user-mode DLLs (`ntdll`, `kernel32`), shared ABI crate, C sample programs |
+| `crates/abi/` | Shared syscall numbers, NTSTATUS codes, handle constants and structures |
+| `crates/pe/` | Allocation-free PE32/PE32+ header parser used by the kernel loader |
+| `crates/wincompat/` | User-mode PE DLLs: `ntdll` (syscall stubs) and `kernel32` (Win32 wrappers) |
+| `userland/` | C sample programs (`hello.c`, `child.c`) compiled by xtask into the initramfs |
 | `xtask/` | Build, lint, initramfs packing, disk image creation and QEMU runner |
 | `docs/public/` | Public docs: getting started, architecture overview, API reference |
 | `docs/internal/` | Internal docs: ADRs, roadmap, subsystem notes, debugging, release checklist, task workflow |
 | `CONTRIBUTING.md` | Contribution guide, toolchain and PR flow |
 | `CHANGELOG.md` | Release notes |
 | `.agents/` | Rules and reusable skills for agents working in this repository |
-| `pe/` | Allocation-free PE32/PE32+ header parser used by the kernel loader |
 | `opencode.json` | OpenCode project config: loads `.agents/rules/*.md` as instructions and `.agents/skills` as skills |
 
 ## Prerequisites

@@ -2,7 +2,10 @@
 
 This document plans the move from the current layout to the requested
 `crates/` workspace. Steps 1-3 (workspace members, `pe/` → `crates/pe/`,
-`userland/abi/` → `crates/abi/`) are completed; remaining steps are planned.
+`userland/abi/` → `crates/abi/`) are completed; step 4 is partially done —
+the `ntdll` and `kernel32` sources now live under
+`crates/wincompat/{ntdll,kernel32}`, while `kernel/src/loader/` and
+`kernel/src/syscalls/` remain in the kernel crate; steps 5-6 are planned.
 
 ## Target layout
 

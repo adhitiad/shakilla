@@ -2,7 +2,9 @@
 
 This matrix is deliberately conservative: an API is "Working" only if it was
 exercised from ring 3 in the QEMU test suite, or directly corresponds to a
-working kernel path. Anything untested or stubbed is marked as such.
+working kernel path. "Implemented (untested)" means the kernel handler and
+`ntdll` stub exist but the automated test suite does not exercise them.
+Anything untested or stubbed is marked as such.
 
 ## User-mode DLLs
 
@@ -38,16 +40,24 @@ call `ntdll.dll`; only `ntdll.dll` executes `syscall`.
 | `NtCreateEvent` | Working | Process-local event object; `ManualReset` and `InitialState` are 0/1. |
 | `NtSetEvent` | Working | Signals the event and wakes waiters; auto-reset events are consumed. |
 | `NtResetEvent` | Working | Clears the event. |
-| `NtResumeThread` | Working | Moves a `CREATE_SUSPENDED` thread from `Suspended` to `Ready`; returns the previous suspend count (0 or 1). |
-| `NtWaitForMultipleObjects` | Partial | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise any one. Timeouts use PIT ticks. |
-| `NtCreateProcess` | Working | Shakilla-specific process creation; loads a PE from initramfs into a new address space and creates its main thread. MVP: hardcodes `Apps/child.exe`. |
-| `NtTerminateProcessEx` | Working | Terminates a process by handle; if terminating the current process, switches to another runnable process. |
-| `NtAddVectoredExceptionHandler` | Working | Registers a vectored exception handler; invoked on user-mode exceptions. |
-| `NtRemoveVectoredExceptionHandler` | Working | Removes a previously registered vectored exception handler. |
-| `NtExceptionComplete` | Working | Called by VEH trampoline after handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes, `EXCEPTION_CONTINUE_SEARCH` tries next handler. |
+| `NtResumeThread` | Working | Moves a `CREATE_SUSPENDED` thread from `Suspended` to `Ready`; returns the previous suspend count (0 or 1). Exercised by `RESUME_THREAD_OK`. |
+| `NtWaitForMultipleObjects` | Implemented (untested) | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise any one. Timeouts use PIT ticks. Not verified end-to-end: the sample's `WAIT_MULTI_OK` marker does not appear in the serial log of either firmware. |
+| `NtCreateProcess` | Implemented (untested) | Shakilla-specific process creation; loads a PE from initramfs into a new address space and creates its main thread. MVP: hardcodes `Apps/child.exe`. The current test sample never spawns a child process. |
+| `NtAddVectoredExceptionHandler` | Implemented (untested) | Registers a vectored exception handler; invoked on user-mode exceptions. Not exercised by the automated test suite. |
+| `NtRemoveVectoredExceptionHandler` | Implemented (untested) | Removes a previously registered vectored exception handler. Not exercised by the automated test suite. |
+| `NtExceptionComplete` | Implemented (untested) | Called by VEH trampoline after handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes, `EXCEPTION_CONTINUE_SEARCH` tries next handler. Not exercised by the automated test suite. |
+| `NtQueryDirectoryFile` | Implemented (untested) | Enumerates the files of the per-process writable in-memory filesystem; `FileNamesInformation` (class 9) only. No Win32 wrapper. |
+| `NtCreateKey` | Implemented (untested) | Creates or opens a key in the per-process in-memory registry. No Win32 wrapper. |
+| `NtSetValueKey` | Implemented (untested) | Writes a UTF-16 value into an in-memory registry key. No Win32 wrapper. |
+| `NtQueryValueKey` | Implemented (untested) | Reads a value back from an in-memory registry key. No Win32 wrapper. |
 | `RtlExitUserProcess` | Working | Calls `NtTerminateProcess(CURRENT_PROCESS, status)` and spins if it ever returns. |
 | `RtlUserThreadStart` | Working | Thread exit trampoline: forwards the thread function's `EAX` result to `NtExitThread`. |
 | `RtlUserThreadStartThunk` | Working | Thread entry trampoline: moves the parameter from `R10` into `RCX` and jumps to the start address in `R8`. |
+
+SSN `0x18` (`NtTerminateProcessEx`) is dispatched by the kernel but has no
+`ntdll.dll` syscall stub, so user mode cannot reach it. The registry and
+directory syscalls above have no `kernel32.dll` wrapper and are not exercised
+by the automated test suite.
 
 ## `kernel32.dll` exports
 
@@ -70,7 +80,7 @@ call `ntdll.dll`; only `ntdll.dll` executes `syscall`.
 | `WriteFile` | Partial | Works for console handles obtained from `GetStdHandle`; writes to COM1, stores bytes written, sets last error. No files, pipes or other handles. |
 | `WriteConsoleA` | Partial | Forwards to `WriteFile` for console handles; ANSI only, ignores console modes. |
 | `CreateThread` | Working | Wraps `NtCreateThread`; only flags `0` or `CREATE_SUSPENDED` are accepted. Suspended threads can be resumed with `ResumeThread`. |
-| `CreateProcessA` | Working | MVP: wraps `NtCreateProcess`; always loads `Apps/child.exe`. |
+| `CreateProcessA` | Implemented (untested) | MVP: wraps `NtCreateProcess`; always loads `Apps/child.exe`. The current test sample declares but never calls it; no child process is spawned in the test. |
 | `ExitThread` | Working | Wraps `NtExitThread`; never returns. |
 | `WaitForSingleObject` | Partial | Thread handles and `INFINITE`/finite timeouts; returns `WAIT_OBJECT_0`, `WAIT_TIMEOUT` or `WAIT_FAILED`. |
 | `SwitchToThread` | Working | Wraps `NtYieldExecution`. |
@@ -87,10 +97,11 @@ call `ntdll.dll`; only `ntdll.dll` executes `syscall`.
 | `SetEvent` | Working | Wraps `NtSetEvent`. |
 | `ResetEvent` | Working | Wraps `NtResetEvent`. |
 | `ResumeThread` | Working | Wraps `NtResumeThread`; returns previous suspend count (0 or 1) or `0xFFFFFFFF` on error. |
-| `WaitForMultipleObjects` | Working | Wraps `NtWaitForMultipleObjects`; returns `WAIT_OBJECT_0 + index`, `WAIT_TIMEOUT` or `WAIT_FAILED`. |
+| `WaitForMultipleObjects` | Implemented (untested) | Wraps `NtWaitForMultipleObjects`; returns `WAIT_OBJECT_0 + index`, `WAIT_TIMEOUT` or `WAIT_FAILED`. The test sample does not receive `WAIT_OBJECT_0` (`WAIT_MULTI_OK` does not appear in the serial log). |
 
 Unresolved NTSTATUS values are translated to Win32 error codes in
-`kernel32/src/lib.rs`; unknown statuses map to `317` (`ERROR_MR_MID_NOT_FOUND`).
+`crates/wincompat/kernel32/src/lib.rs`; unknown statuses map to `317`
+(`ERROR_MR_MID_NOT_FOUND`).
 
 ## Not implemented
 
@@ -99,13 +110,21 @@ with an unresolved import error:
 
 - `kernelbase.dll`, `advapi32.dll`, `user32.dll`, `gdi32.dll`, `shell32.dll`,
   `msvcrt.dll`, UCRT or any other Windows DLL.
-- Fibers, process/thread synchronization objects beyond thread-handle waits,
-  timers, APCs.
-- Writable files, directories, pipes, memory-mapped files, the Windows registry.
-- TLS callbacks and PE TLS directory, structured exception handling / unwind
-  beyond vectored handlers, DLL load notifications, resources, manifests, COM,
-  .NET.
-- Windows syscall table compatibility: Shakilla uses its own SSNs (`0x00..0x18`).
+- Fibers, process/thread synchronization objects beyond thread-handle waits and
+  events, timers, APCs.
+- Persistent (on-disk) writable files, real directories, pipes, memory-mapped
+  files and a persistent Windows registry. The kernel does contain a
+  per-process writable in-memory filesystem (`NtCreateFile` with
+  `CREATE_ALWAYS`/`OPEN_ALWAYS`/`GENERIC_WRITE`, plus `NtQueryDirectoryFile`)
+  and a per-process in-memory registry (`NtCreateKey`/`NtSetValueKey`/
+  `NtQueryValueKey`); neither is exercised by the automated test suite,
+  neither has a Win32 wrapper, and neither survives process exit.
+- Verified TLS-callback execution: the kernel parses TLS directories and chains
+  callbacks (`loader/tls.rs`), but no current test image carries a TLS
+  directory, so the path is unverified. Frame-based exception handling (SEH)
+  and stack unwinding are absent; only vectored handlers exist. DLL load
+  notifications, resources, manifests, COM and .NET are absent.
+- Windows syscall table compatibility: Shakilla uses its own SSNs (`0x00..0x1C`).
   Unmodified Windows `ntdll.dll` binaries are not a target yet; the provided
   `ntdll.dll` is Shakilla's own build.
 - GUI, networking, audio, drivers, power management, SMP.
@@ -130,7 +149,8 @@ with an unresolved import error:
 | Import resolution by name and ordinal | Supported against already loaded modules |
 | DLL lookup order | Previously loaded modules only, case-insensitive base name |
 | Forwarded exports | Rejected (`exports: forwarded exports are not supported`) |
-| Delay-load imports, bound imports, TLS directory, load config | Ignored / unsupported |
+| Delay-load imports, bound imports, load config | Ignored / unsupported |
+| TLS directory / callbacks | Parsed and invoked (`loader/tls.rs`); unverified — no test image carries a TLS directory |
 | Section protections | Executable from `0x2000_0000`, writable from `0x8000_0000`, NX otherwise; RWX sections allowed |
 
 ## Environment and process contract
@@ -147,13 +167,23 @@ with an unresolved import error:
 - `hello.exe` sample (built by xtask from `userland/samples/hello.c`) exercises
   `HELLO_PE_OK`, `CMDLINE_OK`, `VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`,
   `THREAD_OK`, `THREAD_WAIT_OK`, `FS_OPEN_OK`, `FS_READ_OK`, `EVENT_OK`,
-  `TLS_OK`, `USER_EXIT_OK`, plus kernel `KERNEL_OK` and QEMU exit code 33.
+  `TLS_OK`, `RESUME_THREAD_OK`, `STDIN_OK` and `USER_EXIT_OK`, plus kernel
+  `KERNEL_OK`, the UVC boot-selftest markers and QEMU exit code 33.
+  `Apps/child.exe` ships in the initramfs, but the current sample never spawns
+  it. The sample's dormant TLS callback (`TLS_CALLBACK_OK`) does not run
+  because the MinGW build produces no PE TLS directory.
 
 ## Verification
 
-`cargo run -p xtask -- test` requires `KERNEL_OK`, `HELLO_PE_OK`,
-`CMDLINE_OK`, `VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`, `THREAD_OK`,
-`THREAD_WAIT_OK`, `FS_OPEN_OK`, `FS_READ_OK`, `EVENT_OK`, `TLS_OK`, `USER_EXIT_OK`, no
-exception/failure marker, and QEMU exit code 33. The same contract passes with
-`--firmware uefi`. This is the only claim of working behavior; anything not
-covered by the code paths above is unimplemented.
+`cargo run -p xtask -- test` requires every marker in `REQUIRED_MARKERS`
+(`xtask/src/qemu/mod.rs`): `KERNEL_OK`, `HELLO_PE_OK`, `CMDLINE_OK`,
+`VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`, `THREAD_OK`, `THREAD_WAIT_OK`,
+`FS_READ_OK`, `EVENT_OK`, `RESUME_THREAD_OK`, `TLS_OK`, `USER_EXIT_OK`,
+`UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and `UVC_MJPEG_OK`;
+it rejects failure/exception markers (including `STDIN_FAIL`) and requires
+QEMU exit code 33. The stdin scenario additionally prints `STDIN_READY` before
+the injected byte and `STDIN_OK` after it. The same contract passes with
+`--firmware uefi`; both firmwares were verified locally at commit `89512f2`
+(WSL execution path). For a pushed commit, take the latest CI run as
+authoritative. This is the only claim of working behavior; anything not
+covered by the code paths above is unimplemented or unverified.
