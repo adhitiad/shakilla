@@ -96,3 +96,20 @@ Under Indonesia's Copyright Law (Law No. 28 of 2014), a rights transfer is gover
 **License activation:** **BLOCKED / NOT EFFECTIVE**.
 
 The three licensing documents remain drafts. The repository should not advertise the custom community license or commercial license as effective until the activation gates above are completed.
+
+
+## 9. Supplemental repository and dependency findings (2026-12-21)
+
+The follow-up review is recorded in:
+- [Source Code Ownership and Provenance Audit](2026-12-21-source-code-ownership-audit.md)
+- [Rust Dependency License Inventory](2026-12-21-rust-dependency-license-inventory.md)
+
+Key results at `main` HEAD `668285b903bbdf071317af424d00e059ed2dec9f`:
+- 146 tracked files: 75 Rust source files, 2 C samples, 49 Markdown files, 9 TOML files, and 11 other files.
+- 30 visible commit records all use GitHub author/committer login `adhitiad`; only `main` was listed as a branch; the inspected PR and release collections returned no entries.
+- A pattern scan of all 77 Rust/C source files found no SPDX/copyright headers, embedded license text, explicit copied/adapted-from marker, or source URL. This is not a similarity/originality test.
+- Root `Cargo.lock`: 88 package records, including 6 local workspace packages and 82 registry crates. Separate `userland/Cargo.lock`: 3 local package records and no registry crates.
+- 82 exact crate-version license metadata records are catalogued separately. Four package versions use legacy slash-form license metadata; `unicode-ident` includes an additional Unicode-3.0 condition; `r-efi` offers LGPL as one of several OR alternatives.
+- All eight inspected Cargo manifests omit `license` and `license-file`; current CI has no cargo-deny check.
+
+**Updated conclusion:** the repository-level inventory and published dependency-metadata review are completed. A legal chain-of-title determination for all source files is not complete: Git metadata does not prove authorship or economic-rights ownership, and the owner must still sign the file-level provenance declaration/schedule. The custom LICENSE, CLA, and Commercial License remain drafts and are not activated.
