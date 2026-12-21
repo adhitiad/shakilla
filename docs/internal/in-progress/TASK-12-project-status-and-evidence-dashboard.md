@@ -1,0 +1,31 @@
+# TASK-12 — Project Status and Evidence Dashboard
+
+- Priority: P2
+- Status: Not started
+- Audit: A-12
+- Depends on: TASK-02, TASK-03
+
+## Objective
+Make project status auditable across README, architecture docs, API matrix, roadmap, task index, and CI evidence.
+
+## Scope
+- Define status terms: Implemented, Tested, Partial, Stub, Unsupported, Planned, Failing.
+- Record last verified commit and test evidence for each major subsystem.
+- Distinguish source-code presence from initialized, exercised, and verified functionality.
+- Add a concise subsystem status table to the internal roadmap or a dedicated status page.
+- Add a review cadence to prevent stale claims.
+
+## Checklist
+- [ ] Agree status vocabulary and evidence format.
+- [ ] Inventory boot, memory, scheduler, syscall, PE, filesystem, input, USB, and userland.
+- [ ] Link every Tested status to a test, CI job, or reproducible command.
+- [ ] Mark currently failing or unverified subsystems accurately.
+- [ ] Synchronize README, architecture overview, API reference, and roadmap.
+- [ ] Add last-reviewed date and commit SHA to the status page.
+- [ ] Define when the next audit is required.
+
+## Acceptance criteria
+A contributor can determine what is implemented, tested, partial, unsupported, or failing without relying on undocumented assumptions.
+
+## Out of scope
+Implementing subsystem features as part of the reporting task.
