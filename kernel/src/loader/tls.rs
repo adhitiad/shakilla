@@ -14,10 +14,9 @@
 //! Each callback returns via RET to the next address on the stack.
 
 use crate::arch::syscall::SyscallFrame;
-use crate::loader::{self, LoadedModule};
+use crate::loader::LoadedModule;
 use crate::memory::paging::AddressSpace;
 use crate::syscalls::user;
-use shakilla_abi::*;
 use alloc::vec::Vec;
 
 const TLS_CALLBACK_STACK_SIZE: u64 = 0x1000;

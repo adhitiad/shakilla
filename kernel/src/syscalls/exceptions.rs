@@ -208,7 +208,7 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
                     // Re-use the exception info already on the user stack.
                     frame.rip = handler as u64;
                     frame.user_rsp = state.veh_stack_ptr;
-                    frame.rcx = state.veh_pointers_va as u64;
+                    frame.rcx = state.veh_pointers_va;
                     frame.rflags = 0x202;
                     state.exception_context = Some(saved);
                     // The live frame carries the next handler's entry state;
@@ -461,7 +461,7 @@ fn dispatch_user_exception_inner(
     // Set up tracking for VEH dispatch chain.
     state.current_veh_index = 0;
     state.veh_stack_ptr = new_rsp + RET_ADDR_OFF;
-    state.veh_pointers_va = ptr_va as u64;
+    state.veh_pointers_va = ptr_va;
 
     // Set up the frame to call the first VEH handler.
     let handler = state.veh_handlers[0].handler;
@@ -479,7 +479,7 @@ fn dispatch_user_exception_inner(
     //   RFLAGS = 0x202 (IF=1)
     frame.rip = handler as u64;
     frame.rsp = new_rsp + RET_ADDR_OFF;
-    frame.rcx = ptr_va as u64;
+    frame.rcx = ptr_va;
     frame.rflags = 0x202;
 
     true

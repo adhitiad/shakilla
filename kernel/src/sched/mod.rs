@@ -11,7 +11,7 @@
 
 use crate::arch::syscall::{set_next_user_gs, SyscallFrame};
 use crate::sched::thread::{ThreadState, WaitObject};
-use crate::syscalls::{handles as ht, Process, ProcessState};
+use crate::syscalls::{Process, ProcessState};
 use core::sync::atomic::Ordering;
 use shakilla_abi::STATUS_SUCCESS;
 
