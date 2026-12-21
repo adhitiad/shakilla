@@ -122,3 +122,7 @@ The schedule should list file path, classification, original author, creation pe
 **New Shakilla Community Source License / CLA / Commercial License:** **KEEP DRAFT — DO NOT ACTIVATE YET** until the owner declaration, file-level provenance schedule, third-party source archive notices, CLA process, and legal review are completed.
 
 A repository audit cannot replace legal advice or evidence from employers, clients, co-authors, third-party licensors, or the project owner.
+
+## 9. File-level source provenance register
+
+The 77 Rust/C source files are enumerated with their Git blob SHA, language, scan result, and required owner confirmation in [source-provenance-register.csv](source-provenance-register.csv). The register records the owner's self-authorship declaration as **not independently verified**; it does not convert that declaration into proof of ownership.
