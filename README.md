@@ -169,3 +169,5 @@ also permits platform-level viewing and forking under GitHub's Terms of Service.
 - [GitHub — Licensing a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)
 - [GitHub Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service)
 - [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0) (reference only; Shakilla's draft is a custom license and is not PolyForm Strict)
+
+The source ownership review and exact Rust dependency license inventory are documented in [the source-code ownership audit](docs/internal/audit/2026-12-21-source-code-ownership-audit.md) and [the dependency license inventory](docs/internal/audit/2026-12-21-rust-dependency-license-inventory.md). The reviews are repository-level evidence checks; they do not certify rights in every line of code. The proposed licenses remain inactive drafts.
