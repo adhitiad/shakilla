@@ -143,9 +143,11 @@ serial.
 firmware leftovers. IRQ1 pushes translated bytes into a 256-byte ring buffer.
 The US layout table covers letters, digits, punctuation, space, Enter and
 Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin blocks until
-the requested number of bytes is available. The automated QEMU test injects
-keys through the QEMU monitor; that injection path is still being debugged, so
-stdin is not yet covered by a passing end-to-end test.
+the requested number of bytes are available; it reads COM2, not the PS/2
+buffer. The automated QEMU test exposes COM2 as a TCP chardev socket (identical
+on the native and WSL execution paths) and injects the test byte through it
+after the guest prints `STDIN_READY`; stdin is covered by a passing end-to-end
+test on both firmwares (CI run 50759500108).
 
 ### UVC streaming negotiation (`usb/uvc_negotiate.rs`, `usb/uvc_stream.rs`)
 

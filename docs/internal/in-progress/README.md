@@ -6,7 +6,7 @@ This directory contains the active engineering task backlog. A task is not compl
 
 | Task | Priority | Status | Focus |
 | --- | --- | --- | --- |
-| [TASK-01](TASK-01-ci-boot-test-recovery.md) | P0 | Not started | Restore BIOS/UEFI CI boot tests |
+| [TASK-01](TASK-01-ci-boot-test-recovery.md) | P0 | CI green, awaiting PR merge | Restore BIOS/UEFI CI boot tests |
 | [TASK-02](TASK-02-internal-documentation-integrity.md) | P1 | Not started | Repair internal docs and roadmap |
 | [TASK-03](TASK-03-windows-compatibility-contract.md) | P1 | Not started | Windows compatibility contract and conformance |
 | [TASK-04](TASK-04-pe-loader-hardening.md) | P1 | Not started | PE loader validation and hardening |

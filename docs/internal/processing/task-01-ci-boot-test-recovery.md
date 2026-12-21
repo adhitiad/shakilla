@@ -3,7 +3,8 @@
 - Task: [TASK-01](../in-progress/TASK-01-ci-boot-test-recovery.md)
 - Audit: [A-01](../audit/2026-12-21-repository-baseline.md)
 - Branch: `task-01-ci-boot-test-recovery`
-- Status: design approved for implementation
+- Status: implemented and verified — CI run 50759500108 green on both
+  firmwares (native path), local WSL path green as well
 
 ## Problem
 
@@ -99,12 +100,17 @@ invisible during development: CI is the only place the native path runs.
 - Port configurability, stale-process cleanup hardening and the final input
   contract remain TASK-08 (depends on this task).
 
-## Verification plan
+## Verification plan (all completed)
 
-1. `cargo run -p xtask -- lint`
-2. `cargo run -p xtask -- test` (WSL path, BIOS) — must stay green.
-3. `cargo run -p xtask -- test --firmware uefi` (WSL path) — must be green.
-4. Push the branch; GitHub Actions `Boot test (bios)` and `Boot test (uefi)`
-   must go green on the native path with serial log + QEMU stderr artifacts.
-5. Update TASK-01 checklist, architecture overview and CHANGELOG with the
-   observed evidence; only then is the task closable per the merge gate.
+1. `cargo run -p xtask -- lint` — 89 source files OK.
+2. `cargo run -p xtask -- test` (WSL path, BIOS) — `STDIN_OK`, exit code 33.
+3. `cargo run -p xtask -- test --firmware uefi` (WSL path) — `STDIN_OK`,
+   exit code 33.
+4. Push the branch; GitHub Actions run 50759500108 — `Lint and clippy`,
+   `Boot test (bios)` and `Boot test (uefi)` all green on the native path
+   (`QEMU path: native (/usr/bin/qemu-system-x86_64)`, `STDIN_OK`, exit code
+   33), artifacts `evidence-bios`/`evidence-uefi` carry `serial.log` and
+   `qemu-stderr.log`.
+5. TASK-01 checklist, architecture overview, CHANGELOG and the A-01 audit
+   finding updated with the observed evidence. Task closable per the merge
+   gate once the PR is merged.
