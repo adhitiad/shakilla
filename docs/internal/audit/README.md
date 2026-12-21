@@ -15,6 +15,7 @@ This directory stores evidence-based repository audits. Audit findings are obser
 - [2026-12-21 Source Code Ownership Audit](2026-12-21-source-code-ownership-audit.md) — Git history, source-file scan, ownership gaps, and activation decision.
 - [2026-12-21 Rust Dependency License Inventory](2026-12-21-rust-dependency-license-inventory.md) — exact third-party Cargo.lock crate versions and declared license metadata.
 - [2026-12-21 License and Dependency Compliance Audit](2026-12-21-license-compliance-audit.md) — recursive `cargo deny`/`cargo audit` results, copyleft check, module-hierarchy audit, CLA status, dual-licensing readiness, and the license/CLA enforcement gates added.
+- [2026-12-22 Codebase Review](2026-12-22-codebase-review.md) — whole-repository health review: verification baseline, the VEH `Outcome::Frame` correctness bug found and fixed (a prior commit had claimed it without applying it), a safe cosmetic-hygiene pass, and a full compiler-warning triage that classifies the ~257 USB warnings as intentional TASK-09/15 scaffolding rather than defects.
 - [Source provenance register](source-provenance-register.csv) — file-level provenance register for all Rust and C source files in the reviewed snapshot.
 
 ## Audit rules
