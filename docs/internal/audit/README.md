@@ -1,0 +1,15 @@
+# Internal Audit
+
+This directory stores evidence-based repository audits. Audit findings are observations, not implementation claims. Each finding must identify its evidence, impact, confidence, and recommended action.
+
+## Audit records
+
+- [2026-12-21 Repository Baseline Audit](2026-12-21-repository-baseline.md) — initial architecture, documentation, verification, compatibility, and security review.
+
+## Audit rules
+
+- Record the branch and commit SHA inspected.
+- Distinguish confirmed defects from risks and unverified hypotheses.
+- Link findings to task files under [in-progress](../in-progress/README.md).
+- Update the audit only after a new verification run; do not mark work complete based on code presence or compilation alone.
+- Keep sensitive data, credentials, and private environment details out of audit records.
