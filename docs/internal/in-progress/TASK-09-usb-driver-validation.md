@@ -11,6 +11,7 @@ Establish which USB controller and device classes are actually initialized and f
 ## Scope
 - Trace PCI discovery, UHCI controller initialization, transfer scheduling, descriptor parsing, HID, and UVC integration.
 - Identify supported USB versions/controllers and unsupported hardware.
+- Record USB-specific lifecycle, DMA, interrupt and device-removal requirements as input to the broader driver model in TASK-15.
 - Add QEMU device scenarios for enumeration and transfer success/failure.
 - Keep camera/UVC support separate from keyboard/HID support.
 
@@ -28,4 +29,4 @@ Establish which USB controller and device classes are actually initialized and f
 Each claimed USB capability has a repeatable device-level test. Unsupported paths are clearly marked.
 
 ## Out of scope
-USB xHCI, broad hardware support, and production camera streaming unless separately scoped.
+USB xHCI, broad non-USB hardware support, a general driver framework, and production camera streaming unless separately scoped. The broader driver architecture and hardware matrix belong to TASK-15.
