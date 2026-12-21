@@ -19,7 +19,7 @@ Also install MinGW-w64 `gcc`/`dlltool` and `qemu-system-x86_64`. See
   with maintainers may be in Indonesian.
 - 500-line hard limit per hand-written source file; split before exceeding.
 - `#![no_std]` for kernel and compatibility code; no `unwrap()`/`expect()` in
-  kernel, `pe/` or userland compatibility paths.
+  kernel, `crates/pe/` or userland compatibility paths.
 - Every non-trivial `unsafe` block carries a `// SAFETY:` comment.
 - Errors flow through central enums (`PeError`, NTSTATUS), never silent panics.
 

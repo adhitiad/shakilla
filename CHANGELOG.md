@@ -21,7 +21,9 @@ start.
   `CREATE_SUSPENDED` thread creation and multi-handle waits.
 - Process creation: `NtCreateProcess` and `kernel32!CreateProcessA`; multiple
   processes with separate address spaces; `NtTerminateProcessEx` for
-  cross-process termination. Verified with `CHILD_SPAWNED` marker.
+  cross-process termination. Implemented but not yet covered by the automated
+  test suite (no sample spawns `Apps/child.exe`); see
+  `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
 - Vectored exception handling: `NtAddVectoredExceptionHandler`,
   `NtRemoveVectoredExceptionHandler`, `NtExceptionComplete`; VEH dispatch on
   user-mode exceptions via trampoline page.
@@ -31,6 +33,15 @@ start.
 - Agent rules, skills and the Five Coder Review / PR merge gate workflow.
 - Public/internal documentation split with ADR, subsystem, debugging and
   release-checklist notes.
+
+### Changed
+
+- TASK-02 documentation integrity: layout tables, syscall tables, marker
+  lists, paths and verification statuses synced with the current tree
+  (`crates/abi`, `crates/pe`, `crates/wincompat`, `xtask/src/qemu/`); APIs
+  without automated coverage are now marked "implemented (untested)" instead
+  of "Working". Findings recorded in
+  `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
 
 ### Fixed
 
@@ -43,7 +54,7 @@ start.
 
 ### Notes
 
-- Shakilla uses its own syscall numbers (`0x00..0x18`); unmodified Windows
+- Shakilla uses its own syscall numbers (`0x00..0x1C`); unmodified Windows
   `ntdll.dll` binaries are not a target yet.
 - Console input: `NtReadFile` on stdin via COM2 serial input, covered
   end-to-end in QEMU (BIOS + UEFI) by the automated test with the `STDIN_OK`

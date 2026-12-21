@@ -33,12 +33,9 @@
 .idea/
 *.code-workspace
 
-# Internal docs: ignore everything except active work folders.
-# `/docs/internal/*` (not `/docs/internal/`) is required so Git descends into
-# the directories that the negation rules re-include.
-/docs/internal/*
-!/docs/internal/in-progress/
-!/docs/internal/processing/
+# Internal docs are tracked in full (TASK-02): the index, roadmap, audits,
+# ADRs, subsystem notes, task lifecycle folders and release guidance form the
+# project's planning source of truth and must be visible to every clone.
 
 # Operating system metadata
 .DS_Store

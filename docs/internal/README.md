@@ -5,10 +5,16 @@ This directory contains engineering plans, audit evidence, active tasks, and pro
 ## Navigation
 
 - [Roadmap](roadmap.md) — Now / Next / Later priorities and explicit non-goals.
-- [Audit records](audit/README.md) — evidence-based repository audits and findings.
+- [Task workflow](task-workflow.md) — the four task phases (planning, processing, in progress, done) and where each lives.
 - [Active tasks](in-progress/README.md) — task files, checklists, dependencies, and acceptance criteria, including scheduler/SMP, VM maturity, drivers, CPU acceleration, telemetry, storage I/O, graphics, parallel compute and adaptive performance management.
+- [Done](done/README.md) — merged and verified work with its evidence.
+- [Audit records](audit/README.md) — evidence-based repository audits and findings.
+- [ADRs](adr/README.md) — architecture decision records.
+- [Subsystem notes](subsystems/README.md) — deep technical notes per subsystem (kernel, memory, scheduler, drivers, filesystem, exceptions).
 - [Application compatibility workload register](application-compatibility-workloads.md) — external programs, test stages, blockers, and execution evidence.
-- [Processing notes](processing/) — migration and implementation notes.
+- [Processing notes](processing/) — migration and implementation design notes.
+- [Debugging guide](debugging-guide.md) — QEMU debugging, GDB stub and binary inspection.
+- [Release checklist](release-checklist.md) — gates before opening or merging a release PR.
 - [Public architecture](../public/architecture-overview.md) — current architecture.
 - [Windows compatibility matrix](../public/api-reference.md) — tested and unsupported API surface.
 

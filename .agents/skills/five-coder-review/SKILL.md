@@ -7,7 +7,7 @@ binding merge criteria live in `.agents/rules/08-pr-merge-gate.md`.
 ## Scope
 
 - Kernel modules under `kernel/` (or future `crates/kernel/`).
-- ABI/shared types under `crates/abi/` or `pe/`.
+- ABI/shared types under `crates/abi/` or `crates/pe/`.
 - Windows compatibility code: PE loader, ntdll/kernel32 stubs, syscall
   handlers.
 

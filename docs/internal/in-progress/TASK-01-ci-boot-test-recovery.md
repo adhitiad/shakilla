@@ -1,7 +1,7 @@
 # TASK-01 — CI BIOS/UEFI Boot-Test Recovery
 
 - Priority: P0
-- Status: Fix implemented and verified (CI green); awaiting PR merge
+- Status: Done — PR #1 merged into `main`; evidence: CI run 50759500108 green on BIOS + UEFI (exit code 33), design note in `processing/task-01-ci-boot-test-recovery.md`, close-out recorded in `../done/README.md`
 - Audit: A-01
 - Depends on: none
 - Design note: [processing/task-01-ci-boot-test-recovery.md](../processing/task-01-ci-boot-test-recovery.md)
