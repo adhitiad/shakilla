@@ -1,0 +1,10 @@
+# cargo-about configuration: licenses accepted for third-party notice
+# generation. Keep this list in sync with the `deny.toml` allow list.
+# A license outside this list fails notice generation (rule 09).
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "Unlicense",
+    "Unicode-3.0",
+]

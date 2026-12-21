@@ -57,6 +57,17 @@ jobs:
       - name: Build release images
         run: cargo run --locked -p xtask -- build --release
 
+      # Rule 09: third-party copyright/license notices must ship with every
+      # release bundle, unmodified. Regenerate from the exact Cargo.lock so the
+      # bundle always matches the shipped dependency set.
+      - name: Generate third-party notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-about --locked --features cli
+          cargo fetch
+          cargo about generate THIRD-PARTY-NOTICES.hbs -o THIRD-PARTY-NOTICES.md
+
       - name: Stage release bundle
         shell: bash
         run: |
@@ -72,6 +83,7 @@ jobs:
           cp target/userland/samples/child.exe "$dist/"
           cp target/initramfs.img "$dist/"
           cp target/serial-bios.log target/serial-uefi.log "$dist/"
+          cp THIRD-PARTY-NOTICES.md "$dist/"
           (cd "$dist" && sha256sum * > SHA256SUMS)
           tar -C dist -czf "dist/shakilla-$version.tar.gz" "shakilla-$version"
 

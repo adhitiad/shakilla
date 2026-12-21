@@ -41,6 +41,41 @@ jobs:
       - name: Clippy (Windows compatibility DLLs)
         run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
 
+  license-audit:
+    name: License and dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          install-system-deps: "false"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-deny, cargo-audit and cargo-about
+        run: |
+          cargo install cargo-deny --locked
+          cargo install cargo-audit --locked
+          cargo install cargo-about --locked --features cli
+
+      # Recursive license/dependency gate (rule 09): walks the full Cargo.lock
+      # graph, bans copyleft, and fails on any unlisted license.
+      - name: cargo deny check (recursive license, bans, advisories, sources)
+        run: cargo deny check
+
+      - name: cargo audit (security advisories)
+        run: cargo audit
+
+      # Rule 09: the committed THIRD-PARTY-NOTICES.md must match Cargo.lock.
+      # Regenerate and fail if it drifted, so dependency changes cannot leave a
+      # stale notices file behind.
+      - name: Third-party notices up to date
+        run: |
+          cargo fetch
+          cargo about generate THIRD-PARTY-NOTICES.hbs -o THIRD-PARTY-NOTICES.md
+          git diff --exit-code THIRD-PARTY-NOTICES.md
+
   boot-test:
     name: Boot test (${{ matrix.firmware }})
     runs-on: ubuntu-latest

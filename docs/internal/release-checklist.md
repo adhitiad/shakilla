@@ -50,4 +50,29 @@ For every touched PE image (`.exe`, `.dll`):
 - [ ] Internal docs updated: [roadmap.md](roadmap.md), affected ADRs in
       [adr/](adr/), subsystem notes in [subsystems/](subsystems/).
 - [ ] Task moved to [done/README.md](done/README.md) with its evidence.
+
+## 6. License and third-party compliance
+
+Maps to `.agents/rules/09-license-audit.md` and
+`.agents/rules/10-license-retroactivity.md`.
+
+- [ ] `cargo deny check` passes (licenses, bans, advisories, sources) on the
+      full recursive dependency graph; no copyleft (GPL/AGPL/LGPL) dependency
+      and no unlisted license.
+- [ ] `cargo audit` run; any warning (for example an unmaintained crate) is
+      triaged and recorded, not ignored silently.
+- [ ] `THIRD-PARTY-NOTICES.md` regenerated from the current `Cargo.lock` and
+      byte-identical to it; the CI `license-audit` job fails on drift.
+- [ ] The release bundle contains `THIRD-PARTY-NOTICES.md` with third-party
+      copyright/license notices **without modification** (the release workflow
+      generates and bundles it).
+- [ ] Core subsystems (`crates/abi`, `crates/pe`, kernel core,
+      `crates/wincompat/*`) carry no incompatible dependency.
+- [ ] CLA verified for every contributor in the release; no unverified author is
+      merged.
+- [ ] Commercial licensing is **not** offered while `COMMERCIAL_LICENSE.md` and
+      `LICENSE` (SCSL) are drafts. Only the effective open-source license
+      (`LICENSE-MIT-LEGACY`) is asserted, and no published license is narrowed
+      retroactively.
+
 - [ ] Version/tag created only after all boxes above are checked.
