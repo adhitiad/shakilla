@@ -60,7 +60,7 @@ Restore a deterministic, diagnosable end-to-end QEMU test for BIOS and UEFI. Do 
 Every CI run from the introduction of the workflow up to `d71081e` failed both
 boot-test jobs with the same deterministic signature (guest healthy, exit 33):
 
-```
+```txt
 STDIN_READY
 STDIN_FAIL
 [xtask] QEMU exit code: 33
