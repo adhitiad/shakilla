@@ -1,0 +1,172 @@
+//! QEMU launching for `xtask run` and `xtask test`.
+//!
+//! Two execution paths share one test contract: native QEMU when
+//! `qemu-system-x86_64` is on PATH (or `$QEMU` points at it), otherwise the
+//! `wsl` Ubuntu distribution. The path actually used is printed before the
+//! run so host-side failures can be told apart from guest failures. Both
+//! paths expose COM2 as a TCP chardev socket and inject the test stdin byte
+//! through it (see [`stdin`]); both leave `target/serial.log` and
+//! `target/qemu-stderr.log` behind as failure artifacts.
+
+mod native;
+mod stdin;
+mod wsl;
+
+use anyhow::{bail, Result};
+use std::path::PathBuf;
+
+/// Serial markers the `test` command requires, in addition to exit code 33.
+const REQUIRED_MARKERS: &[&str] = &[
+    "KERNEL_OK",
+    "HELLO_PE_OK",
+    "CMDLINE_OK",
+    "VALLOC_OK",
+    "VFREE_OK",
+    "QPC_OK",
+    "IDS_OK",
+    "THREAD_OK",
+    "THREAD_WAIT_OK",
+    "FS_READ_OK",
+    "EVENT_OK",
+    "RESUME_THREAD_OK",
+    "TLS_OK",
+    "USER_EXIT_OK",
+    "UVC_SELFTEST_OK",
+    "UVC_NEGOTIATE_OK",
+    "UVC_CONSUMER_OK",
+    "UVC_MJPEG_OK",
+];
+
+/// Serial substrings that always indicate a failed run.
+const FAILURE_MARKERS: &[&str] = &[
+    "KERNEL PANIC",
+    "INIT FAILED",
+    "BOOT FAILED",
+    "USER_EXCEPTION",
+    "KERNEL EXCEPTION",
+    "USER_EXIT_FAILURE",
+    "STDIN_FAIL",
+    "RESUME_THREAD_FAIL",
+    "WAIT_MULTI_FAIL",
+    "CHILD_SPAWN_FAIL",
+];
+
+pub fn find_native_qemu() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("QEMU") {
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    crate::build::which("qemu-system-x86_64")
+}
+
+/// A QEMU invocation description shared by native and WSL execution.
+pub(crate) struct QemuPlan {
+    pub(crate) firmware: bool,
+    pub(crate) image: PathBuf,
+    pub(crate) extra_args: Vec<String>,
+}
+
+pub(crate) fn strip_carriage_returns(text: &str) -> String {
+    text.replace('\r', "")
+}
+
+/// Run QEMU non-interactively and return `(serial log, exit code)`.
+fn execute_capture(plan: &QemuPlan) -> Result<(String, i32)> {
+    let timeout = crate::build::run_timeout();
+    if let Some(qemu) = find_native_qemu() {
+        println!("[xtask] QEMU path: native ({})", qemu.display());
+        return native::run_native_capture(&qemu, plan, timeout);
+    }
+    println!("[xtask] QEMU path: WSL ({})", wsl::distro());
+    wsl::run_wsl_capture(plan, timeout)
+}
+
+/// Tail of the captured QEMU stderr, appended to failure messages so a red
+/// run can be attributed to the guest, the firmware, QEMU or the host.
+fn qemu_stderr_tail() -> String {
+    let path = crate::build::workspace_root()
+        .join("target")
+        .join("qemu-stderr.log");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return String::new();
+    };
+    let text = strip_carriage_returns(&text);
+    let trimmed = text.trim_end();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<&str> = trimmed.lines().rev().take(20).collect();
+    let mut out = String::from("\n[xtask] QEMU stderr (last 20 lines):\n");
+    for line in lines.iter().rev() {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Boot the image in QEMU with serial attached to the console.
+pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> Result<()> {
+    let image = crate::build::build_images(release, firmware)?;
+    let plan = QemuPlan {
+        firmware: firmware == "uefi",
+        image,
+        extra_args: qemu_args.to_vec(),
+    };
+    if let Some(qemu) = find_native_qemu() {
+        return native::run_interactive(&qemu, &plan);
+    }
+    wsl::run_interactive(&plan)
+}
+
+/// Build, boot in QEMU, print the serial log, and enforce the test contract:
+/// required markers present, no failure markers, and QEMU exit code 33.
+pub fn run_test(firmware: &str) -> Result<()> {
+    let image = crate::build::build_images(false, firmware)?;
+    let plan = QemuPlan {
+        firmware: firmware == "uefi",
+        image,
+        extra_args: Vec::new(),
+    };
+    let (log, exit_code) = execute_capture(&plan)?;
+    println!("----- serial log ({firmware}) -----");
+    print!("{log}");
+    println!("----- end serial log -----");
+    println!("[xtask] QEMU exit code: {exit_code}");
+    let diag = qemu_stderr_tail();
+
+    let clean = log.replace('\r', "");
+    let mut missing: Vec<&str> = Vec::new();
+    for marker in REQUIRED_MARKERS {
+        if !clean.contains(marker) {
+            missing.push(marker);
+        }
+    }
+    let mut failures: Vec<&str> = Vec::new();
+    for marker in FAILURE_MARKERS {
+        if clean.contains(marker) {
+            failures.push(marker);
+        }
+    }
+    if exit_code != 33 {
+        bail!(
+            "QEMU exited {exit_code} (expected 33 via isa-debug-exit; timeout is {}){diag}",
+            crate::build::run_timeout()
+        );
+    }
+    if !failures.is_empty() {
+        bail!(
+            "serial log contains failure markers: {}{diag}",
+            failures.join(", ")
+        );
+    }
+    if !missing.is_empty() {
+        bail!(
+            "serial log is missing required markers: {}{diag}",
+            missing.join(", ")
+        );
+    }
+    println!("[xtask] test passed: all markers present, exit code 33");
+    Ok(())
+}

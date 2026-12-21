@@ -7,6 +7,7 @@ This directory stores evidence-based repository audits. Audit findings are obser
 - [2026-12-21 Repository Baseline Audit](2026-12-21-repository-baseline.md) — initial architecture, documentation, verification, compatibility, and security review.
 - [2026-12-21 External Reference Review](2026-12-21-external-reference-review.md) — evaluates WinRust, Storytold/ArtCraft, and Craft Wiki; classifies relevance and maps the references to TASK-03, TASK-04, and TASK-12.
 - [2026-12-21 Scheduler, Memory, Driver and CPU Acceleration Gaps](2026-12-21-scheduler-memory-driver-acceleration-gaps.md) — records current baseline limits and links TASK-13 through TASK-16.
+- [2026-12-21 Adaptive Performance Architecture Gap Audit](2026-12-21-adaptive-performance-architecture-audit.md) — maps the current scheduler, VM, storage, graphics and compute baseline to TASK-17 through TASK-21, including subsystem ownership and adaptive-policy safety constraints.
 
 ## Audit rules
 

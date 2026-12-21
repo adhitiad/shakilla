@@ -6,7 +6,7 @@ This directory contains engineering plans, audit evidence, active tasks, and pro
 
 - [Roadmap](roadmap.md) — Now / Next / Later priorities and explicit non-goals.
 - [Audit records](audit/README.md) — evidence-based repository audits and findings.
-- [Active tasks](in-progress/README.md) — task files, checklists, dependencies, and acceptance criteria, including scheduler/SMP, VM maturity, drivers and CPU acceleration.
+- [Active tasks](in-progress/README.md) — task files, checklists, dependencies, and acceptance criteria, including scheduler/SMP, VM maturity, drivers, CPU acceleration, telemetry, storage I/O, graphics, parallel compute and adaptive performance management.
 - [Application compatibility workload register](application-compatibility-workloads.md) — external programs, test stages, blockers, and execution evidence.
 - [Processing notes](processing/) — migration and implementation notes.
 - [Public architecture](../public/architecture-overview.md) — current architecture.

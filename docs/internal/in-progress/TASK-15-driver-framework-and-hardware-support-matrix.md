@@ -2,7 +2,7 @@
 
 - Priority: P1
 - Status: Not started
-- Evidence: `docs/public/architecture-overview.md` (Boot flow, Console, Keyboard, USB); `docs/public/api-reference.md` (Not implemented)
+- Evidence: docs/public/architecture-overview.md (Boot flow, Console, Keyboard, USB); docs/public/api-reference.md (Not implemented)
 - Depends on: TASK-01, TASK-05, TASK-09, TASK-10
 
 ## Objective
@@ -24,13 +24,14 @@ The repository contains code for a VGA text console, PS/2 input, PCI configurati
 - Keep unsafe hardware access isolated and reviewed; do not invent a generic abstraction that obscures controller-specific requirements.
 
 ### Hardware discovery and staged driver coverage
+
 Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, driver, supported features, unsupported features and test evidence. Evaluate at least:
 
 - Firmware/platform discovery: ACPI tables, interrupt routing, timers and power-state information.
-- Storage: virtio-blk for deterministic virtual tests, then AHCI/SATA and NVMe as independently scoped drivers; filesystem support is coordinated with TASK-07.
+- Storage: virtio-blk for deterministic virtual tests, then AHCI/SATA and NVMe as independently scoped drivers; filesystem support is coordinated with TASK-07. TASK-15 owns the device driver and transport; TASK-18 owns the block request queue, cache and I/O scheduling above that driver.
 - Networking: virtio-net first for QEMU validation, followed by a separately selected physical NIC family and a documented network stack.
 - USB: validate existing UHCI path through TASK-09; design xHCI as a separate modern-controller milestone. HID keyboard/mouse and storage devices require independent tests.
-- Display/graphics: framebuffer/display driver contract first; then a selected virtual GPU (for example virtio-gpu) or documented physical GPU target. Text VGA output is not accelerated graphics.
+- Display/graphics: establish a low-level framebuffer/display driver contract and select one virtual GPU (for example virtio-gpu) or a documented physical GPU target. TASK-15 owns discovery, device lifecycle, memory/IRQ/DMA integration and low-level command transport; TASK-19 owns surfaces, software composition, presentation policy and the graphics pipeline above the driver. Text VGA output is not accelerated graphics.
 - Audio, camera/video, and power/thermal management only after the driver model, interrupts, DMA and device lifecycle are stable.
 
 ### Quality and safety
