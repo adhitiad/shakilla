@@ -1,9 +1,9 @@
 # TASK-03 Design Note — Compatibility Contract, Conformance Suite, and the Defects It Exposed
 
 - Date: 2026-12-21
-- Branch: `task-03-windows-compatibility-contract` (based on the TASK-02
-  documentation branch, since TASK-03 depends on TASK-02 and audits the
-  matrix TASK-02 repaired)
+- Branch: `task-03-windows-compatibility-contract`, verified commit
+  `9205039` on main `791c71e` (TASK-02 merged via PR #2; this task audits
+  the matrix TASK-02 repaired)
 - Task: [TASK-03](../in-progress/TASK-03-windows-compatibility-contract.md)
 - Audit: A-03, A-12; corrects the root-cause hypothesis of TASK-02 audit V-02
 

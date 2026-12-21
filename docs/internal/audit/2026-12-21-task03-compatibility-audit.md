@@ -2,8 +2,8 @@
 
 - Date: 2026-12-21
 - Repository: `adhitiad/shakilla`
-- Branch: `task-03-windows-compatibility-contract` (base `3edb4f7`, the
-  TASK-02 documentation branch HEAD; TASK-03 depends on TASK-02)
+- Branch: `task-03-windows-compatibility-contract`; verified commit
+  `9205039` on main `791c71e` (TASK-02 merged via PR #2 and closed out)
 - Nature: per-row audit of `docs/public/api-reference.md` against the
   implementation, plus the defect fixes and executable conformance suite
   the task requires. Design note:

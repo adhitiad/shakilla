@@ -3,9 +3,9 @@
 - Priority: P1
 - Status: Implemented and verified; awaiting PR review and merge
 - Audit: A-03, A-12
-- Depends on: TASK-02 (this branch is based on the TASK-02 documentation
-  branch HEAD `3edb4f7`, because the task audits the matrix TASK-02
-  repaired; TASK-02 is still awaiting its own merge)
+- Depends on: TASK-02 (merged via PR #2; this work is based on main at
+  `791c71e`, which includes the TASK-02 close-out, because the task audits
+  the matrix TASK-02 repaired)
 
 ## Objective
 Define exactly which Windows binary and API behaviors Shakilla supports, and prove each “Working” entry with executable tests. Maintain a workload register that records which third-party applications have actually been inspected, loaded, executed, or conformance-tested on Shakilla.
@@ -44,7 +44,7 @@ Implementing all Win32 APIs or using an unmodified Windows kernel syscall ABI.
 
 ## Verification evidence (2026-12-21)
 
-Environment: Windows host, WSL Ubuntu QEMU path (no native QEMU), debug builds. Branch `task-03-windows-compatibility-contract`, base `3edb4f7`; all runs on this working tree. Full logs under `E:\opencode\tmp` (task-03-*), repo artifacts under `target/`.
+Environment: Windows host, WSL Ubuntu QEMU path (no native QEMU), debug builds. Branch `task-03-windows-compatibility-contract`; verified commit `9205039` on main `791c71e` (TASK-02 merged via PR #2). The final lint/BIOS/UEFI chain below was re-run on the exact committed tree after the last whitespace-only touch-up. Full logs under `E:\opencode\tmp` (task-03-*), repo artifacts under `target/`.
 
 - `cargo run -p xtask -- lint`: 110 source files OK, exit 0 (`task03-final-lint.log`). Lint roots repaired to scan `crates/` (F-08).
 - `cargo clippy -p shakilla-kernel --target x86_64-unknown-none`, `-p shakilla-pe -p shakilla-abi`, `-p ntdll -p kernel32 --target x86_64-pc-windows-msvc`: all exit 0, no new warnings from touched code (`task03-clippy-*.log`).
