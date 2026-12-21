@@ -149,6 +149,23 @@ Local ignore rules and line-ending/binary attributes are defined in
 - [CHANGELOG.md](CHANGELOG.md) — release notes
 - [AGENTS.md](AGENTS.md) — rules for agents editing this repository
 
-## License
+## Licensing status
 
-Shakilla is released under the MIT License. See [LICENSE](LICENSE).
+The Shakilla Community Source License in [LICENSE](LICENSE), the
+[Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md), and the
+[Commercial License](COMMERCIAL_LICENSE.md) are **draft proposals only** and
+are not effective agreements.
+
+The repository previously published the project under MIT. The prior MIT text
+is preserved in [LICENSE-MIT-LEGACY](LICENSE-MIT-LEGACY). These drafts do not
+revoke or retroactively narrow permissions already granted under MIT. The
+proposed source-available model must not be activated until the rights holder,
+ownership of existing code, contributor permissions, third-party components,
+and transition date have been reviewed and approved. Public GitHub hosting
+also permits platform-level viewing and forking under GitHub's Terms of Service.
+
+## License review references
+
+- [GitHub — Licensing a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)
+- [GitHub Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service)
+- [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0) (reference only; Shakilla's draft is a custom license and is not PolyForm Strict)

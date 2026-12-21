@@ -1,21 +1,122 @@
-MIT License
+# Shakilla Community Source License
 
-Copyright (c) 2026 Shakilla contributors
+**DRAFT 0.1 — NOT EFFECTIVE — NOT FOR RELIANCE**
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Draft date: 2026-12-21  
+Proposed license name: Shakilla Community Source License (SCSL)  
+Proposed rights holder: **[INSERT VERIFIED LEGAL NAME OF COPYRIGHT HOLDER OR LICENSING ENTITY]**
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+> **Important transition notice**
+>
+> This is a proposed custom license, not an effective license offer. It does not revoke, replace, or narrow any rights already granted under the MIT License for copies or versions previously distributed under MIT. The earlier MIT text is preserved in [LICENSE-MIT-LEGACY](LICENSE-MIT-LEGACY).
+>
+> This draft must not be treated as effective for any source file or release until the rights holder has verified ownership and authority, completed the third-party rights review, approved the final text with qualified counsel, and published a separate written transition notice identifying the exact release or commit and effective date. Until then, previously granted MIT permissions remain in force for the materials and copies to which those permissions apply.
+>
+> The public GitHub repository is also subject to GitHub's Terms of Service. GitHub's service permits users to view and fork public repository content through GitHub. This draft does not purport to override those platform terms. A GitHub fork or pull request is permitted as a collaboration mechanism; it does not by itself grant a right to independently deploy, publish, distribute, sell, or commercialize a Shakilla-derived operating system outside the service.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+## 1. Definitions
+
+**"Licensor"** means the person or legal entity identified in a written Shakilla licensing notice as the owner of, or authorized licensor for, the applicable Shakilla Materials. No placeholder or GitHub account name in this draft identifies or proves the legal rights holder.
+
+**"Shakilla Materials"** means only the source code, object code, build scripts, and documentation that the Licensor owns or is legally authorized to license and that are expressly designated as covered by this License in the applicable release notice. It excludes Third-Party Materials.
+
+**"Third-Party Materials"** means software, firmware, assets, fonts, specifications, data, or other materials owned by someone other than the Licensor, including packages and components listed in dependency manifests or notices. Third-Party Materials remain governed by their own licenses and terms.
+
+**"Non-Commercial Purpose"** means personal study, hobby use, academic learning, independent noncommercial research, or testing that is not performed for or on behalf of a commercial organization and is not intended to produce commercial advantage, revenue, compensation, or a paid deliverable. Use in a revenue-generating product or service, paid deployment, commercial operation, or on behalf of a for-profit business is a Commercial Purpose even if no separate charge is made for the copy.
+
+**"Contribution Submission"** means a patch, pull request, issue attachment, or other material intentionally sent to the official Shakilla repository maintainers for possible inclusion in the official Shakilla project.
+
+## 2. Limited non-commercial permission
+
+Subject to this License and only after this License becomes effective for the applicable version, the Licensor grants You a limited, non-exclusive, worldwide, non-transferable, non-sublicensable, royalty-free permission to:
+
+1. access, read, study, and reproduce the Shakilla Materials;
+2. build and run an unmodified copy for a Non-Commercial Purpose;
+3. use the official build and test tools to evaluate Shakilla for a Non-Commercial Purpose; and
+4. keep reasonable private copies needed for those permitted activities.
+
+This permission does not grant a right to use Shakilla for a Commercial Purpose.
+
+## 3. Narrow contribution-preparation permission
+
+A person who intends to contribute to the official Shakilla project may make private, local modifications to the Shakilla Materials solely to prepare, test, and submit a Contribution Submission.
+
+This narrow permission allows the contributor to:
+
+1. create a temporary or private working branch or fork;
+2. modify and build the working copy only as reasonably necessary to validate the proposed contribution;
+3. share the relevant patch or working branch with Shakilla maintainers; and
+4. submit the change through the official repository's pull-request or contribution process.
+
+This permission is conditioned on all of the following:
+
+- the work is directed toward a proposed contribution to the official Shakilla project;
+- no modified Shakilla distribution, bootable image, installer, product, or derivative operating system is independently released or distributed;
+- no modified build is sold, licensed to customers, offered as a hosted commercial service, or deployed for a Commercial Purpose;
+- a contributor does not use this exception to operate a separate long-lived derivative product or distribution; and
+- any accepted Contribution is accompanied by the separately executed Contributor License Agreement when the project has activated that process.
+
+The contribution-preparation permission is not a general permission to create, use, publish, or distribute derivative operating systems. A contributor who wants to develop or distribute an independent Shakilla-derived OS must obtain a Commercial License.
+
+## 4. Restrictions
+
+Except for the limited permissions expressly stated in Sections 2 and 3, You must not, and must not authorize another person to:
+
+1. use the Shakilla Materials for a Commercial Purpose;
+2. create, maintain, publish, distribute, sublicense, sell, lease, or otherwise make available a derivative operating system or independent Shakilla-based distribution;
+3. distribute or make available modified source code, object code, binaries, disk images, installers, firmware images, or other derivative builds outside the limited contribution process in Section 3;
+4. embed Shakilla Materials in a commercial product, device, service, appliance, hosted service, or paid deliverable;
+5. grant rights in Shakilla Materials that are broader than the rights You received;
+6. remove or alter copyright, attribution, license, or proprietary notices; or
+7. state or imply that an independent product is an official Shakilla release or is endorsed by the Licensor.
+
+These restrictions do not remove rights that cannot lawfully be restricted under applicable mandatory law.
+
+## 5. Public repository and platform collaboration
+
+The Shakilla repository may be hosted publicly on GitHub. GitHub's Terms of Service grant platform-related permissions to view and fork public repository content through GitHub's service. This License does not attempt to cancel or alter those platform permissions.
+
+A public fork or pull request made solely to propose a contribution to the official Shakilla project is within the contribution process described in Section 3. The existence of a public fork does not grant permission to publish binaries, distribute a derivative OS outside GitHub, operate an independent distribution, or make commercial use of the fork.
+
+The Licensor may make the repository private or change contribution procedures prospectively, subject to rights already granted and the applicable platform terms.
+
+## 6. Ownership and third-party materials
+
+The Licensor and its licensors retain all rights, title, and interest in the Shakilla Materials not expressly granted by this License. No ownership is transferred to You.
+
+This License does not grant rights to trademarks, logos, product names, domains, patents, or other intellectual property except for the limited copyright permissions expressly stated above.
+
+Third-Party Materials are not relicensed by this document. You are responsible for identifying and complying with their separate licenses. If a third-party license grants broader rights than this License, those rights remain available for that third-party component only; they do not expand the permissions for Shakilla Materials.
+
+## 7. Termination
+
+This License and the permissions it grants terminate automatically if You materially breach its terms. Where the breach is reasonably curable, the Licensor may provide written notice and at least thirty (30) days to cure before termination, unless immediate action is required to prevent ongoing harm or applicable law requires otherwise.
+
+Upon termination, You must stop the activities that are no longer authorized and delete or destroy copies of Shakilla Materials that You are not otherwise entitled to retain. Termination does not revoke rights already granted to the Licensor under a separately executed Contributor License Agreement, or rights previously granted to You under an earlier license for an earlier copy or version.
+
+## 8. Disclaimer of warranty
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SHAKILLA MATERIALS ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. THE LICENSOR DOES NOT WARRANT THAT SHAKILLA WILL BOOT, RUN, BE SECURE, OR BE COMPATIBLE WITH ANY PARTICULAR HARDWARE OR APPLICATION.
+
+## 9. Limitation of liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSOR WILL NOT BE LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR FOR LOSS OF DATA, PROFITS, REVENUE, BUSINESS, OR GOODWILL, ARISING OUT OF OR RELATED TO THIS LICENSE OR THE SHAKILLA MATERIALS. NOTHING IN THIS SECTION EXCLUDES LIABILITY THAT CANNOT LAWFULLY BE EXCLUDED.
+
+## 10. General terms
+
+No waiver is effective unless made in writing by the Licensor. If a provision is held unenforceable, it will be limited to the minimum extent necessary and the remaining provisions will continue to apply. This License is the complete proposed agreement concerning the permissions described here, subject to any signed Commercial License or other written agreement.
+
+**Governing law and venue:** [TO BE COMPLETED BY THE RIGHTS HOLDER AND REVIEWED BY QUALIFIED COUNSEL BEFORE EFFECTIVE PUBLICATION.]
+
+## 11. Effective date and version scope
+
+This draft has no effective date and grants no new rights while marked **DRAFT — NOT EFFECTIVE**. If adopted, the Licensor must publish a written transition notice specifying:
+
+- the verified Licensor legal name;
+- the exact release tag or commit from which this License applies;
+- the effective date;
+- the files and components covered;
+- the treatment of existing MIT-licensed versions and copies; and
+- the third-party notices and exclusions.
+
+No change to this draft alone retroactively cancels a permission previously granted under MIT.
