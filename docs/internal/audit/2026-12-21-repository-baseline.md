@@ -23,6 +23,7 @@ The immediate blocker is verification: the latest inspected CI run reported succ
 - Impact: the repository's minimum end-to-end verification gate is not currently demonstrated. Kernel and userland changes cannot be considered verified.
 - Action: isolate native-QEMU versus WSL runner behavior, preserve full serial/QEMU stderr on failure, make input injection deterministic, and require BIOS + UEFI pass before closing the task.
 - Task: [TASK-01](../in-progress/TASK-01-ci-boot-test-recovery.md).
+- Resolution (2026-12-21, run [50759500108](https://github.com/adhitiad/shakilla/actions/runs/50759500108), branch `task-01-ci-boot-test-recovery`): root cause was runner wiring, not the guest — the native QEMU path never created the COM2 UART, so the guest's stdin poll read a floating bus (`0xFF`) and printed `STDIN_FAIL` on both firmwares; the monitor `sendkey` injection could never reach COM2-based stdin. The native path now attaches the COM2 chardev socket like the WSL path and injects the test byte through it; `target/serial.log` and `target/qemu-stderr.log` are captured and uploaded on every run. Lint/Clippy and both boot-test jobs are green with `STDIN_OK` and QEMU exit code 33. Design note: [task-01-ci-boot-test-recovery.md](../processing/task-01-ci-boot-test-recovery.md).
 
 ### A-02 — Internal documentation references missing files
 - Severity: P1

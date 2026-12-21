@@ -32,10 +32,20 @@ start.
 - Public/internal documentation split with ADR, subsystem, debugging and
   release-checklist notes.
 
+### Fixed
+
+- CI boot tests: the native QEMU path never created the COM2 UART, so the
+  guest's stdin poll read a floating bus (`0xFF`) and every BIOS/UEFI job
+  failed with `STDIN_FAIL`. The native path now attaches the COM2 chardev
+  socket exactly like the WSL path and injects the test byte through it;
+  failures keep `target/serial.log` and `target/qemu-stderr.log` artifacts
+  and append the QEMU stderr tail to the error message.
+
 ### Notes
 
 - Shakilla uses its own syscall numbers (`0x00..0x18`); unmodified Windows
   `ntdll.dll` binaries are not a target yet.
-- Console input: `NtReadFile` on stdin via COM2 serial input, verified
-  end-to-end in QEMU (BIOS + UEFI) with `STDIN_OK` marker; PS/2 keyboard
-  implemented but monitor `sendkey` injection not yet observed by guest.
+- Console input: `NtReadFile` on stdin via COM2 serial input, covered
+  end-to-end in QEMU (BIOS + UEFI) by the automated test with the `STDIN_OK`
+  marker; the PS/2 keyboard path is implemented but not used by the test
+  contract.

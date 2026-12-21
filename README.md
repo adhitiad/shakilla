@@ -122,7 +122,7 @@ in WSL), never under `C:`. OpenCode's global service has `TEMP`, `TMP` and `TMPD
 set to that directory, so its own temp path resolves to `E:\opencode\tmp\opencode`.
 
 The non-interactive test requires every entry in `REQUIRED_MARKERS`
-(`xtask/src/qemu.rs`), including the UVC boot self-test markers
+(`xtask/src/qemu/mod.rs`), including the UVC boot self-test markers
 `UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and `UVC_MJPEG_OK`,
 rejects failure/exception markers, and requires QEMU's `isa-debug-exit`
 status 33.
