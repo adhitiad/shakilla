@@ -24,6 +24,9 @@ Make project status auditable across README, architecture docs, API matrix, road
 - [ ] Add last-reviewed date and commit SHA to the status page.
 - [ ] Define when the next audit is required.
 
+## External reference
+See [External Reference Review](../audit/2026-12-21-external-reference-review.md). Craft Anything's evidence-led workflow is an optional process reference for recording confidence, coverage, and limitations. It does not replace Shakilla's own executable tests, CI results, serial logs, or commit-linked evidence.
+
 ## Acceptance criteria
 A contributor can determine what is implemented, tested, partial, unsupported, or failing without relying on undocumented assumptions.
 
