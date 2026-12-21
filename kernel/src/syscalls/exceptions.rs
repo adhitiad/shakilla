@@ -195,7 +195,10 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
                 state.current_veh_index = 0;
                 state.veh_stack_ptr = 0;
                 state.veh_pointers_va = 0;
-                Outcome::Status(STATUS_SUCCESS)
+                // `frame.rax` now holds the restored user RAX (saved.rax);
+                // dispatch must not overwrite it with a status value, so the
+                // handler returns Outcome::Frame (TASK-05 T5-02).
+                Outcome::Frame
             }
             1 => {
                 // EXCEPTION_CONTINUE_SEARCH → try next VEH handler.
@@ -208,7 +211,9 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
                     frame.rcx = state.veh_pointers_va as u64;
                     frame.rflags = 0x202;
                     state.exception_context = Some(saved);
-                    Outcome::Status(STATUS_SUCCESS)
+                    // The live frame carries the next handler's entry state;
+                    // dispatch must not touch `frame.rax`.
+                    Outcome::Frame
                 } else {
                     // No more handlers: terminate the process.
                     crate::syscalls::process::exit_process(1)

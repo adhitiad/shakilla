@@ -4,11 +4,11 @@
 //! `Apps/child.exe` for now) into a new address space and creates its main
 //! thread. `NtTerminateProcessEx` terminates a process by handle.
 
-use super::{CURRENT_PROCESS_INDEX, NEXT_PID, Outcome, PROCESSES, Process, ProcessState};
+use super::{CURRENT_PROCESS_INDEX, NEXT_PID, Outcome, Process, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
-use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use crate::memory::paging::{AddressSpace, ADDR_MASK};
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
 use crate::syscalls::user;

@@ -186,7 +186,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 Err(status) => return Outcome::Status(status),
             }
         }
-        OPEN_EXISTING | 1 => false, // fall through to initramfs check below
+        OPEN_EXISTING => false, // fall through to initramfs check below
         _ => return Outcome::Status(STATUS_NOT_SUPPORTED),
     };
 

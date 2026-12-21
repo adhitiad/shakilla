@@ -45,10 +45,10 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     return Outcome::Status(STATUS_INVALID_PARAMETER);
                 }
                 if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, false) {
-                    return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                    return Outcome::Status(status);
                 }
                 if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
-                    return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                    return Outcome::Status(status);
                 }
 
                 let mut total_written = 0u64;
