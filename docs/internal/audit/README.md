@@ -14,3 +14,5 @@ This directory stores evidence-based repository audits. Audit findings are obser
 - Link findings to task files under [in-progress](../in-progress/README.md).
 - Update the audit only after a new verification run; do not mark work complete based on code presence or compilation alone.
 - Keep sensitive data, credentials, and private environment details out of audit records.
+
+- [2026-12-21-rights-holder-provenance-audit.md](2026-12-21-rights-holder-provenance-audit.md) — Proposed Licensor Adhitia Dwima, repository evidence, ownership gaps, third-party review, and license-activation gates.
