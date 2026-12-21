@@ -78,6 +78,12 @@ Do not infer that Shakilla can run these products merely because they are writte
 - [ ] Link every compatibility result to a reproducible Shakilla test and commit SHA.
 - [ ] Do not convert benchmark claims from external projects into Shakilla performance claims.
 
+## Runtime validation outcome
+
+None of the three supplied references is demonstrated by this review to execute on Shakilla. WinRust and selected ArtCraft binaries remain unassessed application candidates; Craft Wiki is documentation and is not an executable workload. The in-repository `Apps/hello.exe` is the controlled baseline fixture, but its current pass/fail state must be taken from the latest completed CI run and its guest serial evidence.
+
+The authoritative classification and evidence fields are maintained in the [Application Compatibility Workload Register](../application-compatibility-workloads.md).
+
 ## Review outcome
 
 No new implementation task is created by this review. The references refine the investigation approach for TASK-03, TASK-04, and TASK-12; they do not establish new Shakilla capabilities or prove any existing subsystem works.

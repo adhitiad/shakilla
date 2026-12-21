@@ -1,0 +1,68 @@
+# Application Compatibility Workload Register
+
+- Owner: Shakilla engineering
+- Status: initial register; no third-party workload is currently marked Executed or Conformance-tested.
+- Purpose: record which programs Shakilla has actually been proven to load and run, and the exact evidence supporting each claim.
+
+This is an internal engineering evidence register. Being listed here does not mean an application is supported.
+
+## Shakilla's product contract
+
+Shakilla is the OS. Its Windows-compatible user-mode environment is one subsystem inside the OS. External Windows applications are workloads for measuring that subsystem and the underlying process, memory, filesystem, and device facilities.
+
+Do not bundle external reference projects into the OS or treat their source code, Rust language, Windows build, successful compilation, or successful PE mapping as proof that they run on Shakilla.
+
+## Evidence stages
+
+| Stage | Meaning | Minimum evidence |
+| --- | --- | --- |
+| Reference only | Useful documentation, source, or engineering-method reference; not an executable target | Source/repository URL and reason for reference |
+| Candidate | A specific executable or application component proposed for testing | Exact project/component identified; no runtime claim |
+| Inspected | Binary and runtime requirements statically reviewed | Binary SHA-256, architecture, PE subsystem, import list, DLL dependencies, and required OS facilities |
+| Loaded | Shakilla's loader accepted and mapped the exact binary | Guest-side loader result and mapping diagnostics; does not mean code ran |
+| Executed | The guest entered and ran the exact binary through a defined scenario | Guest-side execution marker or captured output, expected exit/result, binary identity, test command, environment, and commit SHA |
+| Conformance-tested | The defined compatibility scope passes its test matrix repeatedly | Success and failure cases, expected API behavior, repeatable run evidence, environment, and commit SHA |
+| Blocked | Testing cannot proceed because a prerequisite is missing or a test fails | Exact blocker, failing evidence, and prerequisite needed to resume |
+
+A stage is not inferred from the next lower stage. In particular, **Loaded is not Executed**, and **Executed is not automatically Conformance-tested**.
+
+## Current workload entries
+
+| Program / source | Type | Current stage | Decision and next step |
+| --- | --- | --- | --- |
+| `Apps/hello.exe` in this repository | Controlled Shakilla smoke-test PE | Baseline fixture; fresh CI verification required | Re-run BIOS and UEFI workflows for the target commit and retain serial logs, exit code, and commit SHA before reporting a current pass. |
+| [The-Rustceeans/WinRust](https://github.com/The-Rustceeans/WinRust) | Windows desktop shell and utility workspace | Candidate source; individual binaries not yet inspected | Do not use the full shell or installer as an early test. Identify one small, independently runnable binary, inspect imports and required OS facilities, then decide whether to promote it to Candidate. |
+| [Storytold / Craft Anything](https://github.com/storytold/craft-anything) | Rust desktop application and CLI | Reference / unassessed candidate | Inspect the Windows-target binary and dependencies before selecting a workload. Desktop execution is blocked until the necessary windowing, graphics, input, and related APIs exist; do not assume the CLI is independent of host services. |
+| [Storytold / craft-libs](https://github.com/storytold/craft-libs) | Shared Rust library workspace | Reference only | Use selected testing patterns for parser hardening; it is not a standalone application workload. |
+| [Craft Wiki](https://craft.wiki/) | Product documentation | Reference only; not executable | Use only as a documentation-structure reference. |
+
+No third-party row above is marked Loaded, Executed, or Conformance-tested. This is intentional until guest-side evidence exists.
+
+## Required record for every execution attempt
+
+- [ ] Upstream project URL, release/version, and source commit.
+- [ ] Exact executable path, file size, and SHA-256 hash.
+- [ ] Target architecture and PE subsystem.
+- [ ] Complete import inventory, required DLLs, and dynamically resolved APIs where known.
+- [ ] Required OS facilities and known unsupported dependencies.
+- [ ] Shakilla commit SHA and exact build/test commands.
+- [ ] QEMU version or physical-machine details; BIOS or UEFI firmware selection.
+- [ ] Test scenario, expected behavior, expected exit status, and negative cases.
+- [ ] Guest serial output, debug markers, test artifacts, and final classification.
+- [ ] Repeat count and result consistency for Conformance-tested entries.
+
+## Promotion rules
+
+1. Select a specific executable component; do not register an entire repository as though every binary has the same requirements.
+2. Inspect imports and runtime dependencies before attempting execution. Reject or defer workloads that require unsupported facilities.
+3. Start with small, deterministic console applications that exercise a clearly bounded API surface.
+4. Add GUI, installer, shell, networking, storage-heavy, and device-dependent applications only after their prerequisites have independent end-to-end tests.
+5. Record failures as Blocked or failed attempts. Do not remove failing workloads to make a compatibility report appear healthier.
+6. Do not make a general Windows compatibility claim from one application. Publish only the exact application and behavior scope that has passed.
+
+## Related engineering tasks
+
+- [TASK-03 — Windows Compatibility Contract](in-progress/TASK-03-windows-compatibility-contract.md)
+- [TASK-04 — PE Loader Hardening](in-progress/TASK-04-pe-loader-hardening.md)
+- [TASK-12 — Project Status and Evidence Dashboard](in-progress/TASK-12-project-status-and-evidence-dashboard.md)
+- [External Reference Review](audit/2026-12-21-external-reference-review.md)

@@ -5,10 +5,33 @@ own freestanding `no_std` kernel and a Windows-compatible user-mode personality:
 real PE32+ `.exe` programs run in ring 3, import real PE DLLs such as
 `kernel32.dll`, and reach the kernel through `ntdll.dll` syscall stubs.
 
+## Product direction
+
+**Shakilla is the operating system; applications are workloads used to prove what
+the operating system can run.** The Windows-compatible user-mode environment is
+one subsystem of Shakilla, not a claim that the whole OS is already a Windows
+replacement.
+
+Third-party projects and applications listed in the engineering research are
+test candidates, not Shakilla components, bundled applications, dependencies,
+or proof of compatibility. A program is not considered to run merely because
+its source code exists, it compiles, its PE headers parse, or the loader maps it.
+The guest must actually execute it and produce recorded evidence for the
+defined test scenario.
+
+Use the internal
+[Application Compatibility Workload Register](docs/internal/application-compatibility-workloads.md)
+to distinguish candidates from programs that have been loaded, executed, or
+conformance-tested. Compatibility claims must stay within the exact binary,
+API surface, scenario, firmware, and test environment that passed.
+
 ## Current status
 
-Milestone 0 boots and passes end-to-end under QEMU with both BIOS and UEFI
-firmware:
+Milestone 0 documents the baseline boot-to-user-mode execution path under QEMU.
+BIOS and UEFI are separate verification targets; their current pass/fail state
+must be taken from the latest GitHub Actions run for the exact commit being
+reviewed. The example serial markers below describe the expected baseline
+success trace. They are not, by themselves, proof that the latest CI run passed.
 
 1. The bootloader (`bootloader` 0.11.17) loads the kernel and supplies memory
    map + physical-memory direct map.
@@ -24,7 +47,7 @@ firmware:
    kernel syscall, allocates/frees memory, queries the performance counter,
    checks PID/TID and exits with `ExitProcess(0)`.
 
-The serial log from `cargo run -p xtask -- test` ends with:
+The expected serial markers for the baseline scenario are:
 
 ```
 KERNEL_OK
