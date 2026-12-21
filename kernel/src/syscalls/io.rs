@@ -36,8 +36,9 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     Ok(value) => value,
                     Err(status) => return Outcome::Status(status),
                 };
-                let length = match user::stack_arg(&state.space, frame, 7) {
-                    Ok(value) => value,
+                // `Length` is a 32-bit parameter; mask the slot (TASK-05).
+                let length = match user::stack_arg_u32(&state.space, frame, 7) {
+                    Ok(value) => value as u64,
                     Err(status) => return Outcome::Status(status),
                 };
                 if length > MAX_WRITE {
@@ -102,8 +103,9 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let length = match user::stack_arg(&state.space, frame, 7) {
-        Ok(value) => value,
+    // `Length` is a 32-bit parameter; mask the slot (TASK-05).
+    let length = match user::stack_arg_u32(&state.space, frame, 7) {
+        Ok(value) => value as u64,
         Err(status) => return Outcome::Status(status),
     };
     if length > MAX_WRITE {
@@ -161,8 +163,9 @@ pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let length = match user::stack_arg(&state.space, frame, 7) {
-        Ok(value) => value,
+    // `Length` is a 32-bit parameter; mask the slot (TASK-05).
+    let length = match user::stack_arg_u32(&state.space, frame, 7) {
+        Ok(value) => value as u64,
         Err(status) => return Outcome::Status(status),
     };
     if length > MAX_WRITE {
@@ -225,8 +228,9 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let length = match user::stack_arg(&state.space, frame, 7) {
-        Ok(value) => value,
+    // `Length` is a 32-bit parameter; mask the slot (TASK-05).
+    let length = match user::stack_arg_u32(&state.space, frame, 7) {
+        Ok(value) => value as u64,
         Err(status) => return Outcome::Status(status),
     };
     // Zero length succeeds immediately with zero bytes read, matching the

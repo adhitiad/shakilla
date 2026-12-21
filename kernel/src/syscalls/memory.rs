@@ -60,12 +60,12 @@ pub fn allocate_virtual_memory(state: &mut ProcessState, frame: &SyscallFrame) -
     }
     let base_ptr = frame.rdx;
     let size_ptr = frame.r9;
-    let allocation_type = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let allocation_type = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let protect = match user::stack_arg(&state.space, frame, 6) {
-        Ok(value) => value as u32,
+    let protect = match user::stack_arg_u32(&state.space, frame, 6) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
     if allocation_type & (MEM_RESERVE | MEM_COMMIT) != (MEM_RESERVE | MEM_COMMIT)

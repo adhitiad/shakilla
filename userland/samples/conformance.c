@@ -172,6 +172,26 @@ static void check_virtual_memory(void) {
     /* Freeing a base that was never allocated: 87. */
     expect_false("vfree_unrecorded_base", VirtualFree((LPVOID)0x1000, 0, 0x8000),
                  ERR_INVALID_PARAMETER);
+    /* TASK-05: an explicit base must be page-aligned: 87. */
+    r = VirtualAlloc((LPVOID)0x1234, 4096, 0x3000, 0x04);
+    e = GetLastError();
+    expect_alloc_fail("valloc_unaligned_base", r, e, ERR_INVALID_PARAMETER);
+    /* TASK-05: a size that overflows the cap is rejected before rounding. */
+    r = VirtualAlloc(0, 0xFFFFFFFFFFFFFFFFull, 0x3000, 0x04);
+    e = GetLastError();
+    expect_alloc_fail("valloc_size_overflow", r, e, ERR_INVALID_PARAMETER);
+    /* TASK-05: an explicit base overlapping a live mapping is rejected:
+       STATUS_CONFLICTING_ADDRESSES -> 487. */
+    LPVOID first = (LPVOID)VirtualAlloc((LPVOID)0x70000000, 4096, 0x3000, 0x04);
+    if (first == 0) {
+        fail("valloc_explicit_base");
+    } else {
+        LPVOID second = VirtualAlloc(first, 4096, 0x3000, 0x04);
+        DWORD e2 = GetLastError();
+        expect_alloc_fail("valloc_occupied_base", second, e2,
+                          ERR_INVALID_ADDRESS);
+        expect_true("valloc_explicit_release", VirtualFree(first, 0, 0x8000));
+    }
 }
 
 /* CloseHandle semantics for standard and table handles. */

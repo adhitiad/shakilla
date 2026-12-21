@@ -31,8 +31,8 @@ pub fn query_directory_file(
     let handle = frame.r10 as usize;
     let buffer_ptr = frame.r8;
     let length = frame.r9 as usize;
-    let class = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let class = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 

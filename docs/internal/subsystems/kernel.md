@@ -42,6 +42,14 @@ not at boot.
   `PAGE_WRITABLE` for kernel writes). Violations return
   `STATUS_ACCESS_VIOLATION`.
 - Unknown SSNs return `STATUS_NOT_IMPLEMENTED`.
+- The NTSTATUS is delivered through the live `SyscallFrame` the entry stub
+  pops into RAX; VEH context restoration uses `Outcome::Frame` so dispatch
+  does not overwrite the restored user RAX (TASK-05).
+- 32-bit stack parameters are masked by `stack_arg_u32`: the x64 convention
+  leaves the upper half of a narrower argument undefined, and reading the full
+  slot picks up stale stack garbage (TASK-05 finding T5-13).
+- Per-process resource caps: 16384 handles, 256 TLS slots; 64 processes
+  system-wide. Exhaustion returns `STATUS_NO_MEMORY` (TASK-05).
 
 SSNs live in `crates/abi/src/lib.rs` and are documented in
 [docs/public/architecture-overview.md](../../public/architecture-overview.md)

@@ -57,6 +57,7 @@ The immediate blocker is verification: the latest inspected CI run reported succ
 - Impact: a missed pointer validation, integer overflow, or cross-page copy bug can crash or corrupt the kernel.
 - Action: audit every syscall input/output pointer, length, handle, and status path; add negative tests for unmapped, read-only, overflowing, and cross-page ranges.
 - Task: [TASK-05](../in-progress/TASK-05-syscall-boundary-and-user-memory-audit.md).
+- Resolution (2026-12-21, branch `task-05-syscall-boundary-audit`): all 29 dispatch arms inventoried and audited. One unchecked-dereference class found and fixed (registry `UNICODE_STRING` buffer reads, T5-01), plus 32-bit stack-argument decoding (T5-13, pre-existing on `main` and silently breaking console/file I/O after deep stack usage), failure-path state leaks, unbounded per-process resources, weak VEH handler validation, and a missing handle-ownership check. Negative boundary tests added to the conformance suite; BIOS + UEFI runs green with `STDIN_OK` restored. Findings: [task05-syscall-boundary-audit.md](2026-12-21-task05-syscall-boundary-audit.md). K1 (blocking multi-object wake) remains open under TASK-06.
 
 ### A-06 — Handle, process, and thread lifecycle semantics are simplified
 - Severity: P1

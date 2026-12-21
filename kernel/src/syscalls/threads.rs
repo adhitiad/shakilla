@@ -83,8 +83,8 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     let stack_size = frame.rdx;
     let start = frame.r8;
     let parameter = frame.r9;
-    let creation_flags = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let creation_flags = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
     let tid_ptr = match user::stack_arg(&state.space, frame, 6) {

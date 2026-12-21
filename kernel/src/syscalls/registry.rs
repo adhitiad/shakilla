@@ -168,7 +168,7 @@ pub fn set_value_key(
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let data_length = match user::stack_arg(&state.space, frame, 6) {
+    let data_length = match user::stack_arg_u32(&state.space, frame, 6) {
         Ok(value) => value as usize,
         Err(status) => return Outcome::Status(status),
     };
@@ -235,7 +235,7 @@ pub fn query_value_key(
     let value_name_va = frame.rdx;
     let _class = frame.r8 as u32;
     let buffer_va = frame.r9;
-    let buffer_length = match user::stack_arg(&state.space, frame, 5) {
+    let buffer_length = match user::stack_arg_u32(&state.space, frame, 5) {
         Ok(value) => value as usize,
         Err(status) => return Outcome::Status(status),
     };

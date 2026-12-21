@@ -68,12 +68,12 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     let desired_access = frame.rdx as u32;
     let object_attributes = frame.r8;
     let iosb_ptr = frame.r9;
-    let share_access = match user::stack_arg(&state.space, frame, 7) {
-        Ok(value) => value as u32,
+    let share_access = match user::stack_arg_u32(&state.space, frame, 7) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let disposition = match user::stack_arg(&state.space, frame, 8) {
-        Ok(value) => value as u32,
+    let disposition = match user::stack_arg_u32(&state.space, frame, 8) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 
@@ -235,8 +235,8 @@ pub fn query_information_file(state: &mut ProcessState, frame: &SyscallFrame) ->
     let iosb_ptr = frame.rdx;
     let buffer_ptr = frame.r8;
     let length = frame.r9 as usize;
-    let class = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let class = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 

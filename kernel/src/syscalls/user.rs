@@ -126,10 +126,29 @@ pub fn read_wstr(space: &AddressSpace, va: u64, units: usize) -> Result<Vec<u16>
     Ok(units_out)
 }
 
+/// Read stack argument `index` (5 or greater) as a 32-bit value.
+///
+/// The x64 convention leaves the upper half of a slot that carries a
+/// narrower argument undefined; the stub's declared type governs, so a
+/// `ULONG`/`DWORD` parameter must be masked to 32 bits. Reading the full
+/// slot would pick up stale stack garbage left by earlier, deeper calls —
+/// that made `NtWriteFile`/`NtReadFile` reject legitimate lengths once the
+/// stack padding was no longer zero (TASK-05 audit finding).
+pub fn stack_arg_u32(
+    space: &AddressSpace,
+    frame: &SyscallFrame,
+    index: usize,
+) -> Result<u32, i32> {
+    stack_arg(space, frame, index).map(|value| value as u32)
+}
+
 /// Read argument `index` (5 or greater) from the user stack using the Windows
 /// x64 syscall ABI: arg5 at `[user_rsp + 0x28]`, then 8 bytes per argument.
 /// The stack argument area sits above the stub's return address, so it is
 /// unaffected by `syscall` switching stacks.
+///
+/// Only use this for arguments declared 64-bit in the stub signature
+/// (pointers, `SIZE_T`); 32-bit parameters go through [`stack_arg_u32`].
 pub fn stack_arg(space: &AddressSpace, frame: &SyscallFrame, index: usize) -> Result<u64, i32> {
     if index < 5 {
         return Err(STATUS_INVALID_PARAMETER);

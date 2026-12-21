@@ -8,6 +8,12 @@ start.
 
 ### Added
 
+- TASK-05 syscall boundary conformance checks: invalid user-buffer tests
+  (`readfile_null_buffer`, `readfile_unmapped_buffer`,
+  `readfile_readonly_buffer`, `writefile_unmapped_buffer`,
+  `writefile_writable_unmapped_buffer` → Win32 error 998), positive
+  cross-page/unaligned buffer reads, and `valloc_unaligned_base`/
+  `valloc_occupied_base` (errors 87/487) in the conformance suite.
 - TASK-03 Windows-compatibility conformance suite:
   `userland/samples/conformance.h`, `conformance.c` and `conformance_fs.c`
   are linked into `Apps/hello.exe` and assert the documented success and
@@ -49,6 +55,16 @@ start.
 
 ### Changed
 
+- TASK-05 syscall-boundary hardening and documentation sync: per-process
+  resource caps (16384 handles, 256 TLS slots, 64 processes), VEH handler
+  addresses restricted to loaded module images with a re-entrancy guard,
+  `NtCreateProcess` output pointers validated up front and failed creations
+  left inert, `NtTerminateProcessEx` requires the handle in the caller's
+  table, registry syscalls validate `UNICODE_STRING` buffers and no longer
+  write an IOSB into wrong argument slots, and `NtCreateThread` rejects
+  overlapping stack/TEB ranges with rollback on every failure path. Findings
+  recorded in
+  `docs/internal/audit/2026-12-21-task05-syscall-boundary-audit.md`.
 - TASK-03 compatibility contract: `docs/public/api-reference.md` re-audited
   row-by-row against the implementation (syscall handlers, `ntdll` stubs,
   `kernel32` wrappers, PE loader, test samples); stale rows corrected
@@ -68,6 +84,18 @@ start.
 
 ### Fixed
 
+- TASK-05 32-bit stack-argument decoding: `stack_arg` read full 64-bit slots
+  for parameters the stub signatures declare as `ULONG`/`DWORD`
+  (`NtWriteFile`/`NtReadFile` `Length`, registry lengths). The x64 convention
+  leaves the upper half of a narrower argument undefined, so once the stack
+  padding held stale non-zero garbage (the conformance suite's deeper stack
+  usage), legitimate lengths were read as e.g. `0x1_0000_0013` and rejected
+  with `STATUS_INVALID_PARAMETER` — silently breaking every `WriteFile`/
+  `ReadFile` after the suite, including the stdin scenario (`STDIN_OK`
+  vanished while CI stayed green because `STDIN_OK` is not a required
+  marker). All 32-bit stack parameters now go through `stack_arg_u32`.
+  Pre-existing on `main`; diagnosed with temporary kernel diagnostics
+  (TASK-05 audit finding T5-13).
 - TASK-03 syscall return-value contract: the dispatch epilogue wrote the
   NTSTATUS into the thread's *saved* frame instead of the live syscall
   frame, so every immediate syscall returned its SSN as the user-visible
