@@ -1,0 +1,16 @@
+[package]
+name = "shakilla-pe"
+version = "0.1.0"
+edition = "2021"
+description = "Bounds-checked PE32/PE32+ header parser for no_std kernels"
+
+[features]
+default = []
+alloc = []
+std = []
+
+[dependencies]
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

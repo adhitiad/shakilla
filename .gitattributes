@@ -1,0 +1,54 @@
+# Normalize every text file to LF in the repository and in working trees.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF on checkout.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell scripts (MSYS/WSL/Git Bash) and sources must stay LF.
+*.sh text eol=lf
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.def text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+
+# Binary artifacts: never normalize, diff or merge as text.
+*.img binary
+*.iso binary
+*.fd binary
+*.efi binary
+*.bin binary
+*.exe binary
+*.dll binary
+*.pdb binary
+*.o binary
+*.a binary
+*.lib binary
+*.obj binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.bmp binary
+*.zip binary
+*.tar binary
+*.gz binary
+*.xz binary
+*.zst binary
+
+# Lockfiles are generated; mark them so GitHub collapses their diffs.
+Cargo.lock linguist-generated=true
+userland/Cargo.lock linguist-generated=true
+
+# Docs and agent instructions are not OS source code for language stats.
+*.md linguist-documentation=true
+docs/** linguist-documentation=true
+.agents/** linguist-documentation=true

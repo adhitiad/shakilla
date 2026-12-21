@@ -1,0 +1,9 @@
+[workspace]
+resolver = "3"
+members = ["kernel", "crates/pe", "crates/abi", "crates/wincompat/ntdll", "crates/wincompat/kernel32", "xtask"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

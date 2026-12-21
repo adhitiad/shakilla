@@ -1,0 +1,319 @@
+# Shakilla Architecture
+
+This document describes what the current Shakilla kernel actually implements.
+Anything not listed here is not implemented yet (see
+[docs/internal/roadmap.md](../internal/roadmap.md)).
+
+## Windows compatibility layers
+
+Shakilla maps the Windows ecosystem onto its own kernel services with four
+layers. The table below maps each layer to the modules that implement it and
+the current status.
+
+| Layer | Modules | Status |
+| --- | --- | --- |
+| 1. Standalone `no_std` kernel | `kernel/` (arch, memory, scheduler, syscalls) | Implemented: paging, frame allocator, kernel heap, cooperative/syscall-bound scheduler, spinlocks. Kernel synchronization objects (events, mutexes, waits) are partial. |
+| 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal. Forwarded exports, TLS directory, delay-load imports and API sets are not implemented. |
+| 3. NT/Win32 compatibility | `userland/ntdll`, `userland/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x0E`, console/files/thread/memory/TLS APIs. `kernelbase`, process objects, APCs, richer handle semantics and most Win32 surface are missing. |
+| 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind, TLS callbacks and full PEB coverage are missing. |
+
+## Boot flow
+
+1. `bootloader` 0.11.17 builds a BIOS or UEFI disk image containing the kernel
+   ELF. Boot configuration uses the default framebuffer, dynamic physical
+   memory mapping and a 256 KiB kernel stack.
+2. `kernel_main` (in `kernel/src/main.rs`) runs in order:
+   - initialize COM1 serial console (`console::init`);
+   - read `physical_memory_offset` from `BootInfo`;
+   - load GDT/TSS (`arch::gdt::init`) and IDT (`arch::idt::init`);
+   - remap the 8259 PIC and program the PIT (`arch::interrupts::init_pic`);
+   - initialize the PS/2 keyboard controller (`input::init`);
+   - initialize the physical frame bitmap (`memory::frame::init`) and 32 MiB
+     kernel heap (`memory::heap::init`);
+   - program syscall MSRs and EFER.NXE (`arch::syscall::init`);
+   - enable SSE/x87 in CR0/CR4 (`arch::enable_sse`);
+   - hand control to `process::start`.
+3. `process::start` parses the embedded initramfs, loads `System32/ntdll.dll`,
+   `System32/kernel32.dll` and `Apps/hello.exe` into a new address space,
+   creates the main user stack/TEB/PEB/process parameters, prints `KERNEL_OK`,
+   installs the process state with the main thread, sets user GS base and enters
+   ring 3 with a hand-built `IRETQ` frame (CS `0x23`, SS `0x1B`, RFLAGS `0x202`,
+   RSP `STACK_TOP - 8`). User-created threads are started later by the
+   scheduler through `SYSRET`.
+
+The embedded initramfs is produced by `xtask` at `target/initramfs.img` and
+copied into the kernel build's `OUT_DIR` by `kernel/build.rs`, which also
+substitutes an empty archive so plain `cargo check` does not require xtask.
+
+## Memory management
+
+### Physical frames (`memory/frame.rs`)
+
+- A bitmap covers 16,777,216 frames of 4 KiB each (64 GiB addressable).
+- `init` starts with all frames marked used, then releases usable regions from
+  the bootloader memory map; physical frames below 1 MiB are always reserved.
+- `alloc_frame` returns a zeroed frame, scanning round-robin.
+  `free_frame` returns a frame; `reserve_contiguous` reserves physically
+  contiguous frames for the kernel heap.
+- Physical memory is accessed through the bootloader's direct map
+  (`phys_to_virt(pa) = pa + PHYS_OFFSET`).
+
+### Kernel heap (`memory/heap.rs`)
+
+32 MiB of contiguous physical frames exposed through the direct map, managed
+by `linked_list_allocator::LockedHeap` as the global allocator.
+
+### Paging (`memory/paging.rs`)
+
+- 4-level x86_64 page tables; `AddressSpace` owns the physical address of its
+  PML4 (`root`).
+- `AddressSpace::new(kernel_root)` copies present supervisor-only PML4 entries
+  from indices 1..511 and leaves PML4 slot 0 private for user space. All
+  current user mappings live below 512 GiB (`0x0000_0080_0000_0000`), inside
+  slot 0: user stack, TEB/PEB, heap and images. The bootloader's low identity
+  mappings in slot 0 are deliberately not shared.
+- Intermediate page tables are allocated with `PRESENT | WRITABLE | USER`.
+  Leaf permissions come from `PAGE_USER`, `PAGE_WRITABLE` and `PAGE_NX` as
+  requested by the loader, environment setup or syscalls.
+- `map_page`, `map_new_page`, `protect_page`, `unmap_page`,
+  `is_range_free`, `find_free_region` and byte/u16/u32/u64 read/write helpers
+  operate through the direct physical map. Kernel-side `write_bytes` patches
+  through the direct map regardless of the leaf permission, which is how the
+  loader writes sections and then applies final protections and how it patches
+  relocations/IAT entries on read-only pages.
+- EFER.NXE is enabled before any NX page is used.
+
+### Upper canonical memory layout
+
+| Virtual range / address | Purpose |
+| --- | --- |
+| `0x0000_0080_0000_0000` | User address limit (exclusive) |
+| `0x1400_0000_000` | Preferred base of `Apps/hello.exe` (5 GiB) |
+| `0x1800_0000_000` | Preferred base of `ntdll.dll` (6 GiB) |
+| `0x1802_0000_000` | Preferred base of `kernel32.dll` (from `/BASE`) |
+| `0x4000_0000`..`0x4100_0000` | First created-thread user stack (grows downward) |
+| `0x5000_0000`..`0x5010_0000` | Main user stack |
+| `0x6000_0000` | Main TEB |
+| `0x6100_0000` | Created-thread TEB pool (one page per thread) |
+| `0x6000_1000` | PEB |
+| `0x6000_2000` | `RTL_USER_PROCESS_PARAMETERS` |
+| `0x6000_3000`..`0x6000_5000` | UTF-16 strings arena (image path, command line, DLL path) |
+| `0x7000_0000`..`0x7F00_0000` | Zero-based `VirtualAlloc` search window, 64 KiB granularity |
+| `0x1_0000_0000`..`0x3_0000_0000` | Fallback image base window when a preferred base is occupied |
+| `0x1000_0000_0000` | Kernel image virtual base (shared from index 32) |
+| `0x1800_0000_0000` | Bootloader kernel stack region (shared from index 192) |
+| `0x2800_0000_0000` | Physical-memory direct map (shared from index 80) |
+
+### Descriptor tables (`arch/gdt.rs`, `arch/idt.rs`)
+
+GDT layout:
+
+| Selector | Entry |
+| --- | --- |
+| `0x00` | Null |
+| `0x08` | Kernel code (64-bit, DPL 0) |
+| `0x10` | Kernel data (DPL 0) |
+| `0x18` | User data (DPL 3); `SYSRET` loads `0x1B` |
+| `0x20` | User code (64-bit, DPL 3); `SYSRET` loads `0x23` |
+| `0x28` | 16-byte 64-bit TSS descriptor |
+
+The TSS sets `RSP0` to the top of a 64 KiB static IRQ stack (used when an
+interrupt or exception arrives from ring 3) and `IST1` to a 16 KiB
+double-fault stack.
+
+The IDT has vectors 0..47 installed as DPL 0 interrupt gates (clears IF on
+entry). Vector 8 (double fault) uses IST1. The 8259 PIC is remapped to vectors
+`0x20..0x2F`; only IRQ0 (PIT, 100 Hz) and IRQ1 (keyboard) are unmasked. IRQ0
+increments `interrupts::TICKS`; IRQ1 reads port `0x60`, stores it in
+`LAST_SCANCODE` and feeds `input::irq1`, which translates make codes into the
+kernel keyboard buffer.
+Exceptions print vector, error code, RIP, CS, RFLAGS, register dump and CR2
+(for page faults) through COM1, then terminate QEMU with failure code 35.
+There is no page-fault fixup or demand paging: kernel faults are fatal.
+
+### Console (`console.rs`)
+
+COM1 (`0x3F8`), 115200 baud, 8N1, polled transmitter with FIFO enabled.
+`\n` is translated to `\r\n`. All kernel diagnostics and user output go to
+serial.
+
+### Keyboard input (`input.rs`)
+
+`input::init` enables the PS/2 controller and the keyboard, then clears any
+firmware leftovers. IRQ1 pushes translated bytes into a 256-byte ring buffer.
+The US layout table covers letters, digits, punctuation, space, Enter and
+Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin blocks until
+the requested number of bytes is available. The automated QEMU test injects
+keys through the QEMU monitor; that injection path is still being debugged, so
+stdin is not yet covered by a passing end-to-end test.
+
+## Syscall interface (`arch/syscall.rs`, `syscalls/`)
+
+MSRs:
+
+- `STAR[47:32] = 0x08` (kernel CS); `STAR[63:48] = 0x10` so `SYSRET` produces
+  SS `0x1B` and CS `0x23`.
+- `LSTAR = syscall_entry`.
+- `FMASK = 0x47700` clears IF, TF, DF, IOPL, NT and AC on entry.
+- User mode has `GS_BASE = TEB`, `KERNEL_GS_BASE = &PER_CPU`. Entry executes
+  `swapgs`; the kernel uses `GS` as a per-CPU block (offset 0: syscall stack
+  top, offset 8: saved user RSP) and `SYSRET` executes `swapgs` after restoring
+  user registers. The syscall stack is a static 32 KiB area.
+
+Register ABI follows Windows x64:
+
+| Register | Meaning |
+| --- | --- |
+| `RAX` | SSN on entry, NTSTATUS on return |
+| `R10` | Argument 1 |
+| `RDX` | Argument 2 |
+| `R8` | Argument 3 |
+| `R9` | Argument 4 |
+| `[user_rsp + 0x28 + 8*n]` | Argument 5+ (`n = 0` for arg 5) |
+| `RCX`, `R11` | Clobbered (user RIP/RFLAGS saved by `SYSCALL`/`SYSRET`) |
+
+The entry stub saves user RSP in the per-CPU scratch slot, switches to the
+syscall stack, builds a `SyscallFrame`, calls `syscall_dispatch` through the
+System V ABI used by the kernel target, writes the return status into
+`frame.rax`, restores registers and returns with `sysretq`.
+
+User pointers are validated by `syscalls/user.rs`: ranges must not overflow,
+must stay below `0x0000_8000_0000_0000`, and every covered page must be mapped
+with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
+`STATUS_ACCESS_VIOLATION`; unknown SSNs return `STATUS_NOT_IMPLEMENTED`.
+
+### Syscall table
+
+| SSN | Name | Arguments | Milestone 0 behavior |
+| --- | --- | --- | --- |
+| `0x00` | `NtTerminateProcess` | `(ProcessHandle, ExitStatus)` | Only `CURRENT_PROCESS` (`usize::MAX`). Status 0 prints `USER_EXIT_OK` and exits QEMU with `0x10` (host code 33); nonzero prints `USER_EXIT_FAILURE` and exits with `0x11` (host code 35). |
+| `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Accepts `HANDLE_STDOUT` (`0x101`) and `HANDLE_STDERR` (`0x102`), max 16 MiB. Copies user buffer in 4 KiB chunks to COM1, then writes `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Event/APC/ByteOffset/Key ignored. |
+| `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs file handle into the user buffer and fills `IO_STATUS_BLOCK`. `HANDLE_STDIN` still returns `STATUS_NOT_IMPLEMENTED`; console input is not implemented. |
+| `0x03` | `NtClose` | `(Handle)` | Closes kernel-created table handles (`0x200` and above). The three standard handles are accepted and remain valid. |
+| `0x04` | `NtAllocateVirtualMemory` | `(ProcessHandle, BaseAddress*, ZeroBits, RegionSize*, AllocationType, Protect)` | `CURRENT_PROCESS` only. Requires `ZeroBits <= 16` and `AllocationType == MEM_RESERVE | MEM_COMMIT` (`0x3000`); other combinations return `STATUS_NOT_SUPPORTED`. `Protect` must be one of `PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`, `PAGE_EXECUTE_READ`, `PAGE_EXECUTE_READWRITE`. Size 1..=256 MiB rounded up to pages. Base 0 picks the first free 64 KiB-aligned slot in `0x7000_0000..0x7F00_0000`; an explicit base must be page-aligned, free, and fit below the user limit. Maps zeroed user pages with the requested flags, writes back the aligned base and size, and records the allocation for later release. |
+| `0x05` | `NtFreeVirtualMemory` | `(ProcessHandle, BaseAddress*, RegionSize*, FreeType)` | `CURRENT_PROCESS` only. Supports `MEM_RELEASE` (`0x8000`) with `RegionSize == 0` for a previously recorded allocation: unmaps every page, frees the frames and returns success. `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`. |
+| `0x06` | `NtDelayExecution` | `(Alertable, DelayInterval*)` | Reads the signed 64-bit interval in 100 ns units. Negative = relative to now (rounded up to PIT ticks, at least one), positive = absolute tick count since boot, zero = return immediately. Waits with interrupts enabled around `HLT` until `TICKS` reaches the deadline. `Alertable` is ignored (no APC delivery). |
+| `0x07` | `NtQueryPerformanceCounter` | `(Counter*, Frequency*)` | Either pointer may be null. Writes `TICKS * 100_000` as the counter and `10_000_000` (10 MHz virtual frequency) as the frequency. Resolution is limited by the 100 Hz PIT to 10 ms ticks. |
+| `0x08` | `NtCreateThread` | `(ThreadHandle*, StackSize, StartAddress, Parameter, CreationFlags, ThreadId*)` | Shakilla's own simplified thread creation. Maps a 1 MiB user stack (or the requested page-aligned size, max 16 MiB) and a TEB, writes `ntdll!RtlUserThreadStart` as the thread return address, and queues the thread as Ready (or Suspended when `CREATE_SUSPENDED` is set). Other flags return `STATUS_NOT_SUPPORTED`. |
+| `0x09` | `NtExitThread` | `(ExitStatus)` | Marks the calling thread Exited, wakes threads waiting on its handle and schedules another thread. When no thread remains, the process run ends. |
+| `0x0A` | `NtWaitForSingleObject` | `(Handle, Alertable, Timeout*)` | Waits on a thread handle. `Timeout` is a `LARGE_INTEGER` in 100 ns units (negative relative, positive absolute, null/zero infinite). Already-exited threads return immediately. Non-thread handles return `STATUS_INVALID_HANDLE`. |
+| `0x0B` | `NtCreateFile` | `(FileHandle*, DesiredAccess, ObjectAttributes, IoStatusBlock, AllocationSize*, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer*, EaLength)` | Read-only support for files already in the initramfs. Only `GENERIC_READ`, `FILE_SHARE_READ` and `OPEN_EXISTING` (or disposition 1) are accepted. Windows paths under `C:\Shakilla\` map case-insensitively to initramfs names. |
+| `0x0C` | `NtQueryInformationFile` | `(Handle, IoStatusBlock*, Buffer*, Length, FileInformationClass)` | Supports `FileStandardInformation` (class 5) and `FilePositionInformation` (class 4) for initramfs files. Other classes return `STATUS_INVALID_INFO_CLASS`. |
+| `0x0D` | `NtYieldExecution` | `()` | Gives another Ready thread the CPU; returns immediately when the current thread is the only runnable one. |
+| `0x0E` | `NtTls` | `(Operation, Slot, ValueOrOutPointer)` | Custom per-thread TLS slots. `TLS_ALLOC` grows the slot table for every thread and writes the new slot; `TLS_FREE`, `TLS_SET_VALUE` and `TLS_GET_VALUE` operate on the calling thread's values. `kernel32.dll` exposes the real `TlsAlloc`/`TlsFree`/`TlsSetValue`/`TlsGetValue` signatures. |
+| `0x0F` | `NtCreateEvent` | `(EventHandle*, ManualReset, InitialState)` | Creates a process-local synchronization event. `kernel32.dll` exposes `CreateEventA`/`CreateEventW`. |
+| `0x10` | `NtSetEvent` | `(EventHandle)` | Signals the event and wakes every thread blocked on it; auto-reset events are consumed by the first waiter. |
+| `0x11` | `NtResetEvent` | `(EventHandle)` | Clears the event state. |
+
+`crates/abi/src/lib.rs` holds the SSNs, NTSTATUS values, handle constants and
+shared structures; `ntdll.dll` exports one naked syscall stub per entry.
+
+## Scheduler and threads (`sched/`)
+
+- One process runs one or more user threads. Each thread owns a user stack, a
+  TEB and a saved `SyscallFrame` user context.
+- The scheduler is cooperative and syscall-bound preemptive: a thread yields
+  when it blocks, exits, calls `NtYieldExecution`, or when its 3-tick quantum
+  expires at a syscall boundary. There is no timer-driven context switch inside
+  arbitrary user code yet.
+- Context switches copy the selected thread's saved frame into the current
+  `SyscallFrame`; the syscall entry stub then restores it and executes `SYSRET`.
+  `set_next_user_gs` prepares `GS_BASE`/`KERNEL_GS_BASE` so the epilogue
+  `swapgs` installs the new thread's TEB for user mode.
+- New threads enter through `ntdll!RtlUserThreadStartThunk`, which moves the
+  parameter from `R10` into `RCX` and jumps to the start address in `R8`
+  (`SYSRET` clobbers `RCX` with the user RIP). When the thread function
+  returns, `ntdll!RtlUserThreadStart` forwards the `EAX` result to
+  `NtExitThread`.
+- `Sleep` and timed waits block the calling thread and let another Ready thread
+  run. `WaitForSingleObject` on a thread handle is woken when that thread exits.
+
+## PE loader (`loader/`)
+
+- The allocation-free `shakilla-pe` crate (`crates/pe/`) parses DOS/COFF/optional
+  headers and exposes section headers and data directories as slices read on
+  demand from the original image bytes. The kernel depends on it because the
+  loader must not copy or allocate the section table before user mode starts.
+- `loader/pe.rs` wraps `shakilla-pe` and enforces the kernel policy: PE32+
+  x86_64 only (`0x8664`, optional magic `0x20B`), section alignment `0x1000`,
+  file alignment 1..`0x10000`, `SizeOfImage` up to 256 MiB, at most 96
+  sections, and validates every raw section range and section end against the
+  file and `SizeOfImage`.
+- `mod.rs::load_image` chooses the preferred `ImageBase` when it is page
+  aligned, inside the user range and free; otherwise it searches
+  `0x1_0000_0000..0x3_0000_0000` at 64 KiB steps. Loading away from the
+  preferred base requires a base-relocation directory.
+- `map.rs` reserves every image page, copies headers (up to `SizeOfHeaders`)
+  and raw section data into the new address space, then applies per-page
+  protections from section characteristics: `IMAGE_SCN_MEM_EXECUTE`
+  (`0x2000_0000`) controls executable, `IMAGE_SCN_MEM_WRITE` (`0x8000_0000`)
+  controls writable. Headers and pages not covered by a section default to
+  user read-only, non-executable. No W^X policy is enforced when a section is
+  both writable and executable.
+- `reloc.rs` supports `IMAGE_REL_BASED_ABSOLUTE`, `HIGHLOW` and `DIR64`. Other
+  relocation types fail loading.
+- `exports.rs`/`imports.rs` resolve imports by hint/name or by ordinal (bit 63
+  of the thunk) using the export directory of already loaded modules, matched
+  case-insensitively by base file name. Forwarded exports are rejected. Import
+  patching and relocation writes use the direct-map write path, so read-only
+  image pages can still be fixed up before user mode starts.
+- Load order is fixed in `process.rs`: `ntdll.dll`, `kernel32.dll`, then
+  `Apps/hello.exe`. There is no on-demand DLL loading, no API sets, no KnownDLLs,
+  no TLS callbacks, no SEH/unwind registration, no resources or manifests.
+- Native `ntdll.dll` and `kernel32.dll` are built at their preferred bases
+  (`0x180000000`, `0x180200000`); `hello.exe` links at `0x140000000` with no
+  relocation table, so all three load at their preferred bases in milestone 0.
+
+## Windows process environment (`win/environment.rs`)
+
+Before ring 3 the kernel maps and fills:
+
+- User stack at `0x5000_0000`, 1 MiB, `PAGE_READWRITE | NX`; initial RSP is
+  `STACK_TOP - 8` (so RSP % 16 == 8 at the entry point) with a zero return
+  address slot.
+- TEB at `0x6000_0000`: `NT_TIB.StackBase` (+0x08), `StackLimit` (+0x10),
+  `Self` (+0x30); `ClientId.UniqueProcess` (+0x40) and `UniqueThread` (+0x48)
+  set to 1; `ProcessEnvironmentBlock` (+0x60) pointing to the PEB;
+  `LastErrorValue` (+0x68) is read/written directly by `kernel32` through
+  `gs:[0x68]`.
+- PEB at `0x6000_1000`: `ImageBaseAddress` (+0x10) = loaded EXE base,
+  `ProcessParameters` (+0x20) = `0x6000_2000`.
+- `RTL_USER_PROCESS_PARAMETERS` at `0x6000_2000`: standard handles at
+  +0x20/+0x28/+0x30 (`0x100`, `0x101`, `0x102`), `DllPath` (+0x50),
+  `ImagePathName` (+0x60), `CommandLine` (+0x70). The `CommandLine.Buffer` is
+  at +0x78 and contains `"hello.exe"`; `ImagePathName` contains
+  `"C:\\Shakilla\\Apps\\hello.exe"`.
+- UTF-16 strings (NUL-terminated) in the arena `0x6000_3000..0x6000_5000`.
+
+The process runs with PID 1 and TID 1. There is exactly one process and one
+thread; there is no scheduler or context switching. FPU/SSE state is not saved
+or restored because only one thread exists and kernel code does not use SSE.
+
+## Build pipeline (`xtask`)
+
+`cargo run -p xtask -- build` performs:
+
+1. `cargo build --manifest-path userland/Cargo.toml --target x86_64-pc-windows-msvc --release --target-dir target/userland`
+   producing `ntdll.dll` and `kernel32.dll` (Rust `no_std` cdylibs; `ntdll`
+   performs the actual syscall instructions, `kernel32` imports it with
+   `raw-dylib`; crate builds pass `/BASE` via their `build.rs`).
+2. `dlltool` generates `target/userland/samples/libkernel32.a` from
+   `userland/kernel32/kernel32.def`; MinGW `gcc` compiles
+   `userland/samples/hello.c` into `hello.exe` with `--subsystem,console`,
+   `--entry,entry`, `--image-base,0x140000000`, `--dynamicbase`, `-nostdlib`.
+3. `xtask` writes `target/initramfs.img` with `SHAKFS01`, three entries.
+4. `cargo build -p shakilla-kernel --target x86_64-unknown-none` embeds the
+   archive via `kernel/build.rs`.
+5. `bootloader` creates `target/images/debug/shakilla-bios.img` and
+   `shakilla-uefi.img`.
+
+The QEMU runner (`xtask/src/qemu.rs`) executes
+`qemu-system-x86_64 -m 256M -smp 1 -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04`
+with `-display none` and file-backed serial for tests. If no native QEMU is
+found, it writes a bash script under `target/`, translates paths to
+`/mnt/<drive>/...`, copies the image to `/tmp/shakilla-boot.img` inside WSL
+(direct boot from drvfs failed) and runs QEMU there; the serial log and QEMU
+exit code are echoed back through the WSL stdout.
+
+Kernel dependencies: `bootloader_api` (boot ABI/BootInfo), `linked_list_allocator`
+(heap), `spin` (locks), `shakilla-abi` (shared syscall constants/structs).

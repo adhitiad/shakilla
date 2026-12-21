@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  SHAKILLA_QEMU_TIMEOUT: 60
+  SHAKILLA_OVMF_CODE: /usr/share/OVMF/OVMF_CODE_4M.fd
+  SHAKILLA_OVMF_VARS: /usr/share/OVMF/OVMF_VARS_4M.fd
+
+jobs:
+  release:
+    name: Build, verify and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version label
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Source hygiene
+        run: cargo run --locked -p xtask -- lint
+
+      - name: Boot test (BIOS)
+        run: |
+          cargo run --locked -p xtask -- test --firmware bios
+          cp target/serial.log target/serial-bios.log
+
+      - name: Boot test (UEFI)
+        run: |
+          cargo run --locked -p xtask -- test --firmware uefi
+          cp target/serial.log target/serial-uefi.log
+
+      - name: Build release images
+        run: cargo run --locked -p xtask -- build --release
+
+      - name: Stage release bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          dist="dist/shakilla-$version"
+          mkdir -p "$dist"
+          cp target/images/release/shakilla-bios.img "$dist/"
+          cp target/images/release/shakilla-uefi.img "$dist/"
+          cp target/userland/x86_64-pc-windows-msvc/release/ntdll.dll "$dist/"
+          cp target/userland/x86_64-pc-windows-msvc/release/kernel32.dll "$dist/"
+          cp target/userland/samples/hello.exe "$dist/"
+          cp target/userland/samples/child.exe "$dist/"
+          cp target/initramfs.img "$dist/"
+          cp target/serial-bios.log target/serial-uefi.log "$dist/"
+          (cd "$dist" && sha256sum * > SHA256SUMS)
+          tar -C dist -czf "dist/shakilla-$version.tar.gz" "shakilla-$version"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shakilla-${{ steps.version.outputs.version }}
+          path: |
+            dist/shakilla-${{ steps.version.outputs.version }}/
+            dist/shakilla-${{ steps.version.outputs.version }}.tar.gz
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/shakilla-$version.tar.gz" \
+            "dist/shakilla-$version"/* \
+            --title "Shakilla $GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

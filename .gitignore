@@ -1,0 +1,51 @@
+# Cargo build output (workspace, xtask userland builds, IDE check dirs)
+/target/
+/target-userland/
+/userland/target/
+
+# Generated OS artifacts (xtask images, initramfs, firmware vars, serial logs)
+*.img
+*.iso
+*.fd
+*.efi
+*.log
+
+# Compiled PE binaries and MinGW / linker intermediates
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.a
+*.lib
+*.exp
+*.ilk
+*.map
+
+# Local caches and scratch files
+*.tmp
+*.bak
+*.swp
+*~
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.code-workspace
+
+# Internal docs: ignore everything except active work folders.
+# `/docs/internal/*` (not `/docs/internal/`) is required so Git descends into
+# the directories that the negation rules re-include.
+/docs/internal/*
+!/docs/internal/in-progress/
+!/docs/internal/processing/
+
+# Operating system metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local environment overrides (never commit secrets)
+.env
+.env.*
+!.env.example

@@ -1,0 +1,5 @@
+[package]
+name = "shakilla-abi"
+version = "0.1.0"
+edition = "2021"
+description = "Shared ABI between the Shakilla kernel and its Windows-compatible userland"

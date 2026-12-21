@@ -1,0 +1,131 @@
+# Shakilla OS
+
+Shakilla is a from-scratch x86_64 operating system written in Rust. It has its
+own freestanding `no_std` kernel and a Windows-compatible user-mode personality:
+real PE32+ `.exe` programs run in ring 3, import real PE DLLs such as
+`kernel32.dll`, and reach the kernel through `ntdll.dll` syscall stubs.
+
+## Current status
+
+Milestone 0 boots and passes end-to-end under QEMU with both BIOS and UEFI
+firmware:
+
+1. The bootloader (`bootloader` 0.11.17) loads the kernel and supplies memory
+   map + physical-memory direct map.
+2. The kernel initializes COM1 serial console, GDT/TSS, IDT, 8259 PIC, PIT,
+   physical frame allocator, kernel heap, syscall MSRs and SSE.
+3. The embedded initramfs (`SHAKFS01`) provides `System32/ntdll.dll`,
+   `System32/kernel32.dll` and `Apps/hello.exe`.
+4. The PE loader maps the images, applies base relocations and resolves imports
+   by name/ordinal.
+5. The kernel builds TEB/PEB/process parameters, switches to the process page
+   table and enters `hello.exe` in ring 3 via `IRETQ`.
+6. `hello.exe` writes through `kernel32!WriteFile` -> `ntdll!NtWriteFile` ->
+   kernel syscall, allocates/frees memory, queries the performance counter,
+   checks PID/TID and exits with `ExitProcess(0)`.
+
+The serial log from `cargo run -p xtask -- test` ends with:
+
+```
+KERNEL_OK
+HELLO_PE_OK
+CMDLINE_OK
+VALLOC_OK
+VFREE_OK
+QPC_OK
+IDS_OK
+USER_EXIT_OK
+[xtask] QEMU exit code: 33
+```
+
+Only a small subset of Windows is implemented so far. See
+[docs/public/api-reference.md](docs/public/api-reference.md) for the exact API
+surface and [docs/internal/roadmap.md](docs/internal/roadmap.md) for what is
+planned; nothing on the roadmap should be assumed to work yet.
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `kernel/` | Freestanding `no_std` x86_64 kernel: boot, arch, memory, initramfs, PE loader, Windows environment, syscalls |
+| `userland/` | Windows-personality user-mode DLLs (`ntdll`, `kernel32`), shared ABI crate, C sample programs |
+| `xtask/` | Build, lint, initramfs packing, disk image creation and QEMU runner |
+| `docs/public/` | Public docs: getting started, architecture overview, API reference |
+| `docs/internal/` | Internal docs: ADRs, roadmap, subsystem notes, debugging, release checklist, task workflow |
+| `CONTRIBUTING.md` | Contribution guide, toolchain and PR flow |
+| `CHANGELOG.md` | Release notes |
+| `.agents/` | Rules and reusable skills for agents working in this repository |
+| `pe/` | Allocation-free PE32/PE32+ header parser used by the kernel loader |
+| `opencode.json` | OpenCode project config: loads `.agents/rules/*.md` as instructions and `.agents/skills` as skills |
+
+## Prerequisites
+
+- Rust nightly as pinned by `rust-toolchain.toml` with targets
+  `x86_64-unknown-none`, `x86_64-unknown-uefi`, `x86_64-pc-windows-msvc` and
+  component `rust-src`.
+- MinGW-w64 `gcc` and `dlltool` on `PATH` (used to build the C sample and its
+  import library).
+- `qemu-system-x86_64`. On Windows, native QEMU is used if found (`QEMU` env
+  var or `PATH`); otherwise xtask falls back to WSL with QEMU installed inside
+  the chosen distribution.
+- For UEFI runs: OVMF firmware files. Under WSL the runner expects
+  `/usr/share/OVMF/OVMF_CODE_4M.fd` and `OVMF_VARS_4M.fd`; native runs read
+  `SHAKILLA_OVMF_CODE` / `SHAKILLA_OVMF_VARS` or the default install path.
+
+## Commands
+
+```sh
+cargo run -p xtask -- lint                      # 500-line limit + hygiene checks
+cargo run -p xtask -- build                     # userland -> initramfs -> kernel -> BIOS + UEFI images
+cargo run -p xtask -- test                      # BIOS boot test, expects QEMU exit code 33
+cargo run -p xtask -- test --firmware uefi      # UEFI boot test
+cargo run -p xtask -- run                       # interactive serial console (BIOS)
+cargo run -p xtask -- run --firmware uefi       # interactive serial console (UEFI)
+cargo run -p xtask -- run -- -- -d int          # extra QEMU arguments after `--`
+```
+
+Environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `QEMU` | auto-detected | Path to a native `qemu-system-x86_64` binary |
+| `SHAKILLA_WSL_DISTRO` | `Ubuntu` | WSL distribution used when QEMU is not native |
+| `SHAKILLA_QEMU_TIMEOUT` | `30` | Non-interactive QEMU timeout in seconds |
+| `SHAKILLA_OVMF_CODE` | `C:\Program Files\qemu\share\OVMF_CODE_4M.fd` | Native UEFI code image |
+| `SHAKILLA_OVMF_VARS` | `C:\Program Files\qemu\share\OVMF_VARS_4M.fd` | Native UEFI variables template |
+
+Temporary files for agents and tools go under `E:\opencode\tmp` (`/mnt/e/opencode/tmp`
+in WSL), never under `C:`. OpenCode's global service has `TEMP`, `TMP` and `TMPDIR`
+set to that directory, so its own temp path resolves to `E:\opencode\tmp\opencode`.
+
+The non-interactive test requires all eight markers listed above in the serial
+log, rejects failure/exception markers, and requires QEMU's `isa-debug-exit`
+status 33.
+
+## Continuous integration
+
+GitHub Actions workflows live under `.github/workflows/` and share the setup
+action in `.github/actions/setup` (pinned Rust nightly, MinGW-w64 `gcc`/`dlltool`,
+QEMU and OVMF on `ubuntu-latest`):
+
+| Workflow | Trigger | Checks |
+| --- | --- | --- |
+| `ci.yml` | push, pull request, manual | `xtask lint`, clippy for kernel/PE/ABI/Win32 DLLs, BIOS and UEFI QEMU boot tests, PE relocation evidence artifact |
+| `release.yml` | `v*` tag, manual | lint, BIOS + UEFI boot tests, release build, packaged images/DLLs and GitHub Release publication |
+
+Local ignore rules and line-ending/binary attributes are defined in
+`.gitignore` and `.gitattributes`.
+
+## Documentation
+
+- [docs/public/getting-started.md](docs/public/getting-started.md) — setup and first build
+- [docs/public/architecture-overview.md](docs/public/architecture-overview.md) — boot flow, memory layout, GDT/IDT, syscall table, PE loader, TEB/PEB setup
+- [docs/public/api-reference.md](docs/public/api-reference.md) — implemented Win32/NT APIs, stubs and PE limitations
+- [docs/internal/](docs/internal/README.md) — ADRs, roadmap, subsystem notes, debugging, release checklist, task workflow
+- [CONTRIBUTING.md](CONTRIBUTING.md) — toolchain, code conventions and PR flow
+- [CHANGELOG.md](CHANGELOG.md) — release notes
+- [AGENTS.md](AGENTS.md) — rules for agents editing this repository
+
+## License
+
+Shakilla is released under the MIT License. See [LICENSE](LICENSE).

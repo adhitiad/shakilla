@@ -1,0 +1,282 @@
+//! File and console syscalls: NtWriteFile, NtReadFile, NtClose.
+
+use super::{handles as ht, user, Outcome, ProcessState};
+use crate::arch::syscall::SyscallFrame;
+use shakilla_abi::*;
+
+const MAX_WRITE: u64 = 16 * 1024 * 1024;
+const IO_STATUS_BLOCK_SIZE: usize = 16;
+const CHUNK_SIZE: usize = 4096;
+
+fn is_std_handle(handle: u64) -> bool {
+    handle == HANDLE_STDIN as u64
+        || handle == HANDLE_STDOUT as u64
+        || handle == HANDLE_STDERR as u64
+}
+
+/// `NtWriteFile(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
+///              Buffer, Length, ByteOffset, Key)`
+///
+/// Console handles write to the serial console. File handles are read-only in
+/// this milestone, so writes return `STATUS_ACCESS_DENIED`.
+pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let handle = frame.r10;
+    if !is_std_handle(handle) {
+        return match ht::get(&state.handles, handle as usize) {
+            Some(ht::Handle::File(file)) => {
+                if !file.writable {
+                    return Outcome::Status(STATUS_ACCESS_DENIED);
+                }
+                // Write to writable memory file.
+                let iosb_va = match user::stack_arg(&state.space, frame, 5) {
+                    Ok(value) => value,
+                    Err(status) => return Outcome::Status(status),
+                };
+                let buffer_va = match user::stack_arg(&state.space, frame, 6) {
+                    Ok(value) => value,
+                    Err(status) => return Outcome::Status(status),
+                };
+                let length = match user::stack_arg(&state.space, frame, 7) {
+                    Ok(value) => value,
+                    Err(status) => return Outcome::Status(status),
+                };
+                if length > MAX_WRITE {
+                    return Outcome::Status(STATUS_INVALID_PARAMETER);
+                }
+                if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, false) {
+                    return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                }
+                if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
+                    return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                }
+
+                let mut total_written = 0u64;
+                let mut offset = 0u64;
+                while offset < length {
+                    let count = ((length - offset) as usize).min(CHUNK_SIZE);
+                    let source = buffer_va + offset;
+                    let mut chunk = [0u8; CHUNK_SIZE];
+                    if state.space.read_bytes(source, &mut chunk[..count]).is_err() {
+                        return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                    }
+                    let file_handle = ht::get_mut(&mut state.handles, handle as usize);
+                    match file_handle {
+                        Some(ht::Handle::File(f)) => match &mut f.backing {
+                            ht::FileBacking::Memory(index) => {
+                                let written = ht::FileObject::write_memory(
+                                    &mut state.writable_fs,
+                                    *index,
+                                    f.offset,
+                                    &chunk[..count],
+                                );
+                                f.offset += written as u64;
+                                total_written += written as u64;
+                            }
+                            ht::FileBacking::Initramfs(_) => {
+                                return Outcome::Status(STATUS_ACCESS_DENIED);
+                            }
+                        },
+                        _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+                    }
+                    offset += count as u64;
+                }
+
+                let mut iosb = [0u8; IO_STATUS_BLOCK_SIZE];
+                iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+                iosb[8..16].copy_from_slice(&total_written.to_le_bytes());
+                if let Err(status) = user::write_bytes(&state.space, iosb_va, &iosb) {
+                    return Outcome::Status(status);
+                }
+                Outcome::Status(STATUS_SUCCESS)
+            }
+            _ => Outcome::Status(STATUS_INVALID_HANDLE),
+        };
+    }
+    // Arguments 5..7 are the ones needed here; 8 (ByteOffset) and 9 (Key)
+    // are accepted and ignored for console handles, as on Windows.
+    let iosb_va = match user::stack_arg(&state.space, frame, 5) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let buffer_va = match user::stack_arg(&state.space, frame, 6) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let length = match user::stack_arg(&state.space, frame, 7) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    if length > MAX_WRITE {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    // Validate both user buffers before producing any side effect.
+    if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, false) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
+        return Outcome::Status(status);
+    }
+
+    let mut chunk = [0u8; CHUNK_SIZE];
+    let mut offset = 0u64;
+    while offset < length {
+        let count = ((length - offset) as usize).min(CHUNK_SIZE);
+        let source = buffer_va + offset;
+        if state.space.read_bytes(source, &mut chunk[..count]).is_err() {
+            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+        }
+        crate::console::write_bytes(&chunk[..count]);
+        offset += count as u64;
+    }
+
+    let mut iosb = [0u8; IO_STATUS_BLOCK_SIZE];
+    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+    iosb[8..16].copy_from_slice(&length.to_le_bytes());
+    if let Err(status) = user::write_bytes(&state.space, iosb_va, &iosb) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
+}
+
+/// `NtReadFile(...)` — reads console input or an opened initramfs file.
+pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let handle = frame.r10;
+    if handle == HANDLE_STDIN as u64 {
+        return read_stdin(state, frame);
+    }
+    let readable = match ht::get(&state.handles, handle as usize) {
+        Some(ht::Handle::File(file)) => file.readable,
+        Some(_) => return Outcome::Status(STATUS_INVALID_HANDLE),
+        None => return Outcome::Status(STATUS_INVALID_HANDLE),
+    };
+    if !readable {
+        return Outcome::Status(STATUS_ACCESS_DENIED);
+    }
+
+    let iosb_va = match user::stack_arg(&state.space, frame, 5) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let buffer_va = match user::stack_arg(&state.space, frame, 6) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let length = match user::stack_arg(&state.space, frame, 7) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    if length > MAX_WRITE {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, true) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
+        return Outcome::Status(status);
+    }
+
+    let mut buffer = alloc::vec![0u8; length as usize];
+    let read = match ht::get_mut(&mut state.handles, handle as usize) {
+        Some(ht::Handle::File(file)) => match &mut file.backing {
+            ht::FileBacking::Initramfs(f) => {
+                let file_offset = file.offset;
+                let start = (file_offset as usize).min(f.data.len());
+                let available = f.data.len() - start;
+                let count = available.min(buffer.len());
+                buffer[..count].copy_from_slice(&f.data[start..start + count]);
+                file.offset += count as u64;
+                count
+            }
+            ht::FileBacking::Memory(index) => {
+                let file_offset = file.offset;
+                let count = ht::FileObject::read_memory(
+                    &state.writable_fs,
+                    *index,
+                    file_offset,
+                    &mut buffer,
+                );
+                file.offset += count as u64;
+                count
+            }
+        },
+        _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+    };
+    if let Err(status) = user::write_bytes(&state.space, buffer_va, &buffer[..read]) {
+        return Outcome::Status(status);
+    }
+    let mut iosb = [0u8; IO_STATUS_BLOCK_SIZE];
+    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+    iosb[8..16].copy_from_slice(&(read as u64).to_le_bytes());
+    if let Err(status) = user::write_bytes(&state.space, iosb_va, &iosb) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
+}
+
+/// Blocking read from COM2 serial input. QEMU feeds bytes through a chardev
+/// socket attached to COM2; this function polls COM2's line status register
+/// and halts while waiting. Interrupts stay enabled so IRQ0 (timer) can fire.
+fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let iosb_va = match user::stack_arg(&state.space, frame, 5) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let buffer_va = match user::stack_arg(&state.space, frame, 6) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let length = match user::stack_arg(&state.space, frame, 7) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    if length == 0 || length > MAX_WRITE {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, true) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
+        return Outcome::Status(status);
+    }
+
+    let mut buffer = alloc::vec![0u8; length as usize];
+    let mut read = 0usize;
+    // SAFETY: COM2 is a fixed legacy port; reading LSR/RDR is safe. IRQ0 is
+    // enabled so the PIT tick keeps running while we halt waiting for input.
+    unsafe {
+        core::arch::asm!("sti", options(nomem, nostack));
+        while read < buffer.len() {
+            if let Some(byte) = crate::input::read_com2_byte() {
+                buffer[read] = byte;
+                read += 1;
+            } else {
+                crate::arch::hlt();
+            }
+        }
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    if let Err(status) = user::write_bytes(&state.space, buffer_va, &buffer[..read]) {
+        return Outcome::Status(status);
+    }
+    let mut iosb = [0u8; IO_STATUS_BLOCK_SIZE];
+    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+    iosb[8..16].copy_from_slice(&(read as u64).to_le_bytes());
+    if let Err(status) = user::write_bytes(&state.space, iosb_va, &iosb) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
+}
+
+/// `NtClose(Handle)` — closes table handles; standard handles are accepted.
+pub fn close_handle(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let handle = frame.r10 as usize;
+    if is_std_handle(handle as u64) {
+        return Outcome::Status(STATUS_SUCCESS);
+    }
+    if ht::remove(&mut state.handles, handle).is_some() {
+        Outcome::Status(STATUS_SUCCESS)
+    } else {
+        Outcome::Status(STATUS_INVALID_HANDLE)
+    }
+}

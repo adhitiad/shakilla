@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  SHAKILLA_QEMU_TIMEOUT: 60
+
+jobs:
+  lint:
+    name: Lint and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          install-system-deps: "false"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Source hygiene (500-line rule and guards)
+        run: cargo run --locked -p xtask -- lint
+
+      - name: Clippy (kernel, PE parser, ABI)
+        run: |
+          cargo clippy --locked -p shakilla-kernel --target x86_64-unknown-none
+          cargo clippy --locked -p shakilla-pe -p shakilla-abi
+
+      - name: Clippy (Windows compatibility DLLs)
+        run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
+
+  boot-test:
+    name: Boot test (${{ matrix.firmware }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    env:
+      SHAKILLA_OVMF_CODE: /usr/share/OVMF/OVMF_CODE_4M.fd
+      SHAKILLA_OVMF_VARS: /usr/share/OVMF/OVMF_VARS_4M.fd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Boot test (${{ matrix.firmware }})
+        run: cargo run --locked -p xtask -- test --firmware ${{ matrix.firmware }}
+
+      - name: PE image and relocation evidence
+        if: matrix.firmware == 'bios'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sysroot="$(rustc --print sysroot)"
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          readobj="$sysroot/lib/rustlib/$host/bin/llvm-readobj"
+          mkdir -p target/evidence
+          : > target/evidence/pe-relocations.txt
+          for image in \
+            target/userland/x86_64-pc-windows-msvc/release/ntdll.dll \
+            target/userland/x86_64-pc-windows-msvc/release/kernel32.dll \
+            target/userland/samples/hello.exe \
+            target/userland/samples/child.exe; do
+            {
+              echo "=== $image ==="
+              "$readobj" --file-headers --sections --relocations "$image"
+            } >> target/evidence/pe-relocations.txt
+          done
+
+      - name: Upload boot log and PE evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ matrix.firmware }}
+          path: |
+            target/serial.log
+            target/evidence/pe-relocations.txt
+          if-no-files-found: ignore

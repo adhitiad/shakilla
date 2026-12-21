@@ -1,0 +1,255 @@
+//! Filesystem syscalls: NtCreateFile, NtQueryInformationFile.
+//!
+//! Supports read-only initramfs files and writable in-memory files created via
+//! NtCreateFile with CREATE_ALWAYS / OPEN_ALWAYS / GENERIC_WRITE.
+
+use super::{handles as ht, user, Outcome, ProcessState};
+use crate::arch::syscall::SyscallFrame;
+use crate::fs::writable::{WritableFs, STATUS_OBJECT_NAME_COLLISION};
+use shakilla_abi::*;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+const OBJECT_ATTRIBUTES_SIZE: usize = 0x30;
+const UNICODE_STRING_SIZE: usize = 0x10;
+const MAX_PATH_BYTES: usize = 512;
+const IMAGE_PREFIX: &str = "C:/Shakilla/";
+
+/// Read a NUL-terminated UTF-16 string from validated user memory.
+fn read_wstr(space: &crate::memory::paging::AddressSpace, va: u64, max_units: usize) -> Result<String, i32> {
+    if va == 0 || max_units == 0 || max_units > 0x10000 {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    let bytes = max_units * 2;
+    user::check_range(space, va, bytes, false)?;
+    let mut units = Vec::with_capacity(max_units);
+    for index in 0..max_units {
+        let unit = space
+            .read_u16(va + index as u64 * 2)
+            .map_err(|_| STATUS_ACCESS_VIOLATION)?;
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    let text: String = units
+        .iter()
+        .map(|&unit| char::from_u32(unit as u32).unwrap_or('\u{FFFD}'))
+        .collect();
+    Ok(text)
+}
+
+/// Map a Windows path such as `C:\Shakilla\Data\sample.txt` to an initramfs
+/// name such as `Data/sample.txt`. Comparison is case-insensitive.
+fn normalize_path(path: &str) -> Option<String> {
+    let mut normalized = String::new();
+    for ch in path.chars() {
+        if ch == '/' || ch == '\\' {
+            normalized.push('/');
+        } else {
+            normalized.push(ch.to_ascii_uppercase());
+        }
+    }
+    let prefix = IMAGE_PREFIX.to_uppercase();
+    let rest = normalized.strip_prefix(&prefix)?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return None;
+    }
+    Some(rest.to_ascii_lowercase())
+}
+
+/// `NtCreateFile(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
+///               PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG)`
+///
+/// Supports:
+/// - Read-only initramfs files (OPEN_EXISTING, GENERIC_READ)
+/// - Writable in-memory files (CREATE_ALWAYS, OPEN_ALWAYS, GENERIC_WRITE)
+pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let handle_ptr = frame.r10;
+    let desired_access = frame.rdx as u32;
+    let object_attributes = frame.r8;
+    let iosb_ptr = frame.r9;
+    let share_access = match user::stack_arg(&state.space, frame, 7) {
+        Ok(value) => value as u32,
+        Err(status) => return Outcome::Status(status),
+    };
+    let disposition = match user::stack_arg(&state.space, frame, 8) {
+        Ok(value) => value as u32,
+        Err(status) => return Outcome::Status(status),
+    };
+
+    let read_access = desired_access & GENERIC_READ != 0;
+    let write_access = desired_access & GENERIC_WRITE != 0;
+
+    if !read_access && !write_access {
+        return Outcome::Status(STATUS_ACCESS_DENIED);
+    }
+    if share_access & FILE_SHARE_READ == 0 && write_access {
+        return Outcome::Status(STATUS_ACCESS_DENIED);
+    }
+    if let Err(status) = user::check_range(&state.space, handle_ptr, 8, true) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(&state.space, iosb_ptr, 16, true) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) =
+        user::check_range(&state.space, object_attributes, OBJECT_ATTRIBUTES_SIZE, false)
+    {
+        return Outcome::Status(status);
+    }
+    let name_va = match state.space.read_u64(object_attributes + 0x10) {
+        Ok(value) => value,
+        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+    };
+    if name_va == 0 {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    if let Err(status) =
+        user::check_range(&state.space, name_va, UNICODE_STRING_SIZE, false)
+    {
+        return Outcome::Status(status);
+    }
+    let name_length = match state.space.read_u16(name_va) {
+        Ok(value) => value as usize,
+        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+    };
+    let name_buffer = match state.space.read_u64(name_va + 8) {
+        Ok(value) => value,
+        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+    };
+    if name_length == 0 || name_length > MAX_PATH_BYTES * 2 {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    let path = match read_wstr(&state.space, name_buffer, name_length / 2) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
+    let fs_name = match normalize_path(&path) {
+        Some(n) => n,
+        None => return Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND),
+    };
+
+    // Try writable filesystem first (for create dispositions).
+    let disposition_handled = match disposition {
+        CREATE_NEW | CREATE_ALWAYS | OPEN_ALWAYS | TRUNCATE_EXISTING => {
+            if !write_access {
+                return Outcome::Status(STATUS_ACCESS_DENIED);
+            }
+            match state.writable_fs.create_or_open(&fs_name, disposition) {
+                Ok((index, created)) => {
+                    let handle = ht::allocate(&mut state.handles);
+                    state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
+                        backing: ht::FileBacking::Memory(index),
+                        offset: 0,
+                        readable: true,
+                        writable: write_access,
+                    }));
+                    if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                        return Outcome::Status(status);
+                    }
+                    let mut iosb = [0u8; 16];
+                    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+                    iosb[8..16].copy_from_slice(&(if created { 1u64 } else { 0u64 }).to_le_bytes()); // Information = created?
+                    if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                        return Outcome::Status(status);
+                    }
+                    return Outcome::Status(STATUS_SUCCESS);
+                }
+                Err(status) => return Outcome::Status(status),
+            }
+        }
+        OPEN_EXISTING | 1 => false, // fall through to initramfs check below
+        _ => return Outcome::Status(STATUS_NOT_SUPPORTED),
+    };
+
+    if !disposition_handled {
+        // Read-only initramfs file.
+        if write_access {
+            return Outcome::Status(STATUS_ACCESS_DENIED);
+        }
+        let Some(file) = state.fs.find_file(&fs_name) else {
+            return Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND);
+        };
+
+        let handle = ht::allocate(&mut state.handles);
+        state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
+            backing: ht::FileBacking::Initramfs(file),
+            offset: 0,
+            readable: true,
+            writable: false,
+        }));
+        if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+            return Outcome::Status(status);
+        }
+        let mut iosb = [0u8; 16];
+        iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+        if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+            return Outcome::Status(status);
+        }
+        Outcome::Status(STATUS_SUCCESS)
+    } else {
+        Outcome::Status(STATUS_SUCCESS)
+    }
+}
+
+/// `NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, CLASS)`
+///
+/// Supports `FileStandardInformation` (class 5) and `FilePositionInformation`
+/// (class 4) for both initramfs and writable files.
+pub fn query_information_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+    let handle = frame.r10 as usize;
+    let iosb_ptr = frame.rdx;
+    let buffer_ptr = frame.r8;
+    let length = frame.r9 as usize;
+    let class = match user::stack_arg(&state.space, frame, 5) {
+        Ok(value) => value as u32,
+        Err(status) => return Outcome::Status(status),
+    };
+
+    let size: u64;
+    let offset: u64;
+    match ht::get(&state.handles, handle) {
+        Some(ht::Handle::File(file)) => {
+            size = file.size(Some(&state.writable_fs));
+            offset = file.offset;
+        }
+        _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+    }
+    let needed = if class == FILE_STANDARD_INFORMATION {
+        24
+    } else if class == FILE_POSITION_INFORMATION {
+        8
+    } else {
+        return Outcome::Status(STATUS_INVALID_INFO_CLASS);
+    };
+    if length < needed {
+        return Outcome::Status(STATUS_BUFFER_TOO_SMALL);
+    }
+    if let Err(status) = user::check_range(&state.space, buffer_ptr, needed, true) {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(&state.space, iosb_ptr, 16, true) {
+        return Outcome::Status(status);
+    }
+
+    let mut out = [0u8; 24];
+    if class == FILE_STANDARD_INFORMATION {
+        out[0..8].copy_from_slice(&size.to_le_bytes());
+        out[8..16].copy_from_slice(&size.to_le_bytes());
+        out[16..20].copy_from_slice(&1u32.to_le_bytes()); // NumberOfLinks
+        out[20] = 0; // DeletePending
+        out[21] = 0; // Directory
+    } else {
+        out[0..8].copy_from_slice(&offset.to_le_bytes());
+    }
+    if let Err(status) = user::write_bytes(&state.space, buffer_ptr, &out[..needed]) {
+        return Outcome::Status(status);
+    }
+    let mut iosb = [0u8; 16];
+    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+    if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
+}

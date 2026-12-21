@@ -1,0 +1,212 @@
+//! Thread and wait Win32 APIs: `CreateThread`, `ExitThread`,
+//! `WaitForSingleObject`, `SwitchToThread`.
+
+use shakilla_abi::*;
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+extern "system" {
+    pub(crate) fn NtCreateThread(
+        thread_handle: *mut usize,
+        stack_size: u32,
+        start_address: usize,
+        parameter: usize,
+        creation_flags: u32,
+        thread_id: *mut u32,
+    ) -> i32;
+    pub(crate) fn NtExitThread(exit_status: u32) -> i32;
+    pub(crate) fn NtWaitForSingleObject(
+        handle: usize,
+        alertable: u32,
+        timeout: *mut i64,
+    ) -> i32;
+    pub(crate) fn NtYieldExecution() -> i32;
+    pub(crate) fn NtResumeThread(thread_handle: usize) -> i32;
+    pub(crate) fn NtWaitForMultipleObjects(
+        handles: *const usize,
+        count: u32,
+        wait_all: u32,
+        timeout: *mut i64,
+    ) -> i32;
+    pub(crate) fn NtCreateProcess(
+        process_handle: *mut usize,
+        image_path: *const u16,
+        creation_flags: u32,
+        process_id: *mut u32,
+        thread_handle: *mut usize,
+    ) -> i32;
+}
+
+use super::{set_last_error_raw, ERROR_SUCCESS};
+use super::ntstatus_to_win32;
+
+/// `HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE,
+///                      LPVOID, DWORD, LPDWORD)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateThread(
+    _security: usize,
+    stack_size: u32,
+    start_address: usize,
+    parameter: usize,
+    creation_flags: u32,
+    thread_id: *mut u32,
+) -> usize {
+    if start_address == 0 {
+        set_last_error_raw(87);
+        return 0;
+    }
+    let mut handle = 0usize;
+    let mut id = 0u32;
+    let status = NtCreateThread(
+        &mut handle,
+        stack_size,
+        start_address,
+        parameter,
+        creation_flags,
+        if thread_id.is_null() {
+            core::ptr::null_mut()
+        } else {
+            &mut id
+        },
+    );
+    if status >= 0 {
+        if !thread_id.is_null() {
+            *thread_id = id;
+        }
+        set_last_error_raw(ERROR_SUCCESS);
+        handle
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0
+    }
+}
+
+/// `VOID ExitThread(DWORD)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ExitThread(exit_code: u32) -> ! {
+    NtExitThread(exit_code);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// `DWORD WaitForSingleObject(HANDLE, DWORD)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32 {
+    let mut timeout = (milliseconds as i64).wrapping_mul(10_000);
+    let timeout_ptr: *mut i64 = if milliseconds == INFINITE {
+        core::ptr::null_mut()
+    } else {
+        &mut timeout
+    };
+    let status = NtWaitForSingleObject(handle, 0, timeout_ptr);
+    match status {
+        x if x >= 0 => {
+            set_last_error_raw(ERROR_SUCCESS);
+            WAIT_OBJECT_0
+        }
+        STATUS_TIMEOUT => {
+            set_last_error_raw(ERROR_SUCCESS);
+            WAIT_TIMEOUT
+        }
+        other => {
+            set_last_error_raw(ntstatus_to_win32(other));
+            WAIT_FAILED
+        }
+    }
+}
+
+/// `BOOL SwitchToThread(void)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SwitchToThread() -> i32 {
+    let status = NtYieldExecution();
+    if status >= 0 {
+        set_last_error_raw(ERROR_SUCCESS);
+        1
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0
+    }
+}
+
+/// `DWORD ResumeThread(HANDLE hThread)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ResumeThread(thread_handle: usize) -> u32 {
+    let status = NtResumeThread(thread_handle);
+    if status >= 0 {
+        set_last_error_raw(ERROR_SUCCESS);
+        status as u32
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0xFFFFFFFF
+    }
+}
+
+/// `DWORD WaitForMultipleObjects(DWORD nCount, const HANDLE *lpHandles,
+///                                BOOL bWaitAll, DWORD dwMilliseconds)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn WaitForMultipleObjects(
+    n_count: u32,
+    handles: *const usize,
+    wait_all: i32,
+    milliseconds: u32,
+) -> u32 {
+    let mut timeout = (milliseconds as i64).wrapping_mul(10_000);
+    let timeout_ptr: *mut i64 = if milliseconds == INFINITE {
+        core::ptr::null_mut()
+    } else {
+        &mut timeout
+    };
+    let status = NtWaitForMultipleObjects(handles, n_count, wait_all as u32, timeout_ptr);
+    match status {
+        x if x >= 0 => {
+            set_last_error_raw(ERROR_SUCCESS);
+            x as u32
+        }
+        STATUS_TIMEOUT => {
+            set_last_error_raw(ERROR_SUCCESS);
+            WAIT_TIMEOUT
+        }
+        other => {
+            set_last_error_raw(ntstatus_to_win32(other));
+            WAIT_FAILED
+        }
+    }
+}
+
+/// `BOOL CreateProcessA(...)`
+///
+/// MVP: ignores most parameters, calls `NtCreateProcess` with
+/// `Apps/child.exe` hardcoded.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn CreateProcessA(
+    _application_name: *const i8,
+    _command_line: *mut i8,
+    _process_attributes: usize,
+    _thread_attributes: usize,
+    _inherit_handles: i32,
+    _creation_flags: u32,
+    _environment: usize,
+    _current_directory: *const i8,
+    _startup_info: usize,
+    _process_information: usize,
+) -> i32 {
+    // MVP: always create child.exe. In a full implementation we would parse
+    // the application name/command line and pass it to NtCreateProcess.
+    let mut process_handle = 0usize;
+    let mut process_id = 0u32;
+    let mut thread_handle = 0usize;
+    let status = NtCreateProcess(
+        &mut process_handle,
+        core::ptr::null(), // MVP: image path ignored, hardcoded child.exe
+        0,
+        &mut process_id,
+        &mut thread_handle,
+    );
+    if status >= 0 {
+        set_last_error_raw(ERROR_SUCCESS);
+        1
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "kernel32"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "kernel32"
+crate-type = ["cdylib"]
+# The /NOENTRY link args in build.rs cannot produce a test harness executable.
+test = false
+
+[dependencies]
+shakilla-abi = { path = "../../abi" }

@@ -1,0 +1,68 @@
+mod build;
+mod lint;
+mod qemu;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "xtask", about = "Build, lint and run the Shakilla OS image")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Build userland, initramfs, kernel, and BIOS + UEFI disk images
+    Build {
+        #[arg(long)]
+        release: bool,
+    },
+    /// Build and boot in QEMU with an attached serial console
+    Run {
+        #[arg(long, default_value = "bios")]
+        firmware: String,
+        #[arg(long)]
+        release: bool,
+        /// Extra arguments passed to qemu-system-x86_64
+        #[arg(last = true)]
+        qemu_args: Vec<String>,
+    },
+    /// Build everything and run automated checks in QEMU
+    Test {
+        #[arg(long, default_value = "bios")]
+        firmware: String,
+    },
+    /// Check the 500-line source limit and basic hygiene
+    Lint,
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Build { release } => {
+            build::build_userland_and_initramfs()?;
+            let bios = build::build_images(release, "bios")?;
+            println!("BIOS image: {}", bios.display());
+            let uefi = build::build_images(release, "uefi")?;
+            println!("UEFI image: {}", uefi.display());
+        }
+        Cmd::Run {
+            firmware,
+            release,
+            qemu_args,
+        } => {
+            build::build_userland_and_initramfs()?;
+            qemu::run_interactive(&firmware, release, &qemu_args)?;
+        }
+        Cmd::Test { firmware } => {
+            build::build_userland_and_initramfs()?;
+            qemu::run_test(&firmware)?;
+        }
+        Cmd::Lint => {
+            lint::run()?;
+        }
+    }
+    Ok(())
+}
