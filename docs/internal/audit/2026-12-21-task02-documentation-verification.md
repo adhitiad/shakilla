@@ -43,6 +43,16 @@
   "implemented (untested)" with the observed behavior. A failing regression
   test and the fix belong to the wait/handle lifecycle task
   ([TASK-06](../in-progress/TASK-06-process-thread-and-handle-lifecycle.md)).
+- Update (TASK-03, 2026-12-21): root cause confirmed — the hypothesis above
+  was wrong for the already-signaled case. The syscall dispatch epilogue
+  wrote the NTSTATUS into the thread's saved frame instead of the live
+  frame, so user mode received the SSN (`0x13`) as the "status"; the wait
+  path and wrapper arguments were correct. Fixed in
+  [F-01 of the TASK-03 compatibility audit](2026-12-21-task03-compatibility-audit.md);
+  `WAIT_MULTI_OK` now appears in both firmwares and is a required marker.
+  The remaining defect is the *blocking* multi-object wake path
+  (`wake_handle` ignores multi-object waits), recorded as matrix K1 and
+  still owned by TASK-06.
 
 ### V-03 — Child-process path is dormant; `CHILD_SPAWNED` claim was false (confirmed)
 - Evidence: `hello.c` declares `CreateProcessA` but never calls it;

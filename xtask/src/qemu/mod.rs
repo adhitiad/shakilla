@@ -30,6 +30,8 @@ const REQUIRED_MARKERS: &[&str] = &[
     "EVENT_OK",
     "RESUME_THREAD_OK",
     "TLS_OK",
+    "WAIT_MULTI_OK",
+    "CONFORM_ALL_OK",
     "USER_EXIT_OK",
     "UVC_SELFTEST_OK",
     "UVC_NEGOTIATE_OK",
@@ -49,6 +51,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "RESUME_THREAD_FAIL",
     "WAIT_MULTI_FAIL",
     "CHILD_SPAWN_FAIL",
+    "CONFORM_FAIL",
 ];
 
 pub fn find_native_qemu() -> Option<PathBuf> {

@@ -100,8 +100,13 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     if let Err(status) = user::check_range(&state.space, handle_ptr, 8, true) {
         return Outcome::Status(status);
     }
-    if let Err(status) = user::check_range(&state.space, tid_ptr, 4, true) {
-        return Outcome::Status(status);
+    // Win32 `CreateThread` allows a NULL thread-id pointer and the kernel32
+    // wrapper forwards NULL unchanged; page 0 is never mapped, so only
+    // validate and write the id when the caller asked for it.
+    if tid_ptr != 0 {
+        if let Err(status) = user::check_range(&state.space, tid_ptr, 4, true) {
+            return Outcome::Status(status);
+        }
     }
 
     let size = if stack_size == 0 {
@@ -182,6 +187,10 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
         },
     );
     thread.handle = Some(handle);
+    // Size the new thread's TLS vector to the slots allocated so far so
+    // `NtTls` set/get/free behave on it like on the main thread instead of
+    // failing with STATUS_INVALID_PARAMETER for every allocated slot.
+    thread.tls = alloc::vec![None; state.tls_slots];
     if let Err(status) = write_teb(&state.space, teb, 1, tid as u64, stack_base, stack_top) {
         return Outcome::Status(status);
     }
@@ -192,8 +201,10 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
         return Outcome::Status(status);
     }
-    if let Err(status) = user::write_u32(&state.space, tid_ptr, tid) {
-        return Outcome::Status(status);
+    if tid_ptr != 0 {
+        if let Err(status) = user::write_u32(&state.space, tid_ptr, tid) {
+            return Outcome::Status(status);
+        }
     }
     Outcome::Status(STATUS_SUCCESS)
 }

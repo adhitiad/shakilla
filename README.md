@@ -65,6 +65,8 @@ FS_READ_OK
 EVENT_OK
 RESUME_THREAD_OK
 TLS_OK
+WAIT_MULTI_OK
+CONFORM_ALL_OK
 USER_EXIT_OK
 UVC_SELFTEST_OK
 UVC_NEGOTIATE_OK
@@ -75,6 +77,14 @@ UVC_MJPEG_OK
 
 The stdin scenario additionally prints `STDIN_READY` before the injected byte
 and `STDIN_OK` after it; a `STDIN_FAIL` marker fails the run.
+
+`CONFORM_ALL_OK` is printed by the in-repo Windows-compatibility conformance
+suite (`userland/samples/conformance.c`, `conformance_fs.c`, linked into
+`Apps/hello.exe`): every documented success and failure path of the
+compatibility matrix is checked in one boot, and any failed check prints
+`CONFORM_FAIL <name>`, which fails the run. The suite is the executable
+evidence behind the `Tested` rows of
+[docs/public/api-reference.md](docs/public/api-reference.md).
 
 Only a small subset of Windows is implemented so far. See
 [docs/public/api-reference.md](docs/public/api-reference.md) for the exact API
@@ -89,7 +99,7 @@ planned; nothing on the roadmap should be assumed to work yet.
 | `crates/abi/` | Shared syscall numbers, NTSTATUS codes, handle constants and structures |
 | `crates/pe/` | Allocation-free PE32/PE32+ header parser used by the kernel loader |
 | `crates/wincompat/` | User-mode PE DLLs: `ntdll` (syscall stubs) and `kernel32` (Win32 wrappers) |
-| `userland/` | C sample programs (`hello.c`, `child.c`) compiled by xtask into the initramfs |
+| `userland/` | C sample programs (`hello.c`, `child.c`) and the compatibility conformance suite (`conformance.h`, `conformance.c`, `conformance_fs.c`), compiled by xtask into the initramfs |
 | `xtask/` | Build, lint, initramfs packing, disk image creation and QEMU runner |
 | `docs/public/` | Public docs: getting started, architecture overview, API reference |
 | `docs/internal/` | Internal docs: ADRs, roadmap, subsystem notes, debugging, release checklist, task workflow |

@@ -5,7 +5,6 @@
 
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
-use crate::fs::writable::{WritableFs, STATUS_OBJECT_NAME_COLLISION};
 use shakilla_abi::*;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -136,7 +135,12 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             if !write_access {
                 return Outcome::Status(STATUS_ACCESS_DENIED);
             }
-            match state.writable_fs.create_or_open(&fs_name, disposition) {
+            // `WritableFs::create_or_open` normalizes the full Windows path
+            // itself (it strips the `C:\Shakilla\` root and uppercases the
+            // key), so pass the original `path` — passing the already
+            // initramfs-mapped `fs_name` would strip the prefix twice and
+            // reject every create disposition.
+            match state.writable_fs.create_or_open(&path, disposition) {
                 Ok((index, created)) => {
                     let handle = ht::allocate(&mut state.handles);
                     state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {

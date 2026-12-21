@@ -54,7 +54,7 @@ fn has_syscall_instruction(line: &str) -> bool {
 }
 
 fn is_syscall_instruction_allowed(relative: &str) -> bool {
-    relative == "userland/ntdll/src/lib.rs" || relative == "kernel/src/arch/syscall.rs"
+    relative == "crates/wincompat/ntdll/src/lib.rs" || relative == "kernel/src/arch/syscall.rs"
 }
 
 /// Paths where `unwrap`/`expect` are forbidden: kernel, PE parser and the
@@ -67,8 +67,8 @@ fn unwrap_is_forbidden(relative: &str) -> bool {
     relative.starts_with("kernel/")
         || relative.starts_with("crates/pe/")
         || relative.starts_with("crates/abi/")
-        || relative.starts_with("userland/ntdll/")
-        || relative.starts_with("userland/kernel32/")
+        || relative.starts_with("crates/wincompat/ntdll/")
+        || relative.starts_with("crates/wincompat/kernel32/")
 }
 
 fn has_unwrap_or_expect(line: &str) -> bool {
@@ -84,7 +84,7 @@ fn has_unwrap_or_expect(line: &str) -> bool {
 pub fn run() -> Result<()> {
     let root = super::build::workspace_root();
     let mut files = Vec::new();
-    for sub in ["kernel", "pe", "userland", "xtask"] {
+    for sub in ["kernel", "crates", "userland", "xtask"] {
         let dir = root.join(sub);
         if dir.is_dir() {
             collect(&dir, &mut files)?;
