@@ -4,7 +4,7 @@
 
 Draft date: 2026-12-21  
 Project: Shakilla OS  
-Proposed receiving rights holder: **[INSERT VERIFIED LEGAL NAME OF RIGHTS HOLDER OR LICENSING ENTITY]**
+Proposed receiving rights holder: **Adhitia Dwima (individual; proposed project rights holder, subject to the completed rights audit)**
 
 > This is a draft for legal review. It does not become effective merely because it is present in the repository or because a contributor opens a pull request. The project must identify the actual rights holder, establish a private signing and records process, and publish an activation notice before requiring this Agreement.
 
