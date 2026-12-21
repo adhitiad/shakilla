@@ -16,3 +16,5 @@ This directory stores evidence-based repository audits. Audit findings are obser
 - Keep sensitive data, credentials, and private environment details out of audit records.
 
 - [2026-12-21-rights-holder-provenance-audit.md](2026-12-21-rights-holder-provenance-audit.md) — Proposed Licensor Adhitia Dwima, repository evidence, ownership gaps, third-party review, and license-activation gates.
+- [2026-12-21-source-code-ownership-audit.md](2026-12-21-source-code-ownership-audit.md) — Git history, source-file scan, ownership gaps, and activation decision.
+- [2026-12-21-rust-dependency-license-inventory.md](2026-12-21-rust-dependency-license-inventory.md) — Exact 82 third-party Cargo.lock crate versions and declared license metadata.
