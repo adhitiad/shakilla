@@ -1,15 +1,42 @@
 # In Progress
 
-Active tasks that are not merged and verified yet. One file per task, named
-after the branch or ticket.
+This directory contains the active engineering task backlog. A task is not complete until its acceptance criteria pass and verification evidence is recorded.
 
-## Current
+## Active tasks
 
-- None (all active tasks completed and moved to Done).
+| Task | Priority | Status | Focus |
+| --- | --- | --- | --- |
+| [TASK-01](TASK-01-ci-boot-test-recovery.md) | P0 | Not started | Restore BIOS/UEFI CI boot tests |
+| [TASK-02](TASK-02-internal-documentation-integrity.md) | P1 | Not started | Repair internal docs and roadmap |
+| [TASK-03](TASK-03-windows-compatibility-contract.md) | P1 | Not started | Windows compatibility contract and conformance |
+| [TASK-04](TASK-04-pe-loader-hardening.md) | P1 | Not started | PE loader validation and hardening |
+| [TASK-05](TASK-05-syscall-boundary-and-user-memory-audit.md) | P1 | Not started | Syscall and user-memory safety |
+| [TASK-06](TASK-06-process-thread-and-handle-lifecycle.md) | P1 | Not started | Process/thread/handle lifecycle |
+| [TASK-07](TASK-07-filesystem-and-storage-foundation.md) | P2 | Not started | VFS and writable storage design |
+| [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | Not started | Deterministic input and QEMU tests |
+| [TASK-09](TASK-09-usb-driver-validation.md) | P2 | Not started | USB driver validation |
+| [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Not started | Memory invariants and stress tests |
+| [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Not started | Release gates and build provenance |
+| [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Not started | Evidence-based project status |
 
-## Completed this session
+## Checklist for task maintenance
 
-- `crates-pe-migration` — moved `pe/` to `crates/pe/` without breaking
-  `xtask test`. BIOS + UEFI exit code 33; lint OK; clippy OK.
-- `crates-abi-migration` — moved `userland/abi/` to `crates/abi/` without
-  breaking `xtask test`. BIOS + UEFI exit code 33; lint OK.
+- [ ] Assign an owner before implementation begins.
+- [ ] Update status when work starts or becomes blocked.
+- [ ] Keep each task checklist synchronized with actual progress.
+- [ ] Record commands, CI run links, serial logs, and commit SHA as evidence.
+- [ ] Do not mark Done until all acceptance criteria pass.
+- [ ] Move completed task documents to a dedicated done/archive directory only after verification; preserve links from the roadmap and audit.
+
+## Dependencies and execution order
+
+Start with TASK-01. TASK-08 depends on TASK-01. TASK-04 depends on TASK-05. TASK-06 depends on TASK-05 and TASK-10. TASK-03 depends on TASK-02. TASK-07 depends on TASK-05. TASK-11 depends on TASK-01 and TASK-02. TASK-12 depends on TASK-02 and TASK-03.
+
+See [the roadmap](../roadmap.md) for sequencing and [the audit index](../audit/README.md) for the evidence behind this backlog.
+
+## Previously completed repository organization work
+
+- `crates-pe-migration` — moved the PE parser to `crates/pe/`.
+- `crates-abi-migration` — moved the shared ABI crate to `crates/abi/`.
+
+These migration notes are historical entries; they do not mean the new tasks above are complete.
