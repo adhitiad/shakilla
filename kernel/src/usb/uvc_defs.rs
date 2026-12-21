@@ -95,10 +95,10 @@ pub mod uvc_vs_control_selector {
 }
 
 // ---------------------------------------------------------------------------
-// Video Payload Format GUIDs (first two bytes identify the format)
+// Video Payload Format GUIDs (first four bytes are the FourCC)
 // ---------------------------------------------------------------------------
 
-/// YUYV (YUV 4:2:2) uncompressed video format GUID prefix.
-pub const UVC_GUID_YUY2: [u8; 2] = [0x59, 0x55]; // "YU"
-/// MJPEG compressed video format GUID prefix.
-pub const UVC_GUID_MJPG: [u8; 2] = [0x42, 0x4D]; // "BM"
+/// FourCC prefix of the YUY2 (YUV 4:2:2) uncompressed format GUID.
+pub const UVC_GUID_YUY2: [u8; 4] = *b"YUY2";
+/// FourCC prefix of the MJPEG compressed format GUID.
+pub const UVC_GUID_MJPG: [u8; 4] = *b"MJPG";

@@ -199,6 +199,105 @@ pub fn write_str(s: &str) {
     }
 }
 
+/// CGA-compatible 16-colour palette used by the RGB preview sink.
+const PREVIEW_PALETTE: [(VgaColor, [u8; 3]); 16] = [
+    (VgaColor::Black, [0, 0, 0]),
+    (VgaColor::Blue, [0, 0, 170]),
+    (VgaColor::Green, [0, 170, 0]),
+    (VgaColor::Cyan, [0, 170, 170]),
+    (VgaColor::Red, [170, 0, 0]),
+    (VgaColor::Magenta, [170, 0, 170]),
+    (VgaColor::Brown, [170, 85, 0]),
+    (VgaColor::LightGray, [170, 170, 170]),
+    (VgaColor::DarkGray, [85, 85, 85]),
+    (VgaColor::LightBlue, [85, 85, 255]),
+    (VgaColor::LightGreen, [85, 255, 85]),
+    (VgaColor::LightCyan, [85, 255, 255]),
+    (VgaColor::LightRed, [255, 85, 85]),
+    (VgaColor::LightMagenta, [255, 85, 255]),
+    (VgaColor::LightBrown, [255, 255, 85]),
+    (VgaColor::White, [255, 255, 255]),
+];
+
+/// Return the palette colour closest to `(r, g, b)` in squared RGB distance.
+fn nearest_vga_color(r: u32, g: u32, b: u32) -> VgaColor {
+    let mut best = VgaColor::Black;
+    let mut best_distance = u32::MAX;
+    for &(color, [pr, pg, pb]) in &PREVIEW_PALETTE {
+        let dr = r as i32 - pr as i32;
+        let dg = g as i32 - pg as i32;
+        let db = b as i32 - pb as i32;
+        let distance = (dr * dr + dg * dg + db * db) as u32;
+        if distance < best_distance {
+            best_distance = distance;
+            best = color;
+        }
+    }
+    best
+}
+
+/// Draw an RGB24 frame as a downscaled 80x25 VGA text-mode mosaic.
+///
+/// Every cell is a space whose background is the nearest 16-colour palette
+/// entry to the average RGB value of the cell's source region. Small frames are
+/// upscaled across the full screen; oversized frames are box-averaged.
+pub fn draw_rgb_preview(width: u16, height: u16, rgb: &[u8]) -> Result<(), &'static str> {
+    if width == 0 || height == 0 {
+        return Err("VGA: empty preview dimensions");
+    }
+    let src_w = width as usize;
+    let src_h = height as usize;
+    if rgb.len() < src_w * src_h * 3 {
+        return Err("VGA: preview buffer too short");
+    }
+
+    for row in 0..VGA_HEIGHT {
+        let sy0 = row * src_h / VGA_HEIGHT;
+        let sy1 = ((row + 1) * src_h)
+            .div_ceil(VGA_HEIGHT)
+            .max(sy0 + 1)
+            .min(src_h);
+        for col in 0..VGA_WIDTH {
+            let sx0 = col * src_w / VGA_WIDTH;
+            let sx1 = ((col + 1) * src_w)
+                .div_ceil(VGA_WIDTH)
+                .max(sx0 + 1)
+                .min(src_w);
+            let mut sum_r = 0u32;
+            let mut sum_g = 0u32;
+            let mut sum_b = 0u32;
+            let mut count = 0u32;
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    let index = (sy * src_w + sx) * 3;
+                    sum_r += rgb[index] as u32;
+                    sum_g += rgb[index + 1] as u32;
+                    sum_b += rgb[index + 2] as u32;
+                    count += 1;
+                }
+            }
+            let color = nearest_vga_color(sum_r / count, sum_g / count, sum_b / count);
+            write_cell(
+                row,
+                col,
+                VgaChar {
+                    ascii: b' ',
+                    attribute: VgaAttribute::new(VgaColor::Black, color),
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Read back a VGA cell's attribute byte (used by the UVC boot self-test).
+pub fn cell_attribute(row: usize, col: usize) -> Option<u8> {
+    if row >= VGA_HEIGHT || col >= VGA_WIDTH {
+        return None;
+    }
+    Some(read_cell(row, col).attribute.0)
+}
+
 /// Initialize the VGA text mode driver: clear screen, reset cursor.
 pub fn init() {
     clear();

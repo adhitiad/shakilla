@@ -147,6 +147,59 @@ the requested number of bytes is available. The automated QEMU test injects
 keys through the QEMU monitor; that injection path is still being debugged, so
 stdin is not yet covered by a passing end-to-end test.
 
+### UVC streaming negotiation (`usb/uvc_negotiate.rs`, `usb/uvc_stream.rs`)
+
+`uvc_start_stream()` proposes the first advertised VideoStreaming format,
+frame and default frame interval. On the zero-bandwidth alternate setting it
+sends `VS_PROBE_CONTROL` with `SET_CUR`, reads the device's answer with
+`GET_CUR`, then commits that exact answer with `SET_CUR` to
+`VS_COMMIT_CONTROL`. The control payload size follows `bcdUVC`: 26 bytes
+for UVC 1.0, 34 bytes for UVC 1.1-1.4, and 48 bytes for UVC 1.5+ (the unused
+UVC 1.5 extension bytes are zeroed on SET_CUR and ignored on GET_CUR). The answer is validated against the parsed
+formats/frames and must carry a nonzero frame interval, max video frame size
+and max payload transfer size. The committed maximum frame size bounds the
+frame assembler and the maximum payload size selects the isochronous packet
+size (clamped to the endpoint and UHCI limits). A failed probe or commit fails
+stream start; the streaming alternate setting is only entered after commit.
+QEMU has no physical UVC camera, so the boot self-test drives PROBE/COMMIT
+through a mock control transfer; no real camera has been verified.
+
+### Baseline JPEG / MJPEG decode (`usb/jpeg/`)
+
+MJPEG frames are decoded by a small baseline JPEG decoder in `usb/jpeg/`. It
+parses SOI, DQT, DHT, SOF0, DRI and SOS segments and decodes the single
+interleaved entropy scan: canonical Huffman decode with `0xFF00` byte
+unstuffing and restart-marker alignment, dequantization, a fixed-point 8x8
+integer IDCT (2^16-scaled cosine basis), nearest-neighbour chroma upsampling
+for 4:4:4, 4:2:2 and 4:2:0 sampling, and BT.601 YCbCr-to-RGB24 conversion that
+matches the YUY2 path. The standard ITU T.81 Annex K Huffman tables are
+preloaded so frames that omit DHT still decode. 8-bit precision, grayscale and
+three-component images are supported; progressive (SOF2), arithmetic, 12-bit,
+CMYK and multi-scan streams are rejected with a descriptive error. Output is
+bounded by a 4-megapixel pixel limit on top of the 1 MiB assembled-frame cap.
+
+QEMU has no physical UVC camera, so the decoder is proven by a boot self-test
+that feeds real encoder output (libjpeg via Pillow): four solid-colour
+quadrants at 4:4:4, 4:2:2 and 4:2:0, a grayscale gradient, plus rejection of a
+progressive stream, a stream-dimension mismatch, truncated data and non-JPEG
+input. A pass prints `UVC_MJPEG_OK`. No real camera MJPEG stream has been
+verified.
+
+### UVC frame consumer (`usb/uvc_consumer.rs`, `usb/uvc_bmp.rs`)
+
+The syscall dispatcher polls USB and then drains completed UVC frames through
+`uvc_take_decoded_frame()`. Decoded RGB24 frames (YUY2 and MJPEG) are encoded
+as bottom-up 24-bit BMP files and written into the current process's writable
+in-memory filesystem under `C:\Shakilla\UVC\frame_NNNN.bmp`; formats without a
+decoder are stored verbatim as `.raw`. Capture slots form a bounded ring
+(8 slots, at most one file per slot and extension). Decoded frames are also
+downscaled into an 80x25 VGA text-mode colour mosaic. Because QEMU has no UVC
+camera, `usb_init()` runs a synthetic boot self-test over descriptor parsing,
+PROBE/COMMIT negotiation (mock control transfers), payload assembly, YUY2 and
+MJPEG decode, the bounded frame buffer, BMP output/readback and VGA preview
+cells; it prints `UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and
+`UVC_MJPEG_OK`.
+
 ## Syscall interface (`arch/syscall.rs`, `syscalls/`)
 
 MSRs:

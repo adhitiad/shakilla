@@ -188,6 +188,10 @@ pub fn dispatch(frame: &mut SyscallFrame) {
     let mut processes = PROCESSES.lock();
     let mut current_idx = *CURRENT_PROCESS_INDEX.lock();
 
+    // Deliver any frames assembled by `usb_poll` to the running process's
+    // writable filesystem and the VGA preview.
+    crate::usb::uvc_consumer::consume_pending(&mut processes[current_idx].state.writable_fs);
+
     let preempt = {
         let state = &mut processes[current_idx].state;
         crate::sched::should_preempt(state)

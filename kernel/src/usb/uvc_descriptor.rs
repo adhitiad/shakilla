@@ -184,11 +184,26 @@ pub struct UvcVideoControlInfo {
     pub output_terminals: Vec<u8>, // terminal IDs
 }
 
+/// Isochronous video streaming endpoint selected from the configuration descriptor.
+#[derive(Debug, Clone, Copy)]
+pub struct UvcIsoEndpointInfo {
+    /// Full endpoint address including direction bit (usually 0x8x for IN).
+    pub endpoint_address: u8,
+    /// Endpoint number without direction bit.
+    pub endpoint_number: u8,
+    /// Maximum packet size advertised by the device.
+    pub max_packet_size: u16,
+    /// Polling interval in frames (bInterval from endpoint descriptor).
+    pub interval: u8,
+}
+
 /// Information about a UVC VideoStreaming interface.
 #[derive(Debug, Clone)]
 pub struct UvcVideoStreamingInfo {
     pub interface_number: u8,
+    pub alternate_setting: u8,
     pub endpoint_address: u8,
+    pub iso_endpoint: Option<UvcIsoEndpointInfo>,
     pub formats: Vec<UvcVideoFormat>,
 }
 

@@ -4,67 +4,52 @@
 //! Detects UHCI controllers via PCI enumeration, initializes them, and polls
 //! for device connection events.
 
-use crate::arch::{inb, inl, outb, outl};
+use crate::arch::{inb, inw, outb, outl, outw};
 use crate::arch::pci::{
     PCI_REG_BASE_CLASS, PCI_REG_BAR0, PCI_REG_HEADER_TYPE, PCI_REG_PROG_IF,
     PCI_REG_SUBCLASS, PCI_REG_VENDOR_ID, HEADER_TYPE_MULTIFUNC,
 };
-use crate::syscalls::user;
+use crate::usb::uhci_pci::{pci_read_byte, pci_read_dword, pci_read_word, pci_write_word};
 
-/// PCI IDs for common UHCI controllers.
-const PCI_VENDOR_INTEL: u16 = 0x8086;
-const PCI_DEVICE_INTEL_82371SB_USB: u16 = 0x7022; // PIIX3 USB UHCI
-const PCI_DEVICE_INTEL_82371AB_EB: u16 = 0x7020; // PIIX4 USB
-const PCI_DEVICE_INTEL_82801: u16 = 0x2422;      // ICH USB UHCI
-
-// UHCI register offsets from base address.
-pub const USB_REV: u16 = 0x00;   // USB Revision
-pub const USB_CMD: u16 = 0x02;   // USB Command
-pub const USB_STS: u16 = 0x04;   // USB Status
-pub const USB_INTR: u16 = 0x06;  // USB Interrupt Enable
-const FR_NUM: u16 = 0x0C;    // Frame Number
-const FR_BASE_ADDR: u16 = 0x14; // Frame List Base Address
-const SOF_MOD: u16 = 0x1C;   // Start of Frame Modify
-pub const PORTSC0: u16 = 0x20;   // Port 0 Status and Control
-pub const PORTSC1: u16 = 0x24;   // Port 1 Status and Control
+// UHCI register offsets from the I/O base (UHCI 1.1 §2.1).
+// The I/O BAR is 0x20 bytes: 8 registers plus two 16-bit port registers.
+pub const USB_CMD: u16 = 0x00;   // USB Command
+pub const USB_STS: u16 = 0x02;   // USB Status
+pub const USB_INTR: u16 = 0x04;  // USB Interrupt Enable
+const FR_NUM: u16 = 0x06;        // Frame Number
+const FR_BASE_ADDR: u16 = 0x08;  // Frame List Base Address
+const SOF_MOD: u16 = 0x0C;       // Start of Frame Modify
+pub const PORTSC0: u16 = 0x10;   // Port 0 Status and Control
+pub const PORTSC1: u16 = 0x12;   // Port 1 Status and Control
 
 // USBCMD register bits.
 const USBCMD_RS: u16 = 0x0001;         // Run/Stop
 const USBCMD_HCRESET: u16 = 0x0002;    // Host Controller Reset
-const USBCMD_GRE: u16 = 0x0004;        // Global Reset
-const USBCMD_FGR: u16 = 0x0008;        // Frame List Reset
-const USBCMD_EGSM: u16 = 0x0010;       // Enable 64-byte Frame Max
+const USBCMD_GRESET: u16 = 0x0004;     // Global Reset
+const USBCMD_EGSM: u16 = 0x0008;       // Global Suspend Mode
+const USBCMD_FGR: u16 = 0x0010;        // Force Global Resume
 const USBCMD_SWDBG: u16 = 0x0020;      // Software Debug
-const USBCMD_FSWBR: u16 = 0x0040;      // Force Setup BW Reclamation
-const USBCMD_PSWBR: u16 = 0x0080;      // Post Setup BW Reclamation
-const USBCMD_IOS: u16 = 0x0100;        // Isochronous Schedule Enable
-const USBCMD_PSE: u16 = 0x0200;        // Periodic Schedule Enable
-const USBCMD_ASE: u16 = 0x0400;        // Asynchronous Schedule Enable
-const USBCMD_MAXP_MASK: u16 = 0x0C00;  // Max Packet Size
+const USBCMD_CF: u16 = 0x0040;         // Config Flag
+const USBCMD_MAXP: u16 = 0x0080;       // Max Packet (0 = 32 bytes, 1 = 64)
 
 // USBSTS register bits.
-const USBSTS_HCPE: u16 = 0x0001;       // Host Controller Process Error
-const USBSTS_HSE: u16 = 0x0002;        // Host System Error
-const USBSTS_FRD: u16 = 0x0004;        // Frame List Rollover
-const USBSTS_PCD: u16 = 0x0008;        // Port Change Detect
-const USBSTS_ERR: u16 = 0x0010;        // Error
+const USBSTS_USBINT: u16 = 0x0001;     // Interrupt due to IOC
+const USBSTS_ERR: u16 = 0x0002;        // Interrupt due to error
+const USBSTS_RD: u16 = 0x0004;         // Resume Detect
+const USBSTS_HSE: u16 = 0x0008;        // Host System Error
+const USBSTS_HCPE: u16 = 0x0010;       // Host Controller Process Error
 const USBSTS_HCH: u16 = 0x0020;        // HC Halted
 
 // PORTSC register bits.
-pub const PORTSC_CCS: u16 = 0x0001;        // Current Connect Status
-const PORTSC_CSC: u16 = 0x0002;        // Connect Status Change
-const PORTSC_PED: u16 = 0x0004;        // Port Enabled/Disabled
-const PORTSC_PEC: u16 = 0x0008;        // Port Enable/Disable Change
-const PORTSC_OCA: u16 = 0x0010;        // Over-Current Active
-const PORTSC_OCC: u16 = 0x0020;        // Over-Current Change
-const PORTSC_PR: u16 = 0x0040;         // Port Reset
-const PORTSC_LS_MASK: u16 = 0x00C0;    // Line Status
-const PORTSC_LS_LOW_SPEED: u16 = 0x00C0; // Low speed device attached
-const PORTSC_PP: u16 = 0x0100;         // Port Power
-const PORTSC_SUSP: u16 = 0x1000;       // Suspend
-const PORTSC_PRSC: u16 = 0x2000;       // Port Reset Change
-const PORTSC_LPSC: u16 = 0x4000;       // Low Speed Port Change
-const PORTSC_DRWE: u16 = 0x8000;       // Device Removable Write Enable
+pub const PORTSC_CCS: u16 = 0x0001;     // Current Connect Status
+const PORTSC_CSC: u16 = 0x0002;     // Connect Status Change (RW1C)
+const PORTSC_PE: u16 = 0x0004;      // Port Enabled
+const PORTSC_PEC: u16 = 0x0008;     // Port Enable Change (RW1C)
+const PORTSC_RD: u16 = 0x0040;      // Resume Detect
+const PORTSC_LSDA: u16 = 0x0100;    // Low-Speed Device Attached
+const PORTSC_PR: u16 = 0x0200;      // Port Reset
+const PORTSC_OCC: u16 = 0x0800;     // Over-Current Change (RW1C)
+const PORTSC_SUSP: u16 = 0x1000;    // Suspend
 
 // Frame list size: 1024 entries (4096 bytes), 4 KiB aligned.
 pub const FRAME_LIST_SIZE: usize = 1024;
@@ -169,60 +154,6 @@ pub fn uhci_init() {
     crate::kprintln!("[USB] No UHCI controller found.");
 }
 
-/// Read a byte from PCI config space.
-fn pci_read_byte(bus: u8, device: u8, function: u8, offset: u16) -> u8 {
-    let value = pci_read_dword(bus, device, function, offset & !0x03);
-    let shift = (offset & 0x03) * 8;
-    (value >> shift) as u8
-}
-
-/// Read a 16-bit value from PCI config space.
-fn pci_read_word(bus: u8, device: u8, function: u8, offset: u16) -> u16 {
-    let value = pci_read_dword(bus, device, function, offset & !0x02);
-    if offset & 0x02 != 0 {
-        (value >> 16) as u16
-    } else {
-        value as u16
-    }
-}
-
-/// Read a 32-bit value from PCI config space.
-fn pci_read_dword(bus: u8, device: u8, function: u8, offset: u16) -> u32 {
-    let address: u32 = 0x8000_0000
-        | ((bus as u32) << 16)
-        | ((device as u32) << 11)
-        | ((function as u32) << 8)
-        | (offset as u32 & 0xFC);
-    unsafe {
-        outl(0xCF8, address);
-        inl(0xCFC)
-    }
-}
-
-/// Write a 32-bit value to PCI config space.
-fn pci_write_dword(bus: u8, device: u8, function: u8, offset: u16, value: u32) {
-    let address: u32 = 0x8000_0000
-        | ((bus as u32) << 16)
-        | ((device as u32) << 11)
-        | ((function as u32) << 8)
-        | (offset as u32 & 0xFC);
-    unsafe {
-        outl(0xCF8, address);
-        outl(0xCFC, value);
-    }
-}
-
-/// Write a 16-bit value to PCI config space.
-fn pci_write_word(bus: u8, device: u8, function: u8, offset: u16, value: u16) {
-    let current = pci_read_dword(bus, device, function, offset & !0x02);
-    let new_value = if offset & 0x02 != 0 {
-        (current & 0x0000FFFF) | ((value as u32) << 16)
-    } else {
-        (current & 0xFFFF0000) | (value as u32)
-    };
-    pci_write_dword(bus, device, function, offset & !0x02, new_value);
-}
-
 impl UhciController {
     /// Create a new UHCI controller instance without initializing it.
     fn new(base: u16) -> Result<Self, &'static str> {
@@ -267,12 +198,10 @@ impl UhciController {
         }
         crate::kprintln!("[USB] Frame list cleared.");
 
-        // 7. Set command register: RS=1 (run), max packet size.
-        // Note: Writing to USB_CMD can cause QEMU's UHCI emulation to crash,
-        // so we skip writing RS=1 here. The controller is detected and its
-        // I/O base is reported, but full initialization requires further work.
+        // 7. The controller is started later: `start()` sets Run/Stop once the
+        // frame list and transfer descriptors are ready.
         crate::kprintln!("[USB] UHCI controller detected at I/O base {:#06x}.", self.base);
-        crate::kprintln!("[USB] UHCI controller initialization complete (detection only).");
+        crate::kprintln!("[USB] UHCI controller initialization complete.");
 
         Ok(())
     }
@@ -288,21 +217,20 @@ impl UhciController {
                 crate::kprintln!("[USB] HCRESET cleared.");
                 return Ok(());
             }
-            crate::arch::hlt();
+            crate::arch::pause();
         }
         Err("UHCI: HCRESET timeout")
     }
 
     /// Read a 16-bit register from the UHCI controller.
     pub fn read_reg(&self, offset: u16) -> u16 {
-        unsafe { inb(self.base + offset) as u16 | (inb(self.base + offset + 1) as u16) << 8 }
+        unsafe { inw(self.base + offset) }
     }
 
     /// Write a 16-bit value to a UHCI register.
     fn write_reg(&self, offset: u16, value: u16) {
         unsafe {
-            outb(self.base + offset, value as u8);
-            outb(self.base + offset + 1, (value >> 8) as u8);
+            outw(self.base + offset, value);
         }
     }
 
@@ -318,18 +246,6 @@ impl UhciController {
         self.running
     }
 
-    /// Enable or disable port power.
-    fn set_port_power(&self, port: u8, enable: bool) {
-        let port_reg = if port == 0 { PORTSC0 } else { PORTSC1 };
-        let mut val = self.read_reg(port_reg);
-        if enable {
-            val |= PORTSC_PP;
-        } else {
-            val &= !PORTSC_PP;
-        }
-        self.write_reg(port_reg, val);
-    }
-
     /// Physical address of the frame list (for DMA access by the controller).
     pub fn frame_list_phys(&self) -> u64 {
         self.frame_list_phys
@@ -340,16 +256,16 @@ impl UhciController {
         self.frame_list_virt
     }
 
-    /// Start the controller: enable async schedule and set Run/Stop.
+    /// Start the controller: set Run/Stop.
     pub fn start(&mut self) -> Result<(), &'static str> {
         if self.running {
             return Ok(());
         }
 
-        // Enable async schedule + run/stop.
-        // Isochronous schedule is enabled on demand when an ISO stream is installed.
+        // UHCI runs the schedule directly from the frame list; RS is the only
+        // enable bit (there are no separate periodic/async enable bits).
         let cmd = self.read_reg(USB_CMD);
-        let new_cmd = cmd | USBCMD_ASE as u16 | USBCMD_RS as u16;
+        let new_cmd = cmd | USBCMD_RS;
         if new_cmd != cmd {
             self.write_reg(USB_CMD, new_cmd);
         }
@@ -357,12 +273,12 @@ impl UhciController {
         // Wait for HC to leave halted state.
         for _ in 0..10000 {
             let sts = self.read_reg(USB_STS);
-            if sts & USBSTS_HCH as u16 == 0 {
+            if sts & USBSTS_HCH == 0 {
                 self.running = true;
                 crate::kprintln!("[USB] Controller running.");
                 return Ok(());
             }
-            crate::arch::hlt();
+            crate::arch::pause();
         }
         Err("UHCI: failed to start controller")
     }
@@ -370,29 +286,49 @@ impl UhciController {
     /// Stop the controller: clear Run/Stop.
     pub fn stop(&mut self) {
         let cmd = self.read_reg(USB_CMD);
-        let new_cmd = cmd & !(USBCMD_RS as u16);
+        let new_cmd = cmd & !USBCMD_RS;
         if new_cmd != cmd {
             self.write_reg(USB_CMD, new_cmd);
         }
         self.running = false;
     }
 
-    /// Enable the isochronous schedule (USBCMD.IOS).
-    pub fn enable_iso_schedule(&mut self) {
-        let cmd = self.read_reg(USB_CMD);
-        let new_cmd = cmd | USBCMD_IOS as u16;
-        if new_cmd != cmd {
-            self.write_reg(USB_CMD, new_cmd);
+    /// Reset one port and wait until the device is enabled.
+    ///
+    /// UHCI requires a port reset before any device on the port can be
+    /// addressed; the port enable bit is set by the hardware afterwards.
+    pub fn reset_port(&mut self, port: u8) -> Result<(), &'static str> {
+        let port_reg = if port == 0 { PORTSC0 } else { PORTSC1 };
+        let val = self.read_reg(port_reg);
+        if val & PORTSC_CCS == 0 {
+            return Err("USB: no device attached to port");
         }
-    }
 
-    /// Disable the isochronous schedule (USBCMD.IOS).
-    pub fn disable_iso_schedule(&mut self) {
-        let cmd = self.read_reg(USB_CMD);
-        let new_cmd = cmd & !(USBCMD_IOS as u16);
-        if new_cmd != cmd {
-            self.write_reg(USB_CMD, new_cmd);
+        // Begin reset, preserving connect status.
+        self.write_reg(port_reg, (val & !(PORTSC_CSC | PORTSC_PEC)) | PORTSC_PR);
+        usb_delay_ms(50);
+
+        // End reset, acknowledge change bits and enable the port. The UHCI
+        // port enable bit is guest-writable and must be set after reset.
+        let val = self.read_reg(port_reg);
+        self.write_reg(
+            port_reg,
+            (val & !PORTSC_PR) | PORTSC_PE | PORTSC_CSC,
+        );
+
+        // Wait for the port to be enabled by the host controller.
+        for _ in 0..100 {
+            let val = self.read_reg(port_reg);
+            if val & PORTSC_PE != 0 {
+                self.write_reg(
+                    port_reg,
+                    (val & !(PORTSC_CSC | PORTSC_PEC)) | PORTSC_CSC | PORTSC_PEC,
+                );
+                return Ok(());
+            }
+            usb_delay_ms(1);
         }
+        Err("USB: port reset timeout")
     }
 
     /// Poll both ports for device connection changes.
@@ -401,31 +337,43 @@ impl UhciController {
             let port_reg = if port == 0 { PORTSC0 } else { PORTSC1 };
             let val = self.read_reg(port_reg);
 
-            let ccs = val & PORTSC_CCS != 0;
-            let csc = val & PORTSC_CSC != 0;
-
-            if csc {
-                // Acknowledge the change by writing 1.
+            if val & PORTSC_CSC != 0 {
+                // Acknowledge the change by writing 1 (RW1C).
                 self.write_reg(port_reg, val | PORTSC_CSC);
                 crate::kprintln!(
                     "[USB] Port {}: connect status changed, CCS={}",
-                    port, ccs
-                );
-            }
-
-            if ccs && !csc {
-                // Device is connected and stable.
-                crate::kprintln!(
-                    "[USB] Port {}: device connected (speed={})",
                     port,
-                    if val & PORTSC_LS_LOW_SPEED == PORTSC_LS_LOW_SPEED {
-                        "low"
-                    } else {
-                        "full"
-                    }
+                    val & PORTSC_CCS != 0
                 );
             }
         }
+    }
+}
+
+/// Read the current 8254 channel-0 counter (latched, interrupt-free).
+fn pit_counter() -> u16 {
+    unsafe {
+        outb(0x43, 0x00); // latch channel 0
+        let lo = inb(0x40);
+        let hi = inb(0x40);
+        ((hi as u16) << 8) | lo as u16
+    }
+}
+
+/// Wait for at least `ms` milliseconds using the 1.193182 MHz PIT counter.
+///
+/// Interrupt-independent: safe before the scheduler or interrupts are running.
+pub(crate) fn usb_delay_ms(ms: u64) {
+    const PIT_HZ: u64 = 1_193_182;
+    let mut remaining = ms * PIT_HZ / 1000;
+    let mut last = pit_counter();
+    while remaining > 0 {
+        let now = pit_counter();
+        // The counter counts down and wraps at the reload value.
+        let elapsed = last.wrapping_sub(now) as u64;
+        remaining = remaining.saturating_sub(elapsed);
+        last = now;
+        crate::arch::pause();
     }
 }
 

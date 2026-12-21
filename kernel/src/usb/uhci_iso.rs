@@ -1,15 +1,18 @@
-//! UHCI isochronous transfer support (iTD scheduling).
+//! UHCI isochronous transfer support.
 //!
-//! Provides Isochronous Transfer Descriptor (iTD) structures and helpers to
-//! schedule periodic IN transfers in the UHCI frame list. This is the
-//! prerequisite for UVC video streaming (isochronous endpoints).
+//! Provides isochronous TD (IsoTD) helpers and scheduling in the UHCI frame
+//! list. This is the prerequisite for UVC video streaming (isochronous
+//! endpoints).
 //!
 //! Notes:
-//! - UHCI iTDs are 32 bytes and use the same link-pointer format as QH/qTD.
+//! - The descriptor implemented here is the 16-byte TD form that QEMU's UHCI
+//!   model processes from the frame list (link, status, token, buffer). Real
+//!   UHCI hardware uses a 32-byte iTD carrying eight per-frame transactions
+//!   and five buffer pointers; that layout is not implemented yet.
 //! - Isochronous transfers have no handshake/ACK; errors are reported via
 //!   status bits and the packet is not retried by hardware.
-//! - This module schedules iTDs in frame list slots; actual UVC stream
-//!   decoding/consumption is out of scope.
+//! - This module schedules TDs in frame list slots; video decoding and
+//!   consumption are out of scope.
 
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
@@ -19,15 +22,15 @@ use crate::usb::uhci::{uhci_controller, UhciController};
 
 // Link pointer flags (same format as QH/qTD).
 const LINK_TERMINATE: u32 = 0x0001;
-const LINK_QH: u32 = 0x0002; // depth-first; for iTD use 0 (TD)
-const LINK_DEPTH_FIRST: u32 = 0x0004;
 
-// iTD status bits (low byte of dword 1).
+// TD status bits (QEMU-compatible qTD-style status used for isochronous TDs).
 const TD_STATUS_ACTIVE: u32 = 1 << 23;
 const TD_STATUS_IOC: u32 = 1 << 24;
-const TD_STATUS_ISOCHRONOUS: u32 = 1 << 25; // marks iTD as isochronous in UHCI
+const TD_STATUS_ISOCHRONOUS: u32 = 1 << 25; // TD_CTRL_IOS
 const TD_STATUS_SPD: u32 = 1 << 29; // short packet detect
-const TD_STATUS_ERR_MASK: u32 = 0x00FF_0000; // error bits in status byte
+/// Error bits: Stalled(22), Data Buffer Error(21), Babble(20),
+/// CRC/Timeout(18), Bitstuff(17).
+const TD_STATUS_ERR_MASK: u32 = (1 << 22) | (1 << 21) | (1 << 20) | (1 << 18) | (1 << 17);
 
 // Token field layout in dword 2 for UHCI TD/iTD:
 // bits 0..=6 device address, 7..=10 endpoint, 11..=12 reserved/dir bits in qTD,
@@ -182,7 +185,10 @@ impl UhciIsoInStream {
         })
     }
 
-    /// Install scheduled iTDs into the controller frame list.
+    /// Install scheduled isochronous TDs into the frame list.
+    ///
+    /// Only idle (terminated) frame slots are taken over, so existing QH
+    /// chains (for example HID interrupt transfers) keep running.
     ///
     /// # Safety
     /// Caller must ensure the controller frame list is valid and UHCI is
@@ -193,25 +199,33 @@ impl UhciIsoInStream {
             return Err("UHCI ISO: frame list not initialized");
         }
 
+        let mut installed = 0usize;
         for (i, slot) in self.frame_slots.iter().enumerate() {
             let td_phys = self.td_phys + (i as u64) * (core::mem::size_of::<UhciIsoTd>() as u64);
-            // Link pointer: physical address of iTD, QH=0, T=0.
+            // Entry type bits [1:0] = 00 for an isochronous TD.
             let link = (td_phys as u32) & 0xFFFF_FFF0;
             unsafe {
+                let current = read_volatile(frame_list.add(*slot as usize));
+                // Bit 0 set means the slot is terminated (idle).
+                if current & 1 == 0 {
+                    continue;
+                }
                 write_volatile(frame_list.add(*slot as usize), link);
             }
+            installed += 1;
         }
-        // Enable isochronous schedule only after TDs are installed.
-        ctrl.enable_iso_schedule();
+        if installed == 0 {
+            return Err("UHCI ISO: no idle frame slots available");
+        }
         Ok(())
     }
 
-    /// Poll completed iTDs and copy received data into `out`.
+    /// Poll completed iTDs and deliver each received packet to `f`.
     ///
-    /// Returns number of bytes copied. Rearms completed iTDs for continuous
-    /// polling (simple ring-less single-page scheme).
-    pub fn poll(&self, out: &mut [u8]) -> usize {
-        let mut copied = 0usize;
+    /// Rearms completed iTDs for continuous polling. Each call to `f` receives
+    /// exactly one packet, which keeps UVC payload headers aligned with their
+    /// payload bytes.
+    pub fn poll_packets<F: FnMut(&[u8])>(&self, mut f: F) {
         for (i, _slot) in self.frame_slots.iter().enumerate() {
             unsafe {
                 let td = &mut *self.td_virt.add(i);
@@ -220,26 +234,37 @@ impl UhciIsoInStream {
                 }
                 if !td.has_error() {
                     let len = td.actual_len().min(self.packet_size as usize);
-                    let src = self.buf_virt.add(i * (self.packet_size as usize));
-                    let available = out.len().saturating_sub(copied);
-                    let to_copy = len.min(available);
-                    if to_copy > 0 {
-                        core::ptr::copy_nonoverlapping(src, out.as_mut_ptr().add(copied), to_copy);
-                        copied += to_copy;
+                    if len > 0 {
+                        let src = self.buf_virt.add(i * (self.packet_size as usize));
+                        f(core::slice::from_raw_parts(src, len));
                     }
                 }
                 // Re-arm for next frame.
-                let pkt_buf_phys = (self.buf_phys + (i as u64) * (self.packet_size as u64)) as u32;
+                let pkt_buf_phys =
+                    (self.buf_phys + (i as u64) * (self.packet_size as u64)) as u32;
                 td.arm(self.dev_addr, self.endpoint, self.packet_size, pkt_buf_phys);
             }
-            if copied >= out.len() {
-                break;
-            }
         }
+    }
+
+    /// Poll completed iTDs and copy received data into `out`.
+    ///
+    /// Returns number of bytes copied.
+    pub fn poll(&self, out: &mut [u8]) -> usize {
+        let mut copied = 0usize;
+        self.poll_packets(|packet| {
+            let available = out.len().saturating_sub(copied);
+            let to_copy = packet.len().min(available);
+            if to_copy > 0 {
+                out[copied..copied + to_copy].copy_from_slice(&packet[..to_copy]);
+                copied += to_copy;
+            }
+        });
         copied
     }
 
-    /// Stop stream by terminating frame list entries used by this stream.
+    /// Stop the stream by terminating the frame list entries that still point
+    /// to this stream's TDs. Entries owned by other transfers are untouched.
     ///
     /// # Safety
     /// Caller must ensure the controller/frame list is valid.
@@ -248,13 +273,16 @@ impl UhciIsoInStream {
         if frame_list.is_null() {
             return;
         }
-        for slot in &self.frame_slots {
+        for (i, slot) in self.frame_slots.iter().enumerate() {
+            let td_phys = self.td_phys + (i as u64) * (core::mem::size_of::<UhciIsoTd>() as u64);
+            let expected = (td_phys as u32) & 0xFFFF_FFF0;
             unsafe {
-                write_volatile(frame_list.add(*slot as usize), LINK_TERMINATE);
+                let current = read_volatile(frame_list.add(*slot as usize));
+                if current & 0xFFFF_FFF0 == expected {
+                    write_volatile(frame_list.add(*slot as usize), LINK_TERMINATE);
+                }
             }
         }
-        // Caller may re-enable ISO later when another stream is installed.
-        ctrl.disable_iso_schedule();
     }
 }
 

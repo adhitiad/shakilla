@@ -42,6 +42,10 @@ const REQUIRED_MARKERS: &[&str] = &[
     "RESUME_THREAD_OK",
     "TLS_OK",
     "USER_EXIT_OK",
+    "UVC_SELFTEST_OK",
+    "UVC_NEGOTIATE_OK",
+    "UVC_CONSUMER_OK",
+    "UVC_MJPEG_OK",
 ];
 
 /// Serial substrings that always indicate a failed run.
@@ -197,7 +201,9 @@ fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(String, i32)> 
     let send_keys = r#"python3 - <<'PY'
 import os, socket, time, sys
 # Wait until the guest is blocked in the stdin read before injecting the key.
-for _ in range(300):
+# The wait must cover slow TCG boots under WSL (observed up to ~25 s), but stay
+# below the QEMU timeout that starts after this script returns.
+for _ in range(1200):
     try:
         if b"STDIN_READY" in open("/tmp/shakilla-serial.log", "rb").read():
             break
@@ -217,6 +223,16 @@ for _ in range(100):
 else:
     sys.exit(1)
 sock.sendall(b"h\n")
+# Wait briefly for the guest to consume the key. Some QEMU chardev setups
+# only hand buffered data over when the socket closes, so the wait is bounded
+# and the socket is always closed well before the QEMU test timeout.
+for _ in range(100):
+    try:
+        if b"STDIN_OK" in open("/tmp/shakilla-serial.log", "rb").read():
+            break
+    except OSError:
+        pass
+    time.sleep(0.05)
 time.sleep(0.2)
 sock.close()
 PY
@@ -247,6 +263,12 @@ PY
              fi\n\
              sleep 0.1\n\
          done\n\
+         # Never leave a stale QEMU behind: it would keep the chardev port\n\
+         # bound and break every following run.\n\
+         if kill -0 $qemu_pid 2>/dev/null; then\n\
+             kill $qemu_pid 2>/dev/null\n\
+             wait $qemu_pid 2>/dev/null\n\
+         fi\n\
          cat /tmp/shakilla-serial.log 2>/dev/null\n\
          echo\n\
          echo '{EXIT_MARKER}'$rc\n",

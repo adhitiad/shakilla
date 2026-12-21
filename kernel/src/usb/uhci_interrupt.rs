@@ -13,9 +13,9 @@ use crate::usb::uhci::{
     FRAME_LIST_SIZE, UhciController, uhci_controller,
 };
 use crate::usb::uhci_transfer::{
-    buffer_page_ptr, frame_list_entry, qh_link_ptr, Qh, Qtd, DESC_SIZE,
-    QTD_TOKEN_ACTIVE, QTD_TOKEN_BABBLE, QTD_TOKEN_DATA_TOGGLE,
-    QTD_TOKEN_HALTED, QTD_TOKEN_PID_IN, QTD_TOKEN_STALL,
+    active_status, buffer_page_ptr, frame_list_entry, td_link_ptr, td_token, Qh, Qtd,
+    DESC_SIZE, LINK_PTR_T, QTD_STATUS_ACTIVE, QTD_STATUS_ACTLEN_MASK, QTD_STATUS_ERROR_MASK,
+    QTD_TOKEN_PID_IN,
 };
 use core::ptr::{read_volatile, write_volatile};
 
@@ -68,23 +68,17 @@ static mut INTERRUPT_TRANSFERS: [Option<InterruptTransfer>; 4] =
 
 /// Build an interrupt IN qTD.
 fn build_interrupt_qtd(transfer: &InterruptTransfer) {
-    let toggle = if transfer.data_toggle {
-        QTD_TOKEN_DATA_TOGGLE
-    } else {
-        0
-    };
     let qtd = Qtd {
-        next_ptr: qh_link_ptr(transfer.qtd_phys, true), // self-terminating
-        alt_next_ptr: qh_link_ptr(0, true),
-        token: QTD_TOKEN_ACTIVE
-            | toggle
-            | QTD_TOKEN_PID_IN
-            | (INTERRUPT_MAX_PACKET as u32 & 0x0FFF),
-        buffer_page_0: buffer_page_ptr(transfer.data_phys, 0),
-        buffer_page_1: 0,
-        buffer_page_2: 0,
-        buffer_page_3: 0,
-        buffer_page_4: 0,
+        link: LINK_PTR_T, // self-terminating
+        status: active_status(),
+        token: td_token(
+            QTD_TOKEN_PID_IN,
+            transfer.device_address,
+            transfer.endpoint_address & 0x0F,
+            transfer.data_toggle,
+            INTERRUPT_MAX_PACKET,
+        ),
+        buffer: buffer_page_ptr(transfer.data_phys, 0),
     };
     unsafe { write_volatile(transfer.qtd_virt, qtd); }
 }
@@ -92,14 +86,8 @@ fn build_interrupt_qtd(transfer: &InterruptTransfer) {
 /// Build the interrupt QH linking to the qTD.
 fn build_interrupt_qh(transfer: &InterruptTransfer) {
     let qh = Qh {
-        link_ptr: qh_link_ptr(0, true),   // self-terminating QH link
-        element_ptr: qh_link_ptr(transfer.qtd_phys, false),
-        token: 0,
-        buffer_page_0: 0,
-        buffer_page_1: 0,
-        buffer_page_2: 0,
-        buffer_page_3: 0,
-        buffer_page_4: 0,
+        link: LINK_PTR_T, // self-terminating QH link
+        element: td_link_ptr(transfer.qtd_phys),
     };
     unsafe { write_volatile(transfer.qh_virt, qh); }
 }
@@ -225,25 +213,26 @@ pub fn uhci_interrupt_poll() {
             }
 
             // Check qTD completion (Active bit cleared by HC).
-            let token = unsafe { read_volatile(&(*transfer.qtd_virt).token) };
-            if token & QTD_TOKEN_ACTIVE != 0 {
+            let status = unsafe { read_volatile(&(*transfer.qtd_virt).status) };
+            if status & QTD_STATUS_ACTIVE != 0 {
                 // Not yet completed; HC will process when it reaches this slot.
                 continue;
             }
 
             // Check for errors.
-            if token & (QTD_TOKEN_HALTED | QTD_TOKEN_STALL | QTD_TOKEN_BABBLE) != 0 {
+            if status & QTD_STATUS_ERROR_MASK != 0 {
                 crate::kprintln!(
-                    "[USB INT] Error on dev={}: token={:#010x}",
-                    transfer.device_address, token
+                    "[USB INT] Error on dev={}: status={:#010x}",
+                    transfer.device_address, status
                 );
                 // Re-submit anyway to recover.
                 build_interrupt_qtd(transfer);
                 continue;
             }
 
-            // Actual bytes transferred (bits [10:0] of token).
-            let actual_length = (token & 0x0FFF) as usize;
+            // Actual bytes transferred (encoded as n-1 in the status dword).
+            let actual_length =
+                (((status & QTD_STATUS_ACTLEN_MASK) + 1) & QTD_STATUS_ACTLEN_MASK) as usize;
 
             if actual_length > 0 && actual_length <= INTERRUPT_MAX_PACKET {
                 // Copy data from DMA buffer.

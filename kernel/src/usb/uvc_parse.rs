@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use crate::usb::uvc_defs::*;
 use crate::usb::uvc_descriptor::*;
+use crate::usb::usb_descriptor::USB_DESCRIPTOR_ENDPOINT;
 
 // ---------------------------------------------------------------------------
 // Parsing Functions
@@ -86,14 +87,9 @@ pub fn parse_video_control_interface(
                     buf[*offset + 9],
                     buf[*offset + 10],
                 ]);
-                let b_in_collection = buf[*offset + 11];
+                // bLength already covers the baInterfaceNr array
+                // (bLength = 12 + bInCollection).
                 *offset += b_length as usize;
-
-                // Skip interface numbers (b_in_collection entries).
-                if *offset + b_in_collection as usize > buf.len() {
-                    return Err("UVC: VC interface collection too short");
-                }
-                *offset += b_in_collection as usize;
             }
             uvc_descriptor_subtype::VC_INPUT_TERMINAL => {
                 if *offset + 12 > buf.len() {
@@ -161,9 +157,11 @@ pub fn parse_video_streaming_interface(
         return Err("UVC: not a VideoStreaming interface");
     }
 
+    let alternate_setting = buf[*offset + 3];
     *offset += b_length as usize;
 
     let mut endpoint_address = 0u8;
+    let mut iso_endpoint: Option<UvcIsoEndpointInfo> = None;
     let mut formats: Vec<UvcVideoFormat> = Vec::new();
 
     while *offset + 3 < buf.len() {
@@ -173,6 +171,34 @@ pub fn parse_video_streaming_interface(
 
         if b_descriptor_type == 0x04 {
             break;
+        }
+
+        if b_descriptor_type == USB_DESCRIPTOR_ENDPOINT {
+            if *offset + 7 > buf.len() {
+                return Err("UVC: VS endpoint descriptor too short");
+            }
+            let ep_address = buf[*offset + 2];
+            let bm_attributes = buf[*offset + 3];
+            let max_packet_size = u16::from_le_bytes([buf[*offset + 4], buf[*offset + 5]]);
+            let interval = buf[*offset + 6];
+
+            // Accept only isochronous IN endpoints for video streaming.
+            let is_iso = (bm_attributes & 0x03) == 0x01;
+            let is_in = (ep_address & 0x80) != 0;
+            if is_iso && is_in && max_packet_size > 0 {
+                iso_endpoint = Some(UvcIsoEndpointInfo {
+                    endpoint_address: ep_address,
+                    endpoint_number: ep_address & 0x0F,
+                    max_packet_size,
+                    interval,
+                });
+            }
+
+            if b_length == 0 {
+                break;
+            }
+            *offset += b_length as usize;
+            continue;
         }
 
         if b_descriptor_type != 0x24 {
@@ -191,58 +217,42 @@ pub fn parse_video_streaming_interface(
                 endpoint_address = buf[*offset + 6];
                 *offset += b_length as usize;
             }
-            uvc_descriptor_subtype::VS_FORMAT_UNCOMPRESSED
-            | uvc_descriptor_subtype::VS_FORMAT_MJPEG => {
+            uvc_descriptor_subtype::VS_FORMAT_UNCOMPRESSED => {
                 if *offset + 27 > buf.len() {
-                    return Err("UVC: VS format too short");
+                    return Err("UVC: VS uncompressed format too short");
                 }
                 let b_format_index = buf[*offset + 3];
                 let b_num_frame_descriptors = buf[*offset + 4];
                 let mut guid = [0u8; 16];
                 guid.copy_from_slice(&buf[*offset + 5..*offset + 21]);
                 let b_bits_per_pixel = buf[*offset + 21];
-                let b_default_frame_index = buf[*offset + 22];
-
                 *offset += b_length as usize;
 
-                // Parse frame descriptors.
-                let mut frames: Vec<UvcVideoFrame> = Vec::new();
-                for _ in 0..b_num_frame_descriptors {
-                    if *offset + 26 > buf.len() {
-                        break;
-                    }
-                    let b_frame_index = buf[*offset + 3];
-                    let w_width = u16::from_le_bytes([buf[*offset + 5], buf[*offset + 6]]);
-                    let w_height = u16::from_le_bytes([buf[*offset + 7], buf[*offset + 8]]);
-                    let dw_default_frame_interval = u32::from_le_bytes([
-                        buf[*offset + 14],
-                        buf[*offset + 15],
-                        buf[*offset + 16],
-                        buf[*offset + 17],
-                    ]);
-                    let b_frame_interval_type = buf[*offset + 18];
-                    *offset += b_length as usize;
-
-                    frames.push(UvcVideoFrame {
-                        frame_index: b_frame_index,
-                        width: w_width,
-                        height: w_height,
-                        default_frame_interval: dw_default_frame_interval,
-                    });
-
-                    // Skip remaining frame interval entries.
-                    for _ in 0..b_frame_interval_type.saturating_sub(1) {
-                        if *offset + 4 > buf.len() {
-                            break;
-                        }
-                        *offset += 4;
-                    }
-                }
-
+                let frames = parse_frame_descriptors(buf, offset, b_num_frame_descriptors)?;
                 formats.push(UvcVideoFormat {
                     format_index: b_format_index,
                     guid,
                     bits_per_pixel: b_bits_per_pixel,
+                    frames,
+                });
+            }
+            uvc_descriptor_subtype::VS_FORMAT_MJPEG => {
+                // MJPEG format descriptors are 11 bytes and carry no GUID or
+                // bit depth; the format is identified by the subtype itself.
+                if *offset + 11 > buf.len() {
+                    return Err("UVC: VS MJPEG format too short");
+                }
+                let b_format_index = buf[*offset + 3];
+                let b_num_frame_descriptors = buf[*offset + 4];
+                let mut guid = [0u8; 16];
+                guid[..4].copy_from_slice(&UVC_GUID_MJPG);
+                *offset += b_length as usize;
+
+                let frames = parse_frame_descriptors(buf, offset, b_num_frame_descriptors)?;
+                formats.push(UvcVideoFormat {
+                    format_index: b_format_index,
+                    guid,
+                    bits_per_pixel: 0, // not advertised for MJPEG
                     frames,
                 });
             }
@@ -257,9 +267,68 @@ pub fn parse_video_streaming_interface(
 
     Ok(UvcVideoStreamingInfo {
         interface_number,
+        alternate_setting,
         endpoint_address,
+        iso_endpoint,
         formats,
     })
+}
+
+/// Parse `count` VideoStreaming frame descriptors (uncompressed or MJPEG).
+///
+/// Frame descriptor layout: bLength(1) bDescriptorType(1) bDescriptorSubtype(1)
+/// bFrameIndex(1) bmCapabilities(1) wWidth(2) wHeight(2) dwMinBitRate(4)
+/// dwMaxBitRate(4) dwMaxVideoFrameBufferSize(4) dwDefaultFrameInterval(4)
+/// bFrameIntervalType(1) + interval list.
+fn parse_frame_descriptors(
+    buf: &[u8],
+    offset: &mut usize,
+    count: u8,
+) -> Result<Vec<UvcVideoFrame>, &'static str> {
+    let mut frames = Vec::new();
+    for _ in 0..count {
+        if *offset + 26 > buf.len() {
+            break;
+        }
+        let b_length = buf[*offset] as usize;
+        if b_length < 26 {
+            return Err("UVC: frame descriptor too short");
+        }
+
+        let b_frame_index = buf[*offset + 3];
+        let w_width = u16::from_le_bytes([buf[*offset + 5], buf[*offset + 6]]);
+        let w_height = u16::from_le_bytes([buf[*offset + 7], buf[*offset + 8]]);
+        let dw_default_frame_interval = u32::from_le_bytes([
+            buf[*offset + 21],
+            buf[*offset + 22],
+            buf[*offset + 23],
+            buf[*offset + 24],
+        ]);
+        let b_frame_interval_type = buf[*offset + 25];
+        *offset += b_length;
+
+        frames.push(UvcVideoFrame {
+            frame_index: b_frame_index,
+            width: w_width,
+            height: w_height,
+            default_frame_interval: dw_default_frame_interval,
+        });
+
+        // Interval list: continuous (type 0) carries min/max/resolution,
+        // discrete types carry (type - 1) additional intervals.
+        let extra_intervals = if b_frame_interval_type == 0 {
+            3
+        } else {
+            (b_frame_interval_type as usize).saturating_sub(1)
+        };
+        for _ in 0..extra_intervals {
+            if *offset + 4 > buf.len() {
+                break;
+            }
+            *offset += 4;
+        }
+    }
+    Ok(frames)
 }
 
 /// Parse complete UVC information from a configuration descriptor.
@@ -271,23 +340,22 @@ pub fn parse_uvc_configuration(buf: &[u8]) -> Result<UvcDeviceInfo, &'static str
         return Err("UVC: configuration descriptor too short");
     }
 
-    let b_num_interfaces = buf[4];
     let mut offset = 9;
     let mut video_control: Option<UvcVideoControlInfo> = None;
     let mut video_streaming: Option<UvcVideoStreamingInfo> = None;
 
-    for _ in 0..b_num_interfaces {
-        if offset + 7 > buf.len() {
-            break;
-        }
-        let b_length = buf[offset];
+    // Walk every descriptor, not only bNumInterfaces interface descriptors,
+    // because alternate settings add extra interface descriptors.
+    while offset + 9 <= buf.len() {
+        let b_length = buf[offset] as usize;
         let b_descriptor_type = buf[offset + 1];
 
+        if b_length == 0 {
+            break;
+        }
+
         if b_descriptor_type != 0x04 {
-            if b_length == 0 {
-                break;
-            }
-            offset += b_length as usize;
+            offset += b_length;
             continue;
         }
 
@@ -305,20 +373,24 @@ pub fn parse_uvc_configuration(buf: &[u8]) -> Result<UvcDeviceInfo, &'static str
                 uvc_subclass::VIDEO_STREAMING => {
                     let info =
                         parse_video_streaming_interface(buf, &mut offset, b_interface_number)?;
-                    video_streaming = Some(info);
+                    // Alternate settings repeat the same interface; keep the
+                    // first one that actually carries an isochronous endpoint.
+                    let replace = match &video_streaming {
+                        None => true,
+                        Some(existing) => {
+                            existing.iso_endpoint.is_none() && info.iso_endpoint.is_some()
+                        }
+                    };
+                    if replace {
+                        video_streaming = Some(info);
+                    }
                 }
                 _ => {
-                    if b_length == 0 {
-                        break;
-                    }
-                    offset += b_length as usize;
+                    offset += b_length;
                 }
             }
         } else {
-            if b_length == 0 {
-                break;
-            }
-            offset += b_length as usize;
+            offset += b_length;
         }
     }
 
@@ -408,6 +480,7 @@ mod tests {
                 assert_eq!(info.interface_number, 1);
                 assert_eq!(info.endpoint_address, 0x81);
                 assert_eq!(info.formats.len(), 0);
+                assert!(info.iso_endpoint.is_none());
             }
             Err(e) => panic!("parse failed: {e}"),
         }

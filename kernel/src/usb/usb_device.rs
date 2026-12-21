@@ -102,7 +102,18 @@ pub fn usb_enumerate_devices() {
         };
 
         if port_connected {
-            enumerate_device(port);
+            // A UHCI port must be reset before the attached device can be
+            // addressed; the reset also enables the port.
+            let reset_result = unsafe {
+                match uhci_controller() {
+                    Some(ctrl) => ctrl.reset_port(port),
+                    None => Err("no UHCI controller"),
+                }
+            };
+            match reset_result {
+                Ok(()) => enumerate_device(port),
+                Err(e) => crate::kprintln!("[USB] Port {} reset failed: {}", port, e),
+            }
         }
     }
 
@@ -120,9 +131,12 @@ fn enumerate_device(port: u8) {
     );
 
     // Step 1: Read device descriptor (first 8 bytes to get max packet size).
+    // The device still answers on address 0 before SET_ADDRESS. Only
+    // bMaxPacketSize0 is valid in this partial read, so it is not parsed as a
+    // full descriptor.
     let mut descriptor_buf = [0u8; 8];
     if let Err(e) = usb_control_transfer(
-        port,
+        0,
         USB_REQ_TYPE_DEVICE_TO_HOST | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
         USB_REQ_GET_DESCRIPTOR,
         (USB_DESCRIPTOR_DEVICE as u16) << 8,
@@ -136,21 +150,9 @@ fn enumerate_device(port: u8) {
         return;
     }
 
-    let dev_desc = match parse_device_descriptor(&descriptor_buf) {
-        Ok(d) => d,
-        Err(e) => {
-            crate::kprintln!(
-                "[USB] Failed to parse device descriptor: {}",
-                e
-            );
-            return;
-        }
-    };
-
     crate::kprintln!(
-        "[USB] Device: vendor={:#06x} product={:#06x} class={} subclass={}",
-        dev_desc.id_vendor, dev_desc.id_product,
-        dev_desc.b_device_class, dev_desc.b_device_sub_class
+        "[USB] EP0 max packet size: {}",
+        descriptor_buf[7]
     );
 
     // Step 2: Assign device address.
@@ -161,13 +163,14 @@ fn enumerate_device(port: u8) {
         USB_DEVICE_COUNT += 1;
     }
 
-    if let Err(e) = usb_set_address(port, device_address) {
+    if let Err(e) = usb_set_address(device_address) {
         crate::kprintln!(
             "[USB] Failed to set device address: {}",
             e
         );
         return;
     }
+    usb_address_settle();
 
     crate::kprintln!(
         "[USB] Assigned address {} to device.",
@@ -177,7 +180,7 @@ fn enumerate_device(port: u8) {
     // Step 3: Get full device descriptor.
     let mut full_desc_buf = [0u8; 18];
     if let Err(e) = usb_control_transfer(
-        port,
+        device_address,
         USB_REQ_TYPE_DEVICE_TO_HOST | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
         USB_REQ_GET_DESCRIPTOR,
         (USB_DESCRIPTOR_DEVICE as u16) << 8,
@@ -212,7 +215,7 @@ fn enumerate_device(port: u8) {
     // Step 4: Get configuration descriptor.
     let mut config_buf = [0u8; 9];
     if let Err(e) = usb_control_transfer(
-        port,
+        device_address,
         USB_REQ_TYPE_DEVICE_TO_HOST | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
         USB_REQ_GET_DESCRIPTOR,
         ((USB_DESCRIPTOR_CONFIGURATION as u16) << 8) | 0,
@@ -232,10 +235,19 @@ fn enumerate_device(port: u8) {
         config_desc_len
     );
 
+    // One control-transfer data page holds at most 4 KiB.
+    if config_desc_len > 4096 {
+        crate::kprintln!(
+            "[USB] Configuration descriptor too large for one transfer: {} bytes",
+            config_desc_len
+        );
+        return;
+    }
+
     // Read full configuration descriptor.
     let mut full_config_buf = alloc::vec![0u8; config_desc_len];
     if let Err(e) = usb_control_transfer(
-        port,
+        device_address,
         USB_REQ_TYPE_DEVICE_TO_HOST | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
         USB_REQ_GET_DESCRIPTOR,
         ((USB_DESCRIPTOR_CONFIGURATION as u16) << 8) | 0,
@@ -249,6 +261,14 @@ fn enumerate_device(port: u8) {
         return;
     }
 
+    // Select the configuration before parsing: endpoints (HID interrupt,
+    // UVC isochronous) only become usable once the device is configured.
+    let config_value = full_config_buf[5];
+    if let Err(e) = usb_set_configuration(device_address, config_value) {
+        crate::kprintln!("[USB] Failed to set configuration: {}", e);
+        return;
+    }
+
     // Parse configuration descriptor.
     if let Err(e) = parse_configuration_descriptor(&full_config_buf, port, device_address) {
         crate::kprintln!(
@@ -256,6 +276,16 @@ fn enumerate_device(port: u8) {
             e
         );
         return;
+    }
+
+    // Start UVC isochronous streaming when a UVC video configuration is present.
+    if crate::usb::uvc_stream::config_contains_uvc(&full_config_buf) {
+        crate::kprintln!("[UVC] UVC camera detected; starting isochronous stream...");
+        if let Err(e) =
+            crate::usb::uvc_stream::uvc_start_stream(device_address, &full_config_buf)
+        {
+            crate::kprintln!("[UVC] Failed to start stream: {}", e);
+        }
     }
 
     // Store device.
@@ -276,30 +306,70 @@ fn enumerate_device(port: u8) {
     }
 }
 
-/// Perform a USB control transfer (control transfer via control endpoint 0).
+/// Perform a USB control transfer on the control endpoint of `device_address`.
 ///
 /// Implements the full UHCI QTD/QH transaction chain: SETUP -> DATA -> STATUS.
 /// Blocks until all transactions complete or an error occurs.
-fn usb_control_transfer(
-    port: u8,
+pub(crate) fn usb_control_transfer(
+    device_address: u8,
     bm_request_type: u8,
     b_request: u8,
     w_value: u16,
     w_index: u16,
     data: &mut [u8],
 ) -> Result<(), &'static str> {
-    uhci_control_transfer(port, bm_request_type, b_request, w_value, w_index, data)
+    uhci_control_transfer(device_address, bm_request_type, b_request, w_value, w_index, data)
 }
 
-/// Send a USB device address assignment.
-fn usb_set_address(port: u8, address: u8) -> Result<(), &'static str> {
+/// Send a USB device address assignment. The request itself is addressed to
+/// device address 0, which every device listens to before assignment.
+fn usb_set_address(new_address: u8) -> Result<(), &'static str> {
     let mut data = [0u8; 0];
     usb_control_transfer(
-        port,
+        0,
         USB_REQ_TYPE_HOST_TO_DEVICE | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
         USB_REQ_SET_ADDRESS,
-        address as u16,
+        new_address as u16,
         0,
+        &mut data,
+    )
+}
+
+/// Wait for the 2 ms recovery interval the device needs after SET_ADDRESS
+/// before it responds on its new address (USB 2.0 §9.2.6.3).
+fn usb_address_settle() {
+    crate::usb::uhci::usb_delay_ms(2);
+}
+
+/// Select a USB configuration for an enumerated device.
+pub(crate) fn usb_set_configuration(
+    device_address: u8,
+    configuration: u8,
+) -> Result<(), &'static str> {
+    let mut data = [0u8; 0];
+    usb_control_transfer(
+        device_address,
+        USB_REQ_TYPE_HOST_TO_DEVICE | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_DEVICE,
+        USB_REQ_SET_CONFIGURATION,
+        configuration as u16,
+        0,
+        &mut data,
+    )
+}
+
+/// Select an interface alternate setting.
+pub(crate) fn usb_set_interface(
+    device_address: u8,
+    interface: u8,
+    alternate_setting: u8,
+) -> Result<(), &'static str> {
+    let mut data = [0u8; 0];
+    usb_control_transfer(
+        device_address,
+        USB_REQ_TYPE_HOST_TO_DEVICE | USB_REQ_TYPE_STANDARD | USB_REQ_TYPE_INTERFACE,
+        USB_REQ_SET_INTERFACE,
+        alternate_setting as u16,
+        interface as u16,
         &mut data,
     )
 }
@@ -320,4 +390,5 @@ pub fn usb_poll() {
         }
     }
     uhci_interrupt_poll();
+    crate::usb::uvc_stream::uvc_poll();
 }
