@@ -3,7 +3,7 @@
 **DRAFT 0.1 — NOT EFFECTIVE — SUBJECT TO LEGAL REVIEW**
 
 Draft date: 2026-12-21  
-Proposed licensor: **[INSERT VERIFIED LEGAL NAME OF COPYRIGHT HOLDER OR LICENSING ENTITY]**
+Proposed licensor: **Adhitia Dwima (individual; only for Shakilla Materials he owns or is legally authorized to license)**
 
 > This document is a negotiation template, not an offer capable of acceptance. No commercial rights are granted until the correct rights holder and customer sign a completed agreement and order form, all required third-party rights are cleared, and payment conditions (if any) are met. Do not use this draft as a substitute for legal advice.
 
@@ -11,7 +11,7 @@ Proposed licensor: **[INSERT VERIFIED LEGAL NAME OF COPYRIGHT HOLDER OR LICENSIN
 
 This Shakilla Commercial License Agreement ("Agreement") is entered into between:
 
-**Licensor:** [FULL LEGAL NAME, REGISTRATION / ID DETAILS, ADDRESS, NOTICE EMAIL]
+**Licensor:** Adhitia Dwima, an individual. Government ID number, residential address, and legal notice email must be completed privately in the signed agreement and must not be published in the repository.
 
 and
 
