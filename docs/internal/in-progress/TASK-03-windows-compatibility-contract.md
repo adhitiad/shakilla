@@ -21,8 +21,13 @@ Define exactly which Windows binary and API behaviors Shakilla supports, and pro
 - [ ] Add a sample test for every API marked Tested/Working.
 - [ ] Test success and failure paths for each API.
 - [ ] Document unsupported DLL imports and binary formats.
+- [ ] For each proposed external PE workload, inventory imports, subsystem, runtime dependencies, and required OS facilities before attempting execution.
+- [ ] Treat WinRust as an API/import study source; do not use its complete shell or installer as a compatibility gate.
 - [ ] Align README wording with the actual compatibility boundary.
 - [ ] Link test artifacts or source markers from the matrix.
+
+## External reference
+See [External Reference Review](../audit/2026-12-21-external-reference-review.md). The-Rustceeans/WinRust is a Windows desktop-shell application, not an operating system. Its source may help identify real Windows API usage, but only small, independently runnable binaries should be considered after static dependency analysis. The full shell and system-changing installer are outside this task's current test scope.
 
 ## Acceptance criteria
 Every claimed working API has a repeatable test and documented constraints. No text implies general Windows application compatibility.
