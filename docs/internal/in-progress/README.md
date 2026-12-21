@@ -18,6 +18,10 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Not started | Memory invariants and stress tests |
 | [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Not started | Release gates and build provenance |
 | [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Not started | Evidence-based project status |
+| [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | Not started | Timer preemption, SMP and per-CPU scheduling |
+| [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | Not started | Virtual memory, page faults, allocator and reclamation maturity |
+| [TASK-15](TASK-15-driver-framework-and-hardware-support-matrix.md) | P1 | Not started | Driver model and staged hardware coverage |
+| [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | Not started | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
 
 ## Checklist for task maintenance
 
@@ -30,7 +34,7 @@ This directory contains the active engineering task backlog. A task is not compl
 
 ## Dependencies and execution order
 
-Start with TASK-01. TASK-08 depends on TASK-01. TASK-04 depends on TASK-05. TASK-06 depends on TASK-05 and TASK-10. TASK-03 depends on TASK-02. TASK-07 depends on TASK-05. TASK-11 depends on TASK-01 and TASK-02. TASK-12 depends on TASK-02 and TASK-03.
+Start with TASK-01. TASK-08 depends on TASK-01. TASK-04 depends on TASK-05. TASK-06 depends on TASK-05 and TASK-10. TASK-03 depends on TASK-02. TASK-07 depends on TASK-05. TASK-11 depends on TASK-01 and TASK-02. TASK-12 depends on TASK-02 and TASK-03. TASK-13 depends on TASK-01, TASK-05, TASK-06 and TASK-10. TASK-14 depends on TASK-05 and TASK-10; multi-core mapping changes remain gated on the shootdown protocol from TASK-13. TASK-15 depends on TASK-01, TASK-05, TASK-09 and TASK-10. TASK-16 depends on TASK-10, TASK-13 and TASK-14.
 
 See [the roadmap](../roadmap.md) for sequencing and [the audit index](../audit/README.md) for the evidence behind this backlog.
 
