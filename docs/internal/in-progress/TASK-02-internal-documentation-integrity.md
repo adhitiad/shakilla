@@ -6,9 +6,11 @@
 - Depends on: none
 
 ## Objective
+
 Create one navigable source of truth for internal project planning and remove broken documentation references.
 
 ## Scope
+
 - Add `docs/internal/README.md` and `docs/internal/roadmap.md`.
 - Link audit records, active tasks, architecture, compatibility matrix, decisions, and release guidance.
 - Correct stale paths such as references to `pe/` or `userland/abi/` where the current tree uses `crates/pe/` and `crates/abi/`.
@@ -16,6 +18,7 @@ Create one navigable source of truth for internal project planning and remove br
 - Keep the in-progress index accurate.
 
 ## Checklist
+
 - [ ] Add internal documentation index.
 - [ ] Add roadmap with Now / Next / Later and explicit non-goals.
 - [ ] Repair links in README, AGENTS.md, architecture docs, and agent rules.
@@ -25,7 +28,9 @@ Create one navigable source of truth for internal project planning and remove br
 - [ ] Confirm no task is marked Done without verification evidence.
 
 ## Acceptance criteria
+
 All internal links resolve; contributors can locate the roadmap, audits, active tasks, and verification rules from the repository root.
 
 ## Out of scope
+
 Changing kernel behavior or expanding Windows API compatibility.
