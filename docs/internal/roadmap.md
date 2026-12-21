@@ -34,19 +34,27 @@ environment actually verified.
 11. TASK-11: establish a gated, traceable release process.
 12. TASK-12: maintain a project status and evidence dashboard.
 
-## Later — only after foundations are verified
+## Later — scalable OS and hardware capabilities
+
+13. TASK-14: mature virtual-memory regions, page-fault handling, allocator strategy, accounting and reclamation.
+14. TASK-13: add timer-driven preemption, AP startup, per-CPU scheduling and verified SMP execution.
+15. TASK-15: establish a driver framework and staged support matrix for storage, networking, USB, display and other selected devices.
+16. TASK-16: add CPUID-based CPU feature detection, correct FPU/SIMD context handling, cache-local optimizations and measured CPU acceleration.
+
+The ordering is deliberate: memory invariants precede VM expansion; process/thread lifecycle precedes SMP scheduling; driver validation feeds the general driver framework; CPU acceleration follows safe memory and SMP foundations.
 
 - Broaden PE loader coverage (TLS callbacks, forwarded exports, delay imports, API sets) with separate design and conformance tasks.
 - Expand NT/Win32 APIs incrementally, driven by real application import traces and compatibility tests.
 - Select small, representative third-party PE workloads only after import and runtime-dependency analysis; advance them through the workload register's evidence stages.
 - Add persistent filesystem capabilities before attempting broad installer/application support.
 - Add additional hardware support only with QEMU or physical-device validation.
-- Consider GUI, networking, audio, SMP, and production-grade process isolation as separately scoped engineering programs.
+- Consider GUI, networking, audio, GPU acceleration, and production-grade process isolation only through separately scoped driver/runtime tasks. TASK-13 to TASK-16 provide the initial scheduler, memory, driver and CPU-optimization programs.
 
 ## Non-goals for the current milestone
 
 - Claiming general Windows application compatibility.
-- Claiming NTFS, registry, GUI, networking, audio, or broad USB support without end-to-end evidence.
+- Claiming NTFS, registry, GUI, networking, audio, GPU acceleration, SMP, or broad USB/device support without end-to-end evidence.
+- Claiming scheduler, VM, driver or CPU acceleration parity with Windows based solely on a feature being present.
 - Treating source-file presence, compilation, successful PE mapping, or a single hello-world executable as proof of subsystem completeness.
 - Treating external reference projects as Shakilla dependencies or as evidence that they run on Shakilla.
 
