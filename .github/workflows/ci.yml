@@ -58,6 +58,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Verify QEMU and OVMF assets
+        run: |
+          qemu-system-x86_64 --version | head -n1
+          ls -l "$SHAKILLA_OVMF_CODE" "$SHAKILLA_OVMF_VARS"
+
       - name: Boot test (${{ matrix.firmware }})
         run: cargo run --locked -p xtask -- test --firmware ${{ matrix.firmware }}
 
@@ -89,5 +94,6 @@ jobs:
           name: evidence-${{ matrix.firmware }}
           path: |
             target/serial.log
+            target/qemu-stderr.log
             target/evidence/pe-relocations.txt
           if-no-files-found: ignore

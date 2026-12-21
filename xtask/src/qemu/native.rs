@@ -1,0 +1,120 @@
+//! Native QEMU execution path (host `qemu-system-x86_64`).
+//!
+//! Used when QEMU is available on the host (CI runners, or `$QEMU`/PATH).
+//! The command line must mirror the WSL path's test contract: COM1 serial to
+//! the log file, COM2 as a TCP chardev socket for the injected stdin byte.
+//! Without the COM2 chardev QEMU never creates the COM2 UART and the guest's
+//! poll of port `0x2F8` reads a floating bus (`0xFF`), which fails the test
+//! with a spurious `STDIN_FAIL`.
+
+use anyhow::{Context, Result};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use super::stdin;
+use super::{strip_carriage_returns, QemuPlan};
+use crate::build;
+
+/// pflash drive arguments for UEFI boot. The writable VARS image is copied
+/// into `target/` first so OVMF's persistent storage is never modified in
+/// place; `SHAKILLA_OVMF_CODE`/`SHAKILLA_OVMF_VARS` override the firmware
+/// asset locations (CI sets them to the distro OVMF package paths).
+fn uefi_drive_args() -> Result<Vec<String>> {
+    let ovmf_code = std::env::var("SHAKILLA_OVMF_CODE")
+        .unwrap_or_else(|_| "C:\\Program Files\\qemu\\share\\OVMF_CODE_4M.fd".into());
+    let vars = build::workspace_root()
+        .join("target")
+        .join("ovmf-vars.fd");
+    let default_vars = std::env::var("SHAKILLA_OVMF_VARS")
+        .unwrap_or_else(|_| "C:\\Program Files\\qemu\\share\\OVMF_VARS_4M.fd".into());
+    std::fs::copy(&default_vars, &vars)
+        .with_context(|| format!("failed to copy OVMF vars from {default_vars}"))?;
+    Ok(vec![
+        "-drive".to_string(),
+        format!("if=pflash,format=raw,readonly=on,file={ovmf_code}"),
+        "-drive".to_string(),
+        format!("if=pflash,format=raw,file={}", vars.display()),
+    ])
+}
+
+/// Run the capture QEMU command line, inject the stdin byte and wait for
+/// QEMU to exit. Returns `(serial log, exit code)`; `-1` means the timeout
+/// killed QEMU or the exit status was unavailable.
+pub(crate) fn run_native_capture(
+    qemu: &Path,
+    plan: &QemuPlan,
+    timeout_secs: u64,
+) -> Result<(String, i32)> {
+    let target_dir = build::workspace_root().join("target");
+    let log_path = target_dir.join("serial.log");
+    let err_path = target_dir.join("qemu-stderr.log");
+    for path in [&log_path, &err_path] {
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    let mut cmd = Command::new(qemu);
+    cmd.args(["-machine", "pc", "-m", "256M", "-smp", "1", "-display", "none", "-no-reboot"])
+        .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
+        .args(["-device", "piix3-usb-uhci,id=uhci"])
+        .args(["-device", "usb-kbd,bus=uhci.0"])
+        // COM2 test-input chardev, identical to the WSL path (see stdin.rs).
+        .args(["-chardev", &stdin::chardev_arg()])
+        .args(["-serial", &format!("file:{}", log_path.display())])
+        .args(["-serial", "chardev:charstdin"]);
+    if plan.firmware {
+        cmd.args(uefi_drive_args()?);
+    }
+    cmd.args(["-drive", &format!("format=raw,file={}", plan.image.display())]);
+    cmd.args(&plan.extra_args);
+    let err_file = std::fs::File::create(&err_path)
+        .with_context(|| format!("failed to create {}", err_path.display()))?;
+    cmd.stdout(Stdio::null()).stderr(Stdio::from(err_file));
+
+    let mut child = cmd
+        .spawn()
+        .context("failed to spawn native qemu-system-x86_64")?;
+
+    // One absolute deadline for injection and exit waiting: the guest must
+    // reach STDIN_READY, consume the injected byte and exit within timeout.
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    stdin::inject_stdin_byte(&log_path, deadline);
+
+    let mut code = -1i32;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            code = status.code().unwrap_or(-1);
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    Ok((strip_carriage_returns(&log), code))
+}
+
+/// Boot the image interactively with the serial console on the host terminal.
+/// The COM2 chardev is attached so the guest sees the same hardware as in
+/// tests, but no stdin byte is injected automatically.
+pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
+    let mut cmd = Command::new(qemu);
+    cmd.args(["-m", "256M", "-smp", "1", "-serial", "stdio"]);
+    cmd.args(["-chardev", &stdin::chardev_arg()])
+        .args(["-serial", "chardev:charstdin"]);
+    if plan.firmware {
+        cmd.args(uefi_drive_args()?);
+    }
+    cmd.args(["-drive", &format!("format=raw,file={}", plan.image.display())]);
+    cmd.args(&plan.extra_args);
+    let status = cmd.status().context("failed to spawn QEMU")?;
+    if !status.success() {
+        eprintln!("[xtask] QEMU exited with {status}");
+    }
+    Ok(())
+}
