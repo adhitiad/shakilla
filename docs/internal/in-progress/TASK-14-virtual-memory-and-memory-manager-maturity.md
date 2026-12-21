@@ -38,7 +38,7 @@ The documented implementation includes a 4-level x86_64 page-table address space
 ### TLB and protection correctness
 - Enforce W^X for user mappings unless a documented exception exists.
 - Define page-table ownership and safe rollback for partial mappings.
-- Implement local TLB invalidation and the cross-core shootdown contract needed by TASK-13 before multi-core address-space mutation is enabled.
+- Implement local TLB invalidation and define the VM-facing address-space mutation/shootdown contract with TASK-13. TASK-13 owns per-CPU interrupt delivery and remote TLB shootdown; multi-core address-space mutation must remain disabled until that implementation is verified.
 - Prevent freeing frames still mapped, pinned or visible to DMA.
 - Define kernel/user isolation and protection invariants, including NX, supervisor permissions and guard regions.
 
@@ -53,7 +53,7 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [ ] Choose and justify the physical allocator and kernel heap growth strategy.
 - [ ] Add memory accounting and diagnostic snapshots per process and globally.
 - [ ] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
-- [ ] Test TLB invalidation on one CPU and document the multi-core shootdown handshake with TASK-13.
+- [ ] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
 - [ ] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.
 - [ ] Run differential and property-based tests for address range, alignment and page-table operations.
 - [ ] Record latency, fragmentation, resident-memory and reclamation measurements.
@@ -65,7 +65,7 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Eligible demand-zero faults are handled without masking protection violations or kernel faults.
 - Allocator/heap behavior is measured under fragmentation and exhaustion; all owned frames and page tables are reclaimed on teardown.
 - W^X, NX and user/kernel isolation invariants hold in automated tests.
-- TLB invalidation is correct for the supported CPU mode; SMP use is blocked until TASK-13 shootdown tests pass.
+- Local TLB invalidation is correct for the supported CPU mode; SMP address-space mutation remains blocked until TASK-13 implements and passes remote shootdown tests.
 - Memory accounting provides reproducible evidence of leaks and pressure behavior.
 
 ## Out of scope
