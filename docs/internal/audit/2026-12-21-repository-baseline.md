@@ -31,7 +31,7 @@ The immediate blocker is verification: the latest inspected CI run reported succ
 - Evidence: `README.md`, `AGENTS.md`, `docs/public/architecture-overview.md`, and agent rules reference `docs/internal/README.md` and/or `docs/internal/roadmap.md`; these files were absent in the inspected tree. `docs/internal/in-progress/README.md` exists.
 - Impact: contributors and coding agents are directed to non-existent project guidance; roadmap and task state are fragmented.
 - Action: add a canonical internal index and roadmap, repair links, and define status transitions.
-- Task: [TASK-02](../in-progress/TASK-02-internal-documentation-integrity.md).
+- Task: [TASK-02](../done/TASK-02-internal-documentation-integrity.md) (Done — PR #2 merged, merge commit `4c0f9ed`; task file archived under `done/`).
 - Resolution (2026-12-21, branch `main` at commit `89512f2` plus the TASK-02 documentation change): `docs/internal/README.md` and `docs/internal/roadmap.md` now exist and are linked from the repository root; the task lifecycle and evidence policy are defined in `docs/internal/README.md`; stale `pe/`, `userland/ntdll`, `userland/kernel32` and `xtask/src/qemu.rs` references were repaired across README, AGENTS.md, public docs, subsystem notes, agent skills and CONTRIBUTING. BIOS/UEFI verification run behind the repair and its findings: [task02-documentation-verification.md](2026-12-21-task02-documentation-verification.md).
 
 ### A-03 — Compatibility scope is narrow and must remain explicitly bounded

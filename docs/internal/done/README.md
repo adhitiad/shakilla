@@ -41,3 +41,21 @@ evidence and the date it passed the PR merge gate.
   [`audit/2026-12-21-repository-baseline.md`](../audit/2026-12-21-repository-baseline.md).
   The task file stays under `in-progress/` so existing audit and design-note
   links keep resolving; archive it only after updating those links.
+- **TASK-02 — Internal documentation integrity** (2026-12-21, PR #2 merged
+  into `main`, merge commit `4c0f9ed`). Repaired stale paths (`pe/`,
+  `userland/ntdll`, `userland/kernel32`, `xtask/src/qemu.rs`) across README,
+  AGENTS.md, CONTRIBUTING, public docs, subsystem notes and agent skills;
+  synced syscall tables with `crates/abi` (SSN `0x00..0x1C`) and marker lists
+  with `REQUIRED_MARKERS`; completed the internal index; stopped ignoring
+  `docs/internal/` in `.gitignore` so the planning source of truth resolves
+  for fresh clones. Evidence: CI runs
+  [50768397494](https://github.com/adhitiad/shakilla/actions/runs/50768397494)
+  and [50768245787](https://github.com/adhitiad/shakilla/actions/runs/50768245787)
+  green (lint, BIOS and UEFI boot tests); local BIOS + UEFI runs at commit
+  `89512f2` (all 18 markers plus `STDIN_OK`, QEMU exit code 33);
+  `cargo run -p xtask -- lint` OK (89 source files); 186 internal Markdown
+  links resolve. Verification findings (dormant TLS callbacks, unverified
+  `WaitForMultipleObjects`, false `CHILD_SPAWNED` claim):
+  [`audit/2026-12-21-task02-documentation-verification.md`](../audit/2026-12-21-task02-documentation-verification.md).
+  The task file was archived here from `in-progress/`; links in the audit
+  records and the in-progress index were updated to the new location.

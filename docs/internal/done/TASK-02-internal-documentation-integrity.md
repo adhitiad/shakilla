@@ -1,7 +1,7 @@
 # TASK-02 — Internal Documentation Integrity
 
 - Priority: P1
-- Status: Implemented and verified; awaiting PR review and merge
+- Status: Done — PR #2 merged into `main` (merge commit `4c0f9ed`); evidence recorded in [done/README.md](README.md)
 - Audit: A-02, A-12
 - Depends on: none
 
@@ -25,7 +25,7 @@ Create one navigable source of truth for internal project planning and remove br
 - [x] Correct repository-layout descriptions to match the current tree. — Layout tables now describe `crates/abi`, `crates/pe`, `crates/wincompat` and the reduced `userland/` (C samples); the initramfs is documented as five entries.
 - [x] Add task status and evidence conventions. — Lifecycle and evidence policy in `docs/internal/README.md`; maintenance checklist in `in-progress/README.md`; API status vocabulary extended with "Implemented (untested)" in `docs/public/api-reference.md`.
 - [x] Check every internal Markdown link. — 79 Markdown files, 179 relative links, all resolve (link-check run 2026-12-21).
-- [x] Confirm no task is marked Done without verification evidence. — Only TASK-01 is Done; its evidence (CI run 50759500108, BIOS + UEFI exit 33) is recorded in `../done/README.md` and the A-01 resolution.
+- [x] Confirm no task is marked Done without verification evidence. — Only TASK-01 and TASK-02 are Done; TASK-01's evidence (CI run 50759500108, BIOS + UEFI exit 33) is recorded in `README.md` (done index) and the A-01 resolution, TASK-02's in the sections below and in `README.md`.
 
 ## Acceptance criteria
 

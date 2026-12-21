@@ -9,7 +9,7 @@
   (no native QEMU on the host). Both runs: all 18 `REQUIRED_MARKERS` present,
   `STDIN_OK` observed, QEMU exit code 33. Full xtask output captured under
   `E:\opencode\tmp\task02-bios-test.log` and `task02-uefi-test.log`.
-- Task: [TASK-02](../in-progress/TASK-02-internal-documentation-integrity.md)
+- Task: [TASK-02](../done/TASK-02-internal-documentation-integrity.md) (Done — PR #2 merged, merge commit `4c0f9ed`)
 
 ## Findings
 
