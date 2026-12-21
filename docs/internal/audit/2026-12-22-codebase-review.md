@@ -74,7 +74,7 @@ not mass-changed.
 | --- | --- | --- | --- |
 | USB descriptor/request/HID constants, functions, structs never used | ~245 | Intentional scaffolding defined ahead of their users | Leave; TASK-09 (USB validation) / TASK-15 (driver framework) consume them |
 | `static_mut_refs` (shared/mutable references to `static mut`) in USB | 12 | Real Rust-2024 soundness concern (UB-adjacent), needs interior-mutability refactor | Defer to TASK-09/TASK-15; do not patch ad hoc |
-| Dead code in stable areas: `arch/pci.rs` (4), `drivers/vga.rs` (6 + 2 mut), `fs/writable.rs` methods (2), `sched/thread.rs` WaitObject fields (3), `syscalls/mod.rs` (`pid`, `switch_to_process`), `directory.rs` `FileNamesInformation`, `exceptions.rs` `EXCEPTION_TRAMPOLINE_SIZE`, `win/handles.rs` (`Process(usize)` field, `read_initramfs`) | ~25 | Owner judgment: remove vs. mark scaffolding with `#[allow(dead_code)]` | Defer per-subsystem; see note below |
+| Dead code in stable areas: `arch/pci.rs` (4), `drivers/vga.rs` (6 + 2 mut), `fs/writable.rs` methods (2), `sched/thread.rs` WaitObject fields (3), `syscalls/mod.rs` (`pid`, `switch_to_process`), `directory.rs` `FileNamesInformation`, `exceptions.rs` `EXCEPTION_TRAMPOLINE_SIZE`, `win/handles.rs` (`Registry(usize)` field, `read_initramfs` method) | ~25 | Owner judgment: remove vs. mark scaffolding with `#[allow(dead_code)]` | Defer per-subsystem; see note below |
 | Cosmetic clippy lints in stable code (redundant patterns/casts, unused imports, deref/ref-deref, `map_or`, `unwrap_or_default`, returning-let, `&mut Vec` arg) | ~20 | Low value, some in dispatch core | The clearly-safe subset is fixed (R-02); the rest deferred to a dedicated hygiene pass after PR #3/#4 merge |
 | `too many arguments` (`save_user_context`, 20/7) | 1 | Design smell, not a defect | Defer; a register-context struct would be a TASK-06/VEH cleanup |
 
@@ -82,9 +82,13 @@ Notes:
 - The `sched/thread.rs` WaitObject fields `handles`/`handle_count`/`wait_all`
   reported "never read" are the K1 defect itself (the multi-object wake path
   ignores them) — they are not ordinary dead code. Tracked under TASK-06.
-- `win/handles.rs` `Handle::Process(usize)` field "never read" is stale: the
-  TASK-05 ownership check in `NtTerminateProcessEx` reads it. Re-run clippy to
-  confirm it clears.
+- `win/handles.rs` `Handle::Registry(usize)` field "never read" is accurate,
+  not stale: the MVP registry is keyed by value name, and `NtSetValueKey` /
+  `NtQueryValueKey` only type-check the handle (`Registry(_)`), so the key
+  index is stored but never read back. It is a design artifact of the MVP
+  registry (the real key hierarchy is TASK-06), so the field stays until then.
+  (`Handle::Process(usize)` is read by the TASK-05 `NtTerminateProcessEx`
+  ownership check and does not warn.)
 - The USB `static_mut_refs` warnings are the only soundness-class items in the
   inventory; they are quarantined in the USB subsystem and owned by TASK-09/15.
 
