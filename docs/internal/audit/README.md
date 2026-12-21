@@ -5,6 +5,7 @@ This directory stores evidence-based repository audits. Audit findings are obser
 ## Audit records
 
 - [2026-12-21 Repository Baseline Audit](2026-12-21-repository-baseline.md) — initial architecture, documentation, verification, compatibility, and security review.
+- [2026-12-21 External Reference Review](2026-12-21-external-reference-review.md) — evaluates WinRust, Storytold/ArtCraft, and Craft Wiki; classifies relevance and maps the references to TASK-03, TASK-04, and TASK-12.
 
 ## Audit rules
 
