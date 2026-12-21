@@ -5,7 +5,7 @@
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use shakilla_abi::*;
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 
 /// Maximum number of registry keys.
 const MAX_KEYS: usize = 1024;
@@ -84,7 +84,9 @@ impl Registry {
 
 /// `NtCreateKey(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, PULONG)`
 ///
-/// MVP: creates or opens a registry key. Returns handle to key index.
+/// MVP: creates or opens a registry key in the per-process in-memory store
+/// and returns a handle to it. The contract has no IOSB parameter; the only
+/// output is the handle written through `PHANDLE`.
 pub fn create_key(
     state: &mut ProcessState,
     frame: &SyscallFrame,
@@ -121,28 +123,29 @@ pub fn create_key(
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    let name: Vec<u16> = (0..name_length / 2)
-        .map(|i| {
-            state
-                .space
-                .read_u16(name_buffer + i as u64 * 2)
-                .unwrap_or(0)
-        })
-        .collect();
+    // The UNICODE_STRING buffer is user memory: validate the whole range
+    // before reading. Raw `space.read_u16` would only enforce page-table
+    // presence and would also resolve supervisor mappings (TASK-05).
+    let name = match user::read_wstr(&state.space, name_buffer, name_length / 2) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
 
     let index = match state.registry.create_or_set(&name, &[]) {
         Ok(i) => i,
         Err(status) => return Outcome::Status(status),
     };
 
-    let handle = ht::allocate(&mut state.handles);
+    let handle = match ht::allocate(&mut state.handles) {
+        Some(handle) => handle,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
     state.handles[handle - 0x200] = Some(ht::Handle::Registry(index));
     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
-        return Outcome::Status(status);
-    }
-    let mut iosb = [0u8; 16];
-    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
-    if let Err(status) = user::write_bytes(&state.space, frame.rdx, &iosb) {
+        // The caller never received the handle; release the table entry
+        // (TASK-05 failure-path consistency). The registry entry stays: it
+        // is bounded by MAX_KEYS.
+        ht::remove(&mut state.handles, handle);
         return Outcome::Status(status);
     }
     Outcome::Status(STATUS_SUCCESS)
@@ -151,6 +154,8 @@ pub fn create_key(
 /// `NtSetValueKey(HANDLE, PUNICODE_STRING, ULONG, ULONG, PVOID, ULONG)`
 ///
 /// MVP: sets the value of a registry key (handle must be a registry handle).
+/// The contract has no IOSB parameter; the only status is the NTSTATUS
+/// return value.
 pub fn set_value_key(
     state: &mut ProcessState,
     frame: &SyscallFrame,
@@ -168,12 +173,15 @@ pub fn set_value_key(
         Err(status) => return Outcome::Status(status),
     };
 
-    let index = match ht::get(&state.handles, handle) {
-        Some(ht::Handle::Registry(index)) => *index,
+    // The handle is type-checked only; the MVP value store is keyed by
+    // value name (TASK-06 owns the real key hierarchy).
+    match ht::get(&state.handles, handle) {
+        Some(ht::Handle::Registry(_)) => {}
         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
-    };
+    }
 
-    // Read value name.
+    // Read value name. The UNICODE_STRING header is validated above the
+    // buffer read; `read_wstr` validates the buffer range itself.
     if let Err(status) = user::check_range(&state.space, value_name_va, 0x10, false) {
         return Outcome::Status(status);
     }
@@ -188,30 +196,19 @@ pub fn set_value_key(
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    let value_name: Vec<u16> = (0..name_length / 2)
-        .map(|i| {
-            state
-                .space
-                .read_u16(name_buffer + i as u64 * 2)
-                .unwrap_or(0)
-        })
-        .collect();
+    let value_name = match user::read_wstr(&state.space, name_buffer, name_length / 2) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
 
     // Read data.
     if data_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    if let Err(status) = user::check_range(&state.space, data_va, data_length, false) {
-        return Outcome::Status(status);
-    }
-    let data: Vec<u16> = (0..data_length / 2)
-        .map(|i| {
-            state
-                .space
-                .read_u16(data_va + i as u64 * 2)
-                .unwrap_or(0)
-        })
-        .collect();
+    let data = match user::read_wstr(&state.space, data_va, data_length / 2) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
 
     // Store value under key\value_name.
     // MVP: key path is empty (root), value is stored as value_name -> data.
@@ -221,18 +218,15 @@ pub fn set_value_key(
         return Outcome::Status(status);
     }
 
-    let mut iosb = [0u8; 16];
-    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
-    if let Err(status) = user::write_bytes(&state.space, frame.rdx, &iosb) {
-        return Outcome::Status(status);
-    }
     Outcome::Status(STATUS_SUCCESS)
 }
 
 /// `NtQueryValueKey(HANDLE, PUNICODE_STRING, KEY_VALUE_INFORMATION_CLASS,
 ///                  PVOID, ULONG, PULONG)`
 ///
-/// MVP: queries a registry value. Returns value data as bytes.
+/// MVP: queries a registry value. The value data is written as UTF-16 bytes
+/// into the caller's buffer and the byte count into `PULONG ResultLength`
+/// (stack argument 6). The contract has no IOSB parameter.
 pub fn query_value_key(
     state: &mut ProcessState,
     frame: &SyscallFrame,
@@ -245,15 +239,17 @@ pub fn query_value_key(
         Ok(value) => value as usize,
         Err(status) => return Outcome::Status(status),
     };
-    let _result_length = match user::stack_arg(&state.space, frame, 6) {
-        Ok(_) => 0,
+    let result_length_ptr = match user::stack_arg(&state.space, frame, 6) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 
-    let index = match ht::get(&state.handles, handle) {
-        Some(ht::Handle::Registry(index)) => *index,
+    // The handle is type-checked only; the MVP value store is keyed by
+    // value name (TASK-06 owns the real key hierarchy).
+    match ht::get(&state.handles, handle) {
+        Some(ht::Handle::Registry(_)) => {}
         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
-    };
+    }
 
     // Read value name.
     if let Err(status) = user::check_range(&state.space, value_name_va, 0x10, false) {
@@ -270,40 +266,38 @@ pub fn query_value_key(
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    let value_name: Vec<u16> = (0..name_length / 2)
-        .map(|i| {
-            state
-                .space
-                .read_u16(name_buffer + i as u64 * 2)
-                .unwrap_or(0)
-        })
-        .collect();
+    let value_name = match user::read_wstr(&state.space, name_buffer, name_length / 2) {
+        Ok(value) => value,
+        Err(status) => return Outcome::Status(status),
+    };
 
     let value = match state.registry.query(&value_name) {
         Some(v) => v.clone(),
         None => return Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND),
     };
 
-    if buffer_length < value.len() * 2 {
+    // `value.len()` is bounded by MAX_KEY_LEN, so the doubling cannot
+    // overflow.
+    let value_bytes = value.len() * 2;
+    if buffer_length < value_bytes {
         return Outcome::Status(STATUS_BUFFER_TOO_SMALL);
     }
-    if let Err(status) = user::check_range(&state.space, buffer_va, value.len() * 2, true) {
+    if let Err(status) = user::check_range(&state.space, buffer_va, value_bytes, true) {
         return Outcome::Status(status);
     }
-    for (i, unit) in value.iter().enumerate() {
-        if let Err(_) = state
-            .space
-            .write_u16(buffer_va + i as u64 * 2, *unit)
+    let bytes: Vec<u8> = value
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    if let Err(status) = user::write_bytes(&state.space, buffer_va, &bytes) {
+        return Outcome::Status(status);
+    }
+    if result_length_ptr != 0 {
+        if let Err(status) =
+            user::write_u32(&state.space, result_length_ptr, value_bytes as u32)
         {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+            return Outcome::Status(status);
         }
-    }
-
-    let mut iosb = [0u8; 16];
-    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
-    iosb[8..16].copy_from_slice(&((value.len() * 2) as u64).to_le_bytes());
-    if let Err(status) = user::write_bytes(&state.space, frame.rdx, &iosb) {
-        return Outcome::Status(status);
     }
     Outcome::Status(STATUS_SUCCESS)
 }

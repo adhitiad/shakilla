@@ -29,12 +29,15 @@ fn protection_flags(protect: u32) -> Option<u64> {
     Some(flags)
 }
 
-fn unmap_and_free(space: &crate::memory::paging::AddressSpace, base: u64, size: u64) {
+/// Unmap `[base, base + size)` and release the frames. Used for rollback
+/// when a syscall fails after mapping part of a region.
+pub(crate) fn unmap_and_free(space: &crate::memory::paging::AddressSpace, base: u64, size: u64) {
     let mut offset = 0u64;
     while offset < size {
         if let Some(pa) = space.unmap_page(base + offset) {
-            // SAFETY: The page was mapped by a previous allocation in this
-            // address space and is now unreachable from any virtual address.
+            // SAFETY: The page was mapped earlier in this address space by
+            // the failing syscall's own allocation path and is now
+            // unreachable from any virtual address.
             unsafe {
                 frame::free_frame(pa);
             }

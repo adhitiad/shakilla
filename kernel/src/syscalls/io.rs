@@ -229,7 +229,9 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    if length == 0 || length > MAX_WRITE {
+    // Zero length succeeds immediately with zero bytes read, matching the
+    // other read paths and the documented Win32 behaviour (TASK-05).
+    if length > MAX_WRITE {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
     if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, true) {

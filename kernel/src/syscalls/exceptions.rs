@@ -95,8 +95,10 @@ pub const EXCEPTION_TRAMPOLINE_SIZE: usize = 0x1000;
 
 /// `NtAddVectoredExceptionHandler(ULONG First, PVECTORED_EXCEPTION_HANDLER Handler)`
 ///
-/// Registers a vectored exception handler. Returns the handler address as a
-/// handle value (caller uses it for `NtRemoveVectoredExceptionHandler`).
+/// Registers a vectored exception handler. Returns `STATUS_SUCCESS`;
+/// `NtRemoveVectoredExceptionHandler` identifies the handler by its address
+/// argument, so no handle value is needed (and returning the address as an
+/// NTSTATUS would truncate 64-bit user addresses).
 pub fn add_vectored_exception_handler(
     state: &mut ProcessState,
     frame: &SyscallFrame,
@@ -104,6 +106,22 @@ pub fn add_vectored_exception_handler(
     let first = frame.rdx != 0;
     let handler = frame.r8 as usize;
     if handler == 0 || handler >= user::USER_LIMIT as usize {
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    // The dispatcher loads this address into RIP when an exception occurs;
+    // only addresses inside a loaded module image can be trusted to hold
+    // executable code (TASK-05).
+    let handler_va = handler as u64;
+    let in_module = state.modules.iter().any(|module| {
+        match module.pe.size_of_image() {
+            Ok(size) => {
+                handler_va >= module.base
+                    && handler_va < module.base.saturating_add(size as u64)
+            }
+            Err(_) => false,
+        }
+    });
+    if !in_module {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
     if state.veh_handlers.iter().any(|h| h.handler == handler) {
@@ -114,7 +132,7 @@ pub fn add_vectored_exception_handler(
     state
         .veh_handlers
         .sort_by(|a, b| b.first.cmp(&a.first));
-    Outcome::Status(handler as i32)
+    Outcome::Status(STATUS_SUCCESS)
 }
 
 /// `NtRemoveVectoredExceptionHandler(PVECTORED_EXCEPTION_HANDLER Handler)`
@@ -289,6 +307,12 @@ fn dispatch_user_exception_inner(
     frame: &mut InterruptFrame,
 ) -> bool {
     if state.veh_handlers.is_empty() {
+        return false;
+    }
+    // A fault while an exception is already being dispatched (for example a
+    // VEH handler touching a bad address) must not recurse and livelock the
+    // kernel; treat it as fatal instead (TASK-05).
+    if state.exception_context.is_some() {
         return false;
     }
 

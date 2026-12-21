@@ -23,14 +23,22 @@ pub fn create_event(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
 
-    let handle = ht::allocate(&mut state.handles);
+    let handle = match ht::allocate(&mut state.handles) {
+        Some(handle) => handle,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
     state.handles[handle - 0x200] = Some(ht::Handle::Event(ht::EventObject {
         signaled: initial_state != 0,
         manual_reset: manual_reset != 0,
     }));
     match user::write_u64(&state.space, handle_ptr, handle as u64) {
         Ok(()) => Outcome::Status(STATUS_SUCCESS),
-        Err(status) => Outcome::Status(status),
+        Err(status) => {
+            // The caller never received the handle; do not leave a live
+            // event object behind it (TASK-05 failure-path consistency).
+            ht::remove(&mut state.handles, handle);
+            Outcome::Status(status)
+        }
     }
 }
 

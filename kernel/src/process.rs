@@ -143,7 +143,10 @@ pub fn start() -> ! {
     let entry_rsp = main_frame.user_rsp;
 
     let mut handles: Vec<Option<ht::Handle>> = Vec::new();
-    let main_handle = ht::allocate(&mut handles);
+    let main_handle = match ht::allocate(&mut handles) {
+        Some(handle) => handle,
+        None => fatal("handle table full at boot"),
+    };
     let mut main_thread = Thread::new(
         TID as u32,
         main_frame,

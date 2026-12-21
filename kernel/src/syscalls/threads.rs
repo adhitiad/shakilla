@@ -1,6 +1,7 @@
 //! Thread and wait syscalls: NtCreateThread, NtExitThread,
 //! NtWaitForSingleObject and NtYieldExecution.
 
+use super::memory;
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::interrupts::TICKS;
 use crate::arch::syscall::SyscallFrame;
@@ -112,7 +113,12 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     let size = if stack_size == 0 {
         THREAD_STACK_SIZE
     } else {
-        ((stack_size) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1)
+        // Checked round-up: a user-controlled `stack_size` near `u64::MAX`
+        // would otherwise wrap around to a small size (TASK-05).
+        match stack_size.checked_add(PAGE_SIZE - 1) {
+            Some(rounded) => rounded & !(PAGE_SIZE - 1),
+            None => return Outcome::Status(STATUS_INVALID_PARAMETER),
+        }
     };
     if size > MAX_STACK_SIZE {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
@@ -139,27 +145,67 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
 
     let stack_index = state.next_stack_index;
     let teb_index = state.next_teb_index;
-    let stack_top = THREAD_STACK_BASE + (stack_index + 1) * THREAD_STACK_SIZE;
+    let stack_top = match stack_index
+        .saturating_add(1)
+        .checked_mul(THREAD_STACK_SIZE)
+        .and_then(|end| THREAD_STACK_BASE.checked_add(end))
+    {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let teb = match teb_index
+        .checked_mul(PAGE_SIZE)
+        .and_then(|offset| TEB_POOL_BASE.checked_add(offset))
+    {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
     let stack_base = stack_top - size;
-    let teb = TEB_POOL_BASE + teb_index * PAGE_SIZE;
     if stack_base < THREAD_STACK_BASE || teb >= TEB_POOL_BASE + 0x1000_0000 {
         return Outcome::Status(STATUS_NO_MEMORY);
     }
+    // The fixed 1 MiB stack slots and the TEB pool can overlap other
+    // mappings: a stack larger than one slot, or enough threads to reach the
+    // main stack/TEB region. `map_page` overwrites an existing leaf entry
+    // silently, so reject ranges that are not free instead (TASK-05).
+    if !state.space.is_range_free(stack_base, size)
+        || !state.space.is_range_free(teb, PAGE_SIZE)
+    {
+        return Outcome::Status(STATUS_CONFLICTING_ADDRESSES);
+    }
 
+    // Map the new thread's stack and TEB. Every failure path below rolls
+    // back the mappings it already created, so a failed `NtCreateThread`
+    // leaves neither orphan pages nor a schedulable thread whose handle the
+    // caller never received (TASK-05 failure-path consistency).
     if let Err(status) = map_pages(&state.space, stack_base, size) {
         return Outcome::Status(status);
     }
     if let Err(status) = map_pages(&state.space, teb, PAGE_SIZE) {
+        memory::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
     let initial_rsp = stack_top - 8;
     if let Err(status) = user::write_u64(&state.space, initial_rsp, exit_trampoline) {
+        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        memory::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
     let tid = state.next_tid;
-    state.next_tid = state.next_tid.saturating_add(1);
-    state.next_stack_index = stack_index.saturating_add(1);
-    state.next_teb_index = teb_index.saturating_add(1);
+    if let Err(status) = write_teb(&state.space, teb, 1, tid as u64, stack_base, stack_top) {
+        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        memory::unmap_and_free(&state.space, stack_base, size);
+        return Outcome::Status(status);
+    }
+
+    let handle = match ht::allocate(&mut state.handles) {
+        Some(handle) => handle,
+        None => {
+            memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+            memory::unmap_and_free(&state.space, stack_base, size);
+            return Outcome::Status(STATUS_NO_MEMORY);
+        }
+    };
 
     // SAFETY: `SyscallFrame` is a plain register snapshot; zero is a valid
     // starting context for every general-purpose register.
@@ -173,7 +219,6 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     thread_frame.r10 = parameter;
     thread_frame.rax = 0;
 
-    let handle = ht::allocate(&mut state.handles);
     let mut thread = Thread::new(
         tid,
         thread_frame,
@@ -191,21 +236,34 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     // `NtTls` set/get/free behave on it like on the main thread instead of
     // failing with STATUS_INVALID_PARAMETER for every allocated slot.
     thread.tls = alloc::vec![None; state.tls_slots];
-    if let Err(status) = write_teb(&state.space, teb, 1, tid as u64, stack_base, stack_top) {
+
+    // Deliver the output parameters before the thread becomes schedulable.
+    // If either write fails, the handle and the mappings are rolled back and
+    // no thread runs. The handle write is the commit point for user
+    // visibility.
+    if tid_ptr != 0 {
+        if let Err(status) = user::write_u32(&state.space, tid_ptr, tid) {
+            ht::remove(&mut state.handles, handle);
+            memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+            memory::unmap_and_free(&state.space, stack_base, size);
+            return Outcome::Status(status);
+        }
+    }
+    if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+        ht::remove(&mut state.handles, handle);
+        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        memory::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
+
+    // Commit: the thread becomes visible to the scheduler.
+    state.next_tid = tid.saturating_add(1);
+    state.next_stack_index = stack_index.saturating_add(1);
+    state.next_teb_index = teb_index.saturating_add(1);
     let index = state.threads.len();
     state.threads.push(thread);
     state.handles[handle - 0x200] = Some(ht::Handle::Thread(index));
 
-    if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
-        return Outcome::Status(status);
-    }
-    if tid_ptr != 0 {
-        if let Err(status) = user::write_u32(&state.space, tid_ptr, tid) {
-            return Outcome::Status(status);
-        }
-    }
     Outcome::Status(STATUS_SUCCESS)
 }
 
