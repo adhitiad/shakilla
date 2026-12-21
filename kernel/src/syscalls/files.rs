@@ -135,6 +135,18 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             if !write_access {
                 return Outcome::Status(STATUS_ACCESS_DENIED);
             }
+            // The read-only initramfs shares the name space, so a create
+            // disposition must not shadow an existing initramfs file:
+            // CREATE_NEW collides like it would against a writable file,
+            // and the other dispositions cannot modify or replace the
+            // read-only original, so they are denied.
+            if state.fs.find_file(&fs_name).is_some() {
+                return Outcome::Status(if disposition == CREATE_NEW {
+                    STATUS_OBJECT_NAME_COLLISION
+                } else {
+                    STATUS_ACCESS_DENIED
+                });
+            }
             // `WritableFs::create_or_open` normalizes the full Windows path
             // itself (it strips the `C:\Shakilla\` root and uppercases the
             // key), so pass the original `path` — passing the already
@@ -146,7 +158,10 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
                         backing: ht::FileBacking::Memory(index),
                         offset: 0,
-                        readable: true,
+                        // The handle honors exactly the requested access:
+                        // a write-only handle cannot be read (reads return
+                        // STATUS_ACCESS_DENIED from NtReadFile).
+                        readable: read_access,
                         writable: write_access,
                     }));
                     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {

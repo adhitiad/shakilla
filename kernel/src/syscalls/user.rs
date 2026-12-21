@@ -8,6 +8,7 @@
 use crate::arch::syscall::SyscallFrame;
 use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::{query, AddressSpace};
+use alloc::vec::Vec;
 use shakilla_abi::*;
 
 /// Exclusive upper bound of the user address range used by Shakilla.
@@ -20,6 +21,12 @@ pub const MAX_TRANSFER: usize = 16 * 1024 * 1024;
 
 /// Validate that `[va, va + len)` is mapped user memory. If `write` is true,
 /// every page must also be writable by user mode.
+///
+/// The check and the subsequent copy are separate steps. That is safe today
+/// because the cooperative scheduler never preempts inside a syscall; when
+/// timer preemption lands (TASK-13) this assumption must be revisited — a
+/// concurrent `NtFreeVirtualMemory` from another thread could change what
+/// the addresses resolve to between check and copy.
 pub fn check_range(space: &AddressSpace, va: u64, len: usize, write: bool) -> Result<(), i32> {
     if len == 0 {
         return Ok(());
@@ -99,6 +106,24 @@ pub fn write_u32(space: &AddressSpace, va: u64, value: u32) -> Result<(), i32> {
     space
         .write_u32(va, value)
         .map_err(|_| STATUS_ACCESS_VIOLATION)
+}
+
+/// Read `units` UTF-16 code units from validated user memory.
+///
+/// The whole `[va, va + 2 * units)` range must be mapped user-readable;
+/// otherwise the call fails with `STATUS_ACCESS_VIOLATION`. Syscall handlers
+/// must not read user strings through raw `AddressSpace::read_*` helpers:
+/// those only enforce page-table presence (and also resolve supervisor
+/// mappings), not the user-page restriction `check_range` adds.
+pub fn read_wstr(space: &AddressSpace, va: u64, units: usize) -> Result<Vec<u16>, i32> {
+    let bytes = units.checked_mul(2).ok_or(STATUS_INVALID_PARAMETER)?;
+    check_range(space, va, bytes, false)?;
+    let mut units_out = Vec::with_capacity(units);
+    for index in 0..units {
+        units_out
+            .push(space.read_u16(va + index as u64 * 2).map_err(|_| STATUS_ACCESS_VIOLATION)?);
+    }
+    Ok(units_out)
 }
 
 /// Read argument `index` (5 or greater) from the user stack using the Windows

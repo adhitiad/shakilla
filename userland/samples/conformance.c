@@ -156,6 +156,10 @@ static void check_virtual_memory(void) {
     if (GetLastError() != ERR_SUCCESS) {
         fail_err("valloc_success_clears_error", GetLastError(), ERR_SUCCESS);
     }
+    /* The kernel documents zeroed pages; assert the initial contents
+       before any store so a regression that stops clearing frames stays
+       visible. */
+    if (p[0] != 0 || p[4095] != 0 || p[8191] != 0) fail("valloc_zero_fill");
     p[0] = 0x5A;
     p[8191] = 0xA5;
     if (p[0] != 0x5A || p[8191] != 0xA5) fail("valloc_roundtrip");
@@ -280,9 +284,32 @@ static void check_waits(void) {
    WAIT_TIMEOUT (not signaled); the absolute-tick timeout deviation does not
    change the returned value. */
 static void check_events(void) {
-    /* manual_reset must be 0 or 1: STATUS_INVALID_PARAMETER -> 87. */
-    expect_false("createevent_bad_manual_reset",
-                 CreateEventA(0, 2, 0, 0) != 0, ERR_INVALID_PARAMETER);
+    /* Win32 BOOL semantics: any nonzero value is TRUE. CreateEventA with
+       manual_reset=2 creates a manual-reset event that stays signaled
+       after SetEvent. (The kernel-level NtCreateEvent keeps the strict
+       0/1 validation for direct native callers.) */
+    HANDLE bool_ev = CreateEventA(0, 2, 0, 0);
+    if (bool_ev == 0) {
+        fail("createevent_nonzero_manual_reset");
+    } else {
+        expect_true("createevent_nonzero_manual_reset_set", SetEvent(bool_ev));
+        if (WaitForSingleObject(bool_ev, 1000) != WAIT_OBJECT_0) {
+            fail("createevent_nonzero_manual_reset_state");
+        }
+        expect_true("createevent_nonzero_manual_reset_close",
+                    CloseHandle(bool_ev));
+    }
+    /* initial_state normalizes the same way: nonzero starts signaled. */
+    HANDLE init_ev = CreateEventA(0, 0, 2, 0);
+    if (init_ev == 0) {
+        fail("createevent_nonzero_initial_state");
+    } else {
+        if (WaitForSingleObject(init_ev, 1000) != WAIT_OBJECT_0) {
+            fail("createevent_nonzero_initial_state_state");
+        }
+        expect_true("createevent_nonzero_initial_state_close",
+                    CloseHandle(init_ev));
+    }
     /* CreateEventW behaves like CreateEventA; the name is ignored. */
     HANDLE ev = CreateEventW(0, 1, 0, 0);
     if (ev == 0) {

@@ -116,9 +116,10 @@ reads `+0x78` (header at `+0x70`, `.Buffer` at `+0x08` per
 `userland/samples/conformance.h` + `conformance.c` + `conformance_fs.c`,
 linked into `Apps/hello.exe` by xtask and run from its entry point before
 the stdin scenario (single boot verifies the whole documented scope; no
-initramfs entry change). 106 named checks across 11 areas: environment,
+initramfs entry change). 117 named checks across 11 areas: environment,
 console, virtual memory, initramfs files, writable files, handles, threads,
-waits, events, TLS, clock/termination.
+waits, events, TLS, clock/termination. (106 at the first push; +11 in the
+PR review iteration, see §8.)
 
 Contract mechanics:
 
@@ -189,3 +190,31 @@ Contract mechanics:
   future sample blocks in WMO; the suite never does, and the matrix warns.
 - VEH/registry/directory paths remain unexercised (K5) until an `ntdll`
   import library or Win32 wrappers exist.
+
+## 8. Post-PR review iteration (second push)
+
+PR #3 automated reviews (Codex inline findings, Kilo suggestions) were
+triaged against this task's boundary. Details in the
+[audit record](../audit/2026-12-21-task03-compatibility-audit.md) section
+"PR review iteration"; summary of the code deltas:
+
+- `kernel/src/syscalls/files.rs`: create dispositions consult the
+  initramfs namespace before touching the writable filesystem (no shadowing
+  of read-only names: `CREATE_NEW` → `STATUS_OBJECT_NAME_COLLISION`, other
+  dispositions → `STATUS_ACCESS_DENIED`); writable handles now set
+  `readable: read_access` so a `GENERIC_WRITE`-only handle cannot read.
+- `crates/wincompat/kernel32/src/events.rs`: Win32 `BOOL` normalization
+  (nonzero = TRUE) for `manual_reset`/`initial_state`; the kernel keeps the
+  strict 0/1 validation for direct `NtCreateEvent` callers.
+- Suite: `valloc_zero_fill` (zeroed-page assertion before any store),
+  `writable_write_only_read_denied`, `create_new_initramfs_shadow*`,
+  `create_always_initramfs_denied`, `createevent_nonzero_*` (replaces the
+  `createevent_bad_manual_reset` pin); content reopen uses
+  `GENERIC_READ | GENERIC_WRITE`. 106 → 117 checks.
+- Trailing newlines appended to the three conformance sources (Kilo).
+
+Safety analysis is unchanged in kind: no new `unsafe`, no ABI layout
+changes, both kernel deltas narrow behavior (reject shadow creates; enforce
+requested access) and are covered by new negative checks. The full
+verification chain (lint, clippy, BIOS + UEFI) re-ran on the iteration
+tree before the second push.

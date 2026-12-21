@@ -102,6 +102,15 @@ start.
 - TASK-03 `kernel32!GetCommandLineW`: stale comment claimed the
   `CommandLine.Buffer` offset `0x70`; the code correctly reads `+0x78`
   (UNICODE_STRING header at `+0x70`, `.Buffer` at `+0x08`).
+- TASK-03 PR review iteration (after the first push): `NtCreateFile` create
+  dispositions no longer shadow read-only initramfs names (`CREATE_NEW`
+  collides, other dispositions are denied); writable handles now enforce the
+  requested access (`readable`/`writable` reflect `GENERIC_READ`/
+  `GENERIC_WRITE`); `kernel32!CreateEventA/W` normalize Win32 `BOOL`
+  arguments (nonzero = TRUE) while the kernel keeps strict 0/1 validation;
+  the conformance suite grew from 106 to 117 checks (zeroed-page assertion,
+  write-only read denial, initramfs shadow checks, BOOL normalization
+  checks) and the three conformance sources gained trailing newlines.
 - CI boot tests: the native QEMU path never created the COM2 UART, so the
   guest's stdin poll read a floating bus (`0xFF`) and every BIOS/UEFI job
   failed with `STDIN_FAIL`. The native path now attaches the COM2 chardev

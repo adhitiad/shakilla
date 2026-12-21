@@ -137,6 +137,9 @@ pub enum Outcome {
     /// The handler already scheduled another thread; `frame.rax` must not be
     /// overwritten because it belongs to the next thread.
     Scheduled,
+    /// The handler already wrote the live `SyscallFrame` (for example the VEH
+    /// context restoration); dispatch must not touch `frame.rax`.
+    Frame,
 }
 
 /// All processes in the system.

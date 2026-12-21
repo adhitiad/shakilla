@@ -87,10 +87,21 @@ static void check_writable_files(void) {
     DWORD n = 0;
     expect_true("writable_write", WriteFile(h, data, 10, &n, 0));
     if (n != 10) fail("writable_write_length");
+    /* The handle honors exactly the requested access: this
+       GENERIC_WRITE-only handle cannot be read (STATUS_ACCESS_DENIED). */
+    {
+        char scratch[16];
+        DWORD got = 0;
+        expect_false("writable_write_only_read_denied",
+                     ReadFile(h, scratch, sizeof(scratch), &got, 0),
+                     ERR_ACCESS_DENIED);
+    }
     expect_true("writable_close", CloseHandle(h));
 
-    h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_ALWAYS,
-                    FILE_ATTRIBUTE_NORMAL, 0);
+    /* A writable file is reopened for read+write, because the handle
+       reflects only the requested access. */
+    h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, 0,
+                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (h == INVALID_HANDLE_VALUE) {
         fail("writable_reopen");
         return;
@@ -125,6 +136,23 @@ static void check_writable_files(void) {
         fail_err("writable_create_new_collision_error", GetLastError(),
                  ERR_MR_MID_NOT_FOUND);
     }
+
+    /* Create dispositions never shadow read-only initramfs names:
+       CREATE_NEW collides (317), the other dispositions are denied (5). */
+    h = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_WRITE,
+                    FILE_SHARE_READ, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        fail("create_new_initramfs_shadow");
+        CloseHandle(h);
+    } else if (GetLastError() != ERR_MR_MID_NOT_FOUND) {
+        fail_err("create_new_initramfs_shadow_error", GetLastError(),
+                 ERR_MR_MID_NOT_FOUND);
+    }
+    h = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_WRITE,
+                    FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    expect_false("create_always_initramfs_denied", h != INVALID_HANDLE_VALUE,
+                 ERR_ACCESS_DENIED);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 }
 
 /* Suite entry point for the file surface (called by run_conformance). */

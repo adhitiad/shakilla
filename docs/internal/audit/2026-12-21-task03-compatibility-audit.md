@@ -135,10 +135,49 @@ all rows verified green on BIOS and UEFI afterwards.
 - README marker list synced with `REQUIRED_MARKERS` (now includes
   `WAIT_MULTI_OK`, `CONFORM_ALL_OK`).
 
+## PR review iteration (2026-12-21, after first push)
+
+PR #3 received two automated reviews. All findings were triaged against the
+task boundary; four were fixed and one was style-only:
+
+- **R-01 (Codex, `files.rs`) — create dispositions shadowed initramfs
+  names.** `CREATE_NEW`/`CREATE_ALWAYS`/`OPEN_ALWAYS`/`TRUNCATE_EXISTING`
+  against a read-only initramfs name silently created a per-process writable
+  shadow instead of colliding. Fixed in the kernel: create dispositions
+  consult the initramfs namespace first — `CREATE_NEW` →
+  `STATUS_OBJECT_NAME_COLLISION`, other dispositions →
+  `STATUS_ACCESS_DENIED`. New checks: `create_new_initramfs_shadow*`,
+  `create_always_initramfs_denied`. The matrix row is now unambiguous.
+- **R-02 (Codex, `conformance.c`) — zero-fill never asserted.** The success
+  path wrote the endpoints before reading them back, so the documented
+  zeroed pages were unverified. Fixed in the suite: `valloc_zero_fill`
+  asserts the initial contents before any store.
+- **R-03 (Codex, `conformance_fs.c`) — writable handles ignored requested
+  access.** Every writable file was installed with `readable: true`, so a
+  `GENERIC_WRITE`-only handle could read. Fixed in the kernel: `readable` /
+  `writable` reflect `GENERIC_READ` / `GENERIC_WRITE`; the suite reopens
+  content checks with read+write and adds `writable_write_only_read_denied`
+  (→ `STATUS_ACCESS_DENIED`, Win32 error 5).
+- **R-04 (Codex, `conformance.c`) — strict 0/1 rejected Win32 `BOOL`s.**
+  `CreateEventA(0, 2, 0, 0)` failed with 87 where Win32 treats any nonzero
+  `BOOL` as TRUE. Fixed in the `kernel32` wrapper (normalize before the
+  call; the kernel keeps strict validation for direct Nt callers); the
+  `createevent_bad_manual_reset` check was replaced by
+  `createevent_nonzero_manual_reset*` / `createevent_nonzero_initial_state*`,
+  which assert the Win32 behavior (manual-reset `BOOL`=2 stays signaled;
+  initial-state `BOOL`=2 starts signaled).
+- **R-05 (Kilo) — missing trailing newlines** in `conformance.{c,h}` and
+  `conformance_fs.c`; appended.
+
+Suite size after the iteration: **117 named checks** (was 106). Full
+re-verification (lint, clippy, BIOS + UEFI) re-ran on the iteration tree
+before the second push; results are recorded in the task file evidence
+section.
+
 ## Conformance suite (executable evidence)
 
 `userland/samples/conformance.h` + `conformance.c` + `conformance_fs.c`,
-linked into `Apps/hello.exe`: **106 named checks** across 11 areas
+linked into `Apps/hello.exe`: **117 named checks** across 11 areas
 (environment, console, virtual memory, initramfs files, writable files,
 handles, threads, waits, events, TLS, clock/termination), asserting success
 and failure/restriction paths including the documented deviations. Output
