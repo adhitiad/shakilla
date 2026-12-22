@@ -33,7 +33,12 @@ pub fn tls(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 return Outcome::Status(STATUS_INVALID_PARAMETER);
             }
             for thread in state.threads.iter_mut() {
-                thread.tls[slot] = None;
+                // Threads created after this slot was allocated may carry a
+                // shorter vector; only clear slots that exist. Indexing
+                // unconditionally would panic the kernel on user input.
+                if slot < thread.tls.len() {
+                    thread.tls[slot] = None;
+                }
             }
             Outcome::Status(STATUS_SUCCESS)
         }

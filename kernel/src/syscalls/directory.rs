@@ -60,11 +60,9 @@ pub fn query_directory_file(
         return Outcome::Status(status);
     }
 
-    let files: Vec<String> = state
-        .writable_fs
-        .names()
-        .map(|n| n.chars().skip(8).collect::<String>()) // strip "C:/SHAKILLA/" prefix
-        .collect();
+    // `WritableFs::names` yields the stored keys, which are already
+    // relative to the `C:\Shakilla\` root (uppercase, forward slashes).
+    let files: Vec<String> = state.writable_fs.names().map(String::from).collect();
 
     let mut written = 0usize;
     let mut offset = 0usize;

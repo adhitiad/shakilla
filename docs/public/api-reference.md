@@ -1,16 +1,64 @@
 # Windows Compatibility Matrix
 
-This matrix is deliberately conservative: an API is "Working" only if it was
-exercised from ring 3 in the QEMU test suite, or directly corresponds to a
-working kernel path. "Implemented (untested)" means the kernel handler and
-`ntdll` stub exist but the automated test suite does not exercise them.
-Anything untested or stubbed is marked as such.
+This matrix is the Shakilla Windows-compatibility contract. It is deliberately
+conservative: Shakilla is an operating system with a Windows-compatible
+user-mode personality, not a general Windows application compatibility layer.
+No text in this document may be read as a claim that arbitrary Windows
+applications run on Shakilla.
+
+Every row states the exact implemented behavior, its constraints, its
+documented deviations from real Windows, and the automated test that proves
+it. Anything not covered here is **Unsupported** or **Planned** (see the
+[roadmap](../internal/roadmap.md)).
+
+## Status vocabulary and evidence requirements
+
+| Status | Meaning | Evidence requirement |
+| --- | --- | --- |
+| **Tested** | The documented Shakilla scope of the API is exercised by the automated QEMU test suite on success **and** failure/restriction paths, on both firmwares. Unexercised corners, if any, are listed in the row notes. | Row cites the serial marker and/or conformance check name(s); `cargo run -p xtask -- test` (BIOS) and `--firmware uefi` enforce them via `REQUIRED_MARKERS` / `FAILURE_MARKERS` in `xtask/src/qemu/mod.rs`. |
+| **Partial** | The API works, but a material part of its documented scope is unexercised, or its behavior deviates from the Win32 contract in ways the suite documents instead of asserting as correct. | Same as Tested for the exercised part; the row names the unexercised or deviating part and its owning task. |
+| **Implemented** | Kernel handler and/or DLL export exist but the automated suite does not exercise them. | None possible yet; the row states what coverage would require. |
+| **Stub** | The export exists for shape but performs no real work. | None currently; no Shakilla export is a stub. |
+| **Unsupported** | Not implemented. Importing it fails PE loading (unresolved import) or the loader rejects the feature. | Listed in "Not implemented" below. |
+| **Planned** | Documented roadmap item, not implemented. | Roadmap entry. |
+
+Evidence rules:
+
+- A **Tested** row must point at an executable test: a serial marker or a
+  named conformance check in `userland/samples/` (`hello.c`,
+  `conformance.c`, `conformance_fs.c`). The checks live in one image
+  (`Apps/hello.exe`) so a single boot verifies the whole documented scope.
+- Compatibility claims for third-party applications are governed by the
+  [Application Compatibility Workload Register](../internal/application-compatibility-workloads.md),
+  not by this matrix. Mapping a PE image is not execution; execution is not
+  conformance.
+- The previous vocabulary (`Working` / `Implemented (untested)`) maps to
+  `Tested` / `Implemented` here. `Working` was retired because it did not
+  distinguish "code exists" from "test proves it".
+
+## Syscall numbering: Shakilla SSNs vs Windows NT syscalls
+
+Shakilla uses its **own** syscall numbers `0x00..0x1C` (29 SSNs, defined in
+`crates/abi/src/lib.rs`). They follow the Windows x64 syscall *calling
+convention* (`R10`/`RDX`/`R8`/`R9` + stack arguments, `RAX` = SSN on entry and
+NTSTATUS on return), but the numbering, the handler set and the semantics are
+Shakilla-specific:
+
+- `ntdll.dll` exports a naked `syscall` stub for 28 of the 29 SSNs. SSN `0x18`
+  (`NtTerminateProcessEx`) is dispatched by the kernel but has **no stub**, so
+  user mode cannot reach it.
+- Unmodified Windows `ntdll.dll` binaries are **not** a target: Windows SSNs,
+  syscall semantics and the NT kernel interface differ. The `ntdll.dll` and
+  `kernel32.dll` in the initramfs are Shakilla's own builds
+  (`crates/wincompat/`).
+- `NtTls` (SSN `0x0E`) is a custom Shakilla syscall, not a Windows NT API
+  number; `kernel32.dll` exposes the real Win32 `Tls*` signatures on top.
 
 ## User-mode DLLs
 
 | Module | Preferred base | Purpose |
 | --- | --- | --- |
-| `ntdll.dll` | `0x180000000` | Native API syscall stubs + `RtlExitUserProcess` |
+| `ntdll.dll` | `0x180000000` | Native API syscall stubs + `Rtl*` helpers |
 | `kernel32.dll` | `0x180200000` | Win32 wrappers over `ntdll.dll` (imports via raw-dylib) |
 
 Both are `no_std` Rust `cdylib` PE32+ images linked with `/NOENTRY`,
@@ -20,170 +68,233 @@ call `ntdll.dll`; only `ntdll.dll` executes `syscall`.
 
 ## `ntdll.dll` exports
 
-| Export | Status | Notes |
-| --- | --- | --- |
-| `NtTerminateProcess` | Working | `CURRENT_PROCESS` only; status 0 ends QEMU with code 33, nonzero with code 35. |
-| `NtWriteFile` | Partial | Console handles `0x101` (stdout) and `0x102` (stderr) only; writes bytes to COM1, max 16 MiB, fills `IO_STATUS_BLOCK`. Other handles return `STATUS_INVALID_HANDLE`. |
-| `NtReadFile` | Partial | Reads opened initramfs file handles into the user buffer and fills `IO_STATUS_BLOCK`. `HANDLE_STDIN` reads from COM2 (test input via QEMU TCP socket) and blocks until bytes arrive. |
-| `NtClose` | Partial | Closes kernel-created table handles (`0x200`+); the three standard handles are accepted and stay valid. |
-| `NtAllocateVirtualMemory` | Working | `MEM_RESERVE | MEM_COMMIT` only; page protections listed in [architecture-overview.md](architecture-overview.md); up to 256 MiB per call; explicit or zero base. |
-| `NtFreeVirtualMemory` | Partial | `MEM_RELEASE` with size 0 for allocations made by `NtAllocateVirtualMemory`; `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`. |
-| `NtDelayExecution` | Working (no APC) | Waits on PIT ticks with interrupts enabled; `Alertable` ignored because no APC delivery exists. |
-| `NtQueryPerformanceCounter` | Working | Virtual 10 MHz frequency derived from 100 Hz PIT; 10 ms counter steps. Counter and frequency pointers may each be null. |
-| `NtCreateThread` | Working | Shakilla-specific simplified thread creation; maps stack + TEB and queues the thread. Only `CREATE_SUSPENDED` is accepted as an extra flag. |
-| `NtExitThread` | Working | Ends the calling thread, wakes waiters and schedules another thread. |
-| `NtWaitForSingleObject` | Partial | Thread handles only; timed waits use PIT ticks. Other handle types return `STATUS_INVALID_HANDLE`. |
-| `NtCreateFile` | Partial | Read-only initramfs files under `C:\Shakilla\`; `GENERIC_READ`, `FILE_SHARE_READ`, `OPEN_EXISTING`. No write, create, directories or security. |
-| `NtQueryInformationFile` | Partial | `FileStandardInformation` and `FilePositionInformation` for initramfs files. |
-| `NtYieldExecution` | Working | Yields to another Ready thread; no-op when it is the only runnable thread. |
-| `NtTls` | Working | Custom per-thread TLS slots used by `kernel32!Tls*`; not a Windows NT API number. |
-| `NtCreateEvent` | Working | Process-local event object; `ManualReset` and `InitialState` are 0/1. |
-| `NtSetEvent` | Working | Signals the event and wakes waiters; auto-reset events are consumed. |
-| `NtResetEvent` | Working | Clears the event. |
-| `NtResumeThread` | Working | Moves a `CREATE_SUSPENDED` thread from `Suspended` to `Ready`; returns the previous suspend count (0 or 1). Exercised by `RESUME_THREAD_OK`. |
-| `NtWaitForMultipleObjects` | Implemented (untested) | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise any one. Timeouts use PIT ticks. Not verified end-to-end: the sample's `WAIT_MULTI_OK` marker does not appear in the serial log of either firmware. |
-| `NtCreateProcess` | Implemented (untested) | Shakilla-specific process creation; loads a PE from initramfs into a new address space and creates its main thread. MVP: hardcodes `Apps/child.exe`. The current test sample never spawns a child process. |
-| `NtAddVectoredExceptionHandler` | Implemented (untested) | Registers a vectored exception handler; invoked on user-mode exceptions. Not exercised by the automated test suite. |
-| `NtRemoveVectoredExceptionHandler` | Implemented (untested) | Removes a previously registered vectored exception handler. Not exercised by the automated test suite. |
-| `NtExceptionComplete` | Implemented (untested) | Called by VEH trampoline after handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes, `EXCEPTION_CONTINUE_SEARCH` tries next handler. Not exercised by the automated test suite. |
-| `NtQueryDirectoryFile` | Implemented (untested) | Enumerates the files of the per-process writable in-memory filesystem; `FileNamesInformation` (class 9) only. No Win32 wrapper. |
-| `NtCreateKey` | Implemented (untested) | Creates or opens a key in the per-process in-memory registry. No Win32 wrapper. |
-| `NtSetValueKey` | Implemented (untested) | Writes a UTF-16 value into an in-memory registry key. No Win32 wrapper. |
-| `NtQueryValueKey` | Implemented (untested) | Reads a value back from an in-memory registry key. No Win32 wrapper. |
-| `RtlExitUserProcess` | Working | Calls `NtTerminateProcess(CURRENT_PROCESS, status)` and spins if it ever returns. |
-| `RtlUserThreadStart` | Working | Thread exit trampoline: forwards the thread function's `EAX` result to `NtExitThread`. |
-| `RtlUserThreadStartThunk` | Working | Thread entry trampoline: moves the parameter from `R10` into `RCX` and jumps to the start address in `R8`. |
+Evidence column: `hello` = marker printed by `userland/samples/hello.c`;
+`conform:<name>` = named check in `userland/samples/conformance*.c`;
+`run` = every passing test run. Status vocabulary above applies.
 
-SSN `0x18` (`NtTerminateProcessEx`) is dispatched by the kernel but has no
-`ntdll.dll` syscall stub, so user mode cannot reach it. The registry and
-directory syscalls above have no `kernel32.dll` wrapper and are not exercised
-by the automated test suite.
+| Export (SSN) | Status | Behavior, flags and constraints | Evidence |
+| --- | --- | --- | --- |
+| `NtTerminateProcess` (`0x00`) | Tested | `CURRENT_PROCESS` pseudo handle only; any other handle returns `STATUS_INVALID_HANDLE`. Status 0 prints `USER_EXIT_OK` and exits QEMU with host code 33; nonzero prints `USER_EXIT_FAILURE` and exits with 35. The nonzero path is the failure channel guarded by `FAILURE_MARKERS`; passing runs never exercise it. | `run` (`USER_EXIT_OK`, exit 33) |
+| `NtWriteFile` (`0x01`) | Tested | Console handles `0x100`–`0x102` write bytes to COM1 (max 16 MiB per call, 4 KiB chunks). Writable in-memory file handles append at the handle offset. Read-only initramfs handles return `STATUS_ACCESS_DENIED`; unknown handles return `STATUS_INVALID_HANDLE`. `Event`/`ApcRoutine`/`ApcContext`/`ByteOffset`/`Key` are accepted and ignored; no overlapped, pipe or device support. The 16 MiB cap is not exercised by the suite. | `conform:writefile_*`, `conform:writefile_invalid_handle`, all marker output |
+| `NtReadFile` (`0x02`) | Tested | Reads opened initramfs and writable-file handles into the user buffer and fills the `IO_STATUS_BLOCK`; a read at EOF succeeds with 0 bytes (deviation D4). `HANDLE_STDIN` (`0x100`) blocks on COM2 until the requested bytes arrive. Unknown/non-`File` handles return `STATUS_INVALID_HANDLE`. Max 16 MiB (cap not exercised). No seek API; reads advance the handle offset. | `hello:FS_READ_OK`, `hello:STDIN_OK`, `conform:readfile_*` |
+| `NtClose` (`0x03`) | Tested | Closes kernel-table handles (`0x200`+); the handle value stays invalid afterwards. The three standard handles (`0x100`–`0x102`) are accepted and remain valid. Unknown handles return `STATUS_INVALID_HANDLE`. | `conform:closehandle_*`, `conform:writefile_after_closehandle_std`, `conform:readfile_closed_handle` |
+| `NtAllocateVirtualMemory` (`0x04`) | Tested | `CURRENT_PROCESS` only. Requires exactly `MEM_RESERVE \| MEM_COMMIT` (`0x3000`); anything else returns `STATUS_NOT_SUPPORTED`. `Protect` must be one of the six basic page protections (unknown → `STATUS_INVALID_PARAMETER`); `PAGE_NOACCESS` maps without the user bit. `ZeroBits <= 16` (larger values rejected; not exercised). Size 1..=256 MiB rounded up to pages. Base 0 searches `0x7000_0000..0x7F00_0000` at 64 KiB granularity; an explicit base must be page-aligned, free and below the user limit. Maps zeroed pages, writes back base and size. | `hello:VALLOC_OK`, `conform:valloc_*` (4 rejection paths), `conform:valloc_roundtrip` |
+| `NtFreeVirtualMemory` (`0x05`) | Tested | `CURRENT_PROCESS` only. `MEM_RELEASE` with `RegionSize == 0` for a previously recorded allocation; `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`; non-zero size, other free types and unrecorded bases return `STATUS_INVALID_PARAMETER`. | `hello:VFREE_OK`, `conform:vfree_*` (3 rejection paths) |
+| `NtDelayExecution` (`0x06`) | Partial | Negative interval = relative to now (rounded up to ≥1 PIT tick of 10 ms); positive = absolute tick count since boot; zero = immediate. Waits with interrupts enabled around `HLT`. `Alertable` ignored (no APC delivery exists). The suite exercises the relative path via `Sleep(0)`/`Sleep(10)`; absolute/zero intervals are not exercised through Win32. Owning follow-up: wait-lifecycle semantics (TASK-06). | `conform` (Sleep survival in `check_threads`) |
+| `NtQueryPerformanceCounter` (`0x07`) | Tested | Writes `TICKS * 100_000` (10 MHz virtual frequency derived from the 100 Hz PIT; 10 ms resolution) and frequency `10_000_000`. Either pointer may be null at the Nt level; the null-pointer corner is not exercised through `kernel32` (the wrapper always passes a local frequency). | `hello:QPC_OK`, `conform:qpc_first/second/monotonic` |
+| `NtCreateThread` (`0x08`) | Tested | Shakilla-specific simplified thread creation. Maps a 1 MiB user stack (or requested page-aligned size, max 16 MiB — cap not exercised) growing down from `0x4000_0000`, plus a TEB from the `0x6100_0000` pool (pool exhaustion not exercised). Writes `ntdll!RtlUserThreadStart` as the thread return address; queues Ready or Suspended (`CREATE_SUSPENDED`); other flags return `STATUS_NOT_SUPPORTED`. `ThreadId` output pointer may be NULL (Win32 semantics). Start address must be a non-null user address. | `hello:THREAD_OK`, `conform:createthread_*`, `conform:createthread_null_tid` |
+| `NtExitThread` (`0x09`) | Tested | Marks the calling thread Exited, wakes threads waiting on its handle, schedules another thread; when no thread remains the run ends. | `hello:THREAD_WAIT_OK`, every created thread in the suite |
+| `NtWaitForSingleObject` (`0x0A`) | Partial | Waits on thread handles (satisfied when Exited) and event handles (satisfied when signaled); all other handle types return `STATUS_INVALID_HANDLE`. Timeout: null = infinite; **positive values are interpreted as absolute PIT ticks** (Windows passes negative relative values — deviation D2, fix owned by TASK-06); zero also means infinite, so Win32 poll semantics are absent (deviation D3). `Alertable` ignored. Result-level `WAIT_OBJECT_0`/`WAIT_TIMEOUT`/`WAIT_FAILED` behavior is tested. | `hello:THREAD_WAIT_OK`, `hello:EVENT_OK`, `conform:wait_single_*` |
+| `NtCreateFile` (`0x0B`) | Tested | Paths must resolve under `C:\Shakilla\` (case-insensitive; anything else → `STATUS_OBJECT_NAME_NOT_FOUND`). `OPEN_EXISTING` + `GENERIC_READ` opens read-only initramfs files. `CREATE_NEW`/`CREATE_ALWAYS`/`OPEN_ALWAYS`/`TRUNCATE_EXISTING` + `GENERIC_WRITE` create/open files in the per-process writable in-memory filesystem (64 MiB per file, 4096 files). Create dispositions consult the read-only initramfs namespace first and never shadow it: `CREATE_NEW` on an existing name (writable or initramfs) → `STATUS_OBJECT_NAME_COLLISION`; other create dispositions on an initramfs name → `STATUS_ACCESS_DENIED`. Writable handles honor exactly the requested access: `readable`/`writable` reflect `GENERIC_READ`/`GENERIC_WRITE`, and reading a write-only handle returns `STATUS_ACCESS_DENIED`. `OPEN_EXISTING` never resolves writable files (deviation D6 note); reopen them with `OPEN_ALWAYS`. Write access without `FILE_SHARE_READ` → `STATUS_ACCESS_DENIED`. Desired access without read or write → `STATUS_ACCESS_DENIED`. UTF-16 name ≤ 512 units. No directories, security descriptors, EA or create options. | `hello:FS_OPEN_OK`, `conform:createfile_*` (4 rejection paths), `conform:writable_*` (create/write/read/reopen/collision/write-only denial), `conform:create_new_initramfs_shadow*`, `conform:create_always_initramfs_denied` |
+| `NtQueryInformationFile` (`0x0C`) | Partial | `FileStandardInformation` (class 5, 24 bytes) and `FilePositionInformation` (class 4, 8 bytes) for initramfs and writable files; other classes return `STATUS_INVALID_INFO_CLASS`; short buffers return `STATUS_BUFFER_TOO_SMALL`. Class 5 is exercised through `GetFileSizeEx`; class 4 has no Win32 wrapper and is not exercised. | `conform:getfilesizeex_*` |
+| `NtYieldExecution` (`0x0D`) | Tested | Schedules another Ready thread; returns immediately (success) when the current thread is the only runnable one. | `conform:switchtothread` |
+| `NtTls` (`0x0E`) | Tested | Custom per-thread TLS slot operations (`TLS_ALLOC`/`TLS_FREE`/`TLS_SET_VALUE`/`TLS_GET_VALUE`). Alloc grows the slot table for every existing thread; threads created later are sized to the current slot count. Invalid slots return `STATUS_INVALID_PARAMETER` for set/free; get on an unset or invalid slot returns NULL with success (deviation D5). | `hello:TLS_OK`, `conform:tls_*` |
+| `NtCreateEvent` (`0x0F`) | Tested | Process-local event object; `ManualReset` and `InitialState` must be 0 or 1 (otherwise `STATUS_INVALID_PARAMETER`); `kernel32` normalizes Win32 `BOOL` arguments (nonzero = TRUE) before the call. No named events; the handle is process-local. | `conform:createevent*` |
+| `NtSetEvent` (`0x10`) | Tested | Signals the event and wakes every thread blocked on the handle. Auto-reset events are consumed on signal even when no thread is waiting (deviation D4a). Signaling an invalid handle returns `STATUS_INVALID_HANDLE`. | `conform:setevent_*`, `conform:setevent_observable`, `conform:autoreset_consumed_without_waiter`, `hello:EVENT_OK` |
+| `NtResetEvent` (`0x11`) | Tested | Clears the event state; observable through a subsequent wait that times out. Invalid handle → `STATUS_INVALID_HANDLE`. | `conform:resetevent_*`, `conform:resetevent_observable` |
+| `NtResumeThread` (`0x12`) | Tested | Moves a `Suspended` thread to `Ready`. Returns the **previous suspend count (0 or 1) as the NTSTATUS value** — Shakilla-specific, not a status code (deviation D7). Non-thread handles return `STATUS_INVALID_HANDLE`. | `hello:RESUME_THREAD_OK`, `conform:resumethread_first_count/second_count/invalid` |
+| `NtWaitForMultipleObjects` (`0x13`) | Partial | Waits on 1..=64 thread/event handles (count 0 or >64 → `STATUS_INVALID_PARAMETER`). `WaitAll` waits for all; otherwise any one. Immediate satisfaction returns `WAIT_OBJECT_0` (WaitAll) or `WAIT_OBJECT_0 + index`. Timeout semantics share deviation D2. **Known defect (K1):** a thread that actually blocks is never woken — `wake_handle` only matches single-object waits, so `SetEvent`/thread exit do not release multi-object waiters. Fix owned by TASK-06. The `WaitAll = FALSE` index return is not exercised (the suite waits on already-signaled handles with `WaitAll = TRUE`). | `hello:WAIT_MULTI_OK` (immediate WaitAll), `conform:wait_multiple_zero_count` |
+| `NtAddVectoredExceptionHandler` (`0x14`) | Implemented | Registers a user-mode VEH handler; returns the handler address (truncated to 32 bits in the status slot — deviation D8). Not exercised by the suite. Coverage requires a sample that registers a handler and triggers a user-mode fault. | — |
+| `NtRemoveVectoredExceptionHandler` (`0x15`) | Implemented | Removes a registered handler. Not exercised. | — |
+| `NtExceptionComplete` (`0x16`) | Implemented | Called by the VEH trampoline: `EXCEPTION_CONTINUE_EXECUTION` resumes, `EXCEPTION_CONTINUE_SEARCH` tries the next handler, anything else terminates the process. Not exercised. | — |
+| `NtCreateProcess` (`0x17`) | Implemented | MVP: ignores the image path and always loads `Apps/child.exe` from the initramfs into a new address space; only `CREATE_PROCESS_SUSPENDED` accepted. Dormant — the suite never spawns it (K3): a child calling `ExitProcess(0)` would end the whole run, because per-process termination (SSN `0x18`) is unreachable from user mode. Fix owned by TASK-06. | — |
+| `NtTerminateProcessEx` (`0x18`) | Unsupported (unreachable) | The kernel dispatches per-process termination, but `ntdll.dll` exports no stub, so user mode cannot call it. Tracked with TASK-06. | — |
+| `NtQueryDirectoryFile` (`0x19`) | Implemented | Enumerates the writable in-memory filesystem as `FILE_NAMES_INFORMATION` (class 9) through writable file handles; other classes → `STATUS_INVALID_INFO_CLASS`. Names are the stored keys (relative to `C:\Shakilla\`, uppercase). No Win32 wrapper; not exercised. | — |
+| `NtCreateKey` (`0x1A`) | Implemented | Creates or opens a key in the per-process in-memory registry (flat store, ≤1024 keys, ≤256 UTF-16 units per path/value, case-insensitive normalized). No Win32 wrapper; not exercised. | — |
+| `NtSetValueKey` (`0x1B`) | Implemented | Writes a UTF-16 value. MVP quirk: the value is stored under the **value name** in the same flat store, not under `key\value_name`. Not exercised. | — |
+| `NtQueryValueKey` (`0x1C`) | Implemented | Reads a value back by name; missing name → `STATUS_OBJECT_NAME_NOT_FOUND`; short buffer → `STATUS_BUFFER_TOO_SMALL`. Not exercised. | — |
+| `RtlExitUserProcess` | Implemented | Forwarder to `NtTerminateProcess(CURRENT_PROCESS, status)`. The samples use `kernel32!ExitProcess` instead, so this export is not exercised. | — |
+| `RtlUserThreadStart` | Tested | Thread exit trampoline: forwards the thread function's `EAX` result to `NtExitThread`. Every created thread exits through it. | every `conform` thread check |
+| `RtlUserThreadStartThunk` | Tested | Thread entry trampoline: moves the parameter from `R10` into `RCX` and jumps to the start address in `R8`. Every created thread enters through it. | every `conform` thread check |
 
 ## `kernel32.dll` exports
 
-| API | Status | Notes |
-| --- | --- | --- |
-| `ExitProcess` | Working | Calls `NtTerminateProcess(CURRENT_PROCESS, code)`; code 0 prints `USER_EXIT_OK` and exits QEMU with 33. |
-| `TerminateProcess` | Partial | Only `CURRENT_PROCESS` (`-1`) is accepted; other handles set last error 5 and return `FALSE`. |
-| `GetCommandLineW` | Working | Assembly helper: reads TEB → PEB → `ProcessParameters` → `CommandLine.Buffer`; returns UTF-16 `"hello.exe"`. |
-| `GetCurrentProcess` | Working | Returns pseudo handle `-1`. |
-| `GetCurrentThread` | Working | Returns pseudo handle `-2`. |
-| `GetCurrentProcessId` | Working | Reads low 32 bits of TEB `ClientId.UniqueProcess` (`1`). |
-| `GetCurrentThreadId` | Working | Reads low 32 bits of TEB `ClientId.UniqueThread` (`1`). |
-| `GetLastError` | Working | Reads TEB `LastErrorValue` at `gs:[0x68]`. |
-| `SetLastError` | Working | Writes TEB `LastErrorValue` at `gs:[0x68]`. |
-| `GetStdHandle` | Working | Maps `STD_INPUT_HANDLE` (-10), `STD_OUTPUT_HANDLE` (-11), `STD_ERROR_HANDLE` (-12) to `0x100`, `0x101`, `0x102`; other values return `INVALID_HANDLE_VALUE` with error 6. |
-| `QueryPerformanceCounter` | Working | Wraps `NtQueryPerformanceCounter`; returns `TRUE`/`FALSE` and sets last error. |
-| `Sleep` | Working | Blocks the calling thread through `NtDelayExecution`; another Ready thread runs while it waits. |
-| `VirtualAlloc` | Working | Wraps `NtAllocateVirtualMemory` with `ZeroBits = 0`. Only `MEM_RESERVE | MEM_COMMIT`; `MEM_COMMIT` alone or other allocation types fail with error 50. |
-| `VirtualFree` | Partial | Wraps `NtFreeVirtualMemory`; only `MEM_RELEASE` with size 0 succeeds (error 50 for `MEM_DECOMMIT`). |
-| `WriteFile` | Partial | Works for console handles obtained from `GetStdHandle`; writes to COM1, stores bytes written, sets last error. No files, pipes or other handles. |
-| `WriteConsoleA` | Partial | Forwards to `WriteFile` for console handles; ANSI only, ignores console modes. |
-| `CreateThread` | Working | Wraps `NtCreateThread`; only flags `0` or `CREATE_SUSPENDED` are accepted. Suspended threads can be resumed with `ResumeThread`. |
-| `CreateProcessA` | Implemented (untested) | MVP: wraps `NtCreateProcess`; always loads `Apps/child.exe`. The current test sample declares but never calls it; no child process is spawned in the test. |
-| `ExitThread` | Working | Wraps `NtExitThread`; never returns. |
-| `WaitForSingleObject` | Partial | Thread handles and `INFINITE`/finite timeouts; returns `WAIT_OBJECT_0`, `WAIT_TIMEOUT` or `WAIT_FAILED`. |
-| `SwitchToThread` | Working | Wraps `NtYieldExecution`. |
-| `CreateFileA` | Partial | Read-only initramfs files; ANSI paths under `C:\Shakilla\`. No `CreateFileW`, security attributes, templates or write access. |
-| `ReadFile` | Partial | Works for opened initramfs file handles and stdin (COM2). |
-| `CloseHandle` | Working | Wraps `NtClose`. |
-| `GetFileSizeEx` | Working | Wraps `NtQueryInformationFile` class 5 and returns `EndOfFile`. |
-| `TlsAlloc` | Working | Allocates a process-wide TLS slot index through `NtTls`. |
-| `TlsFree` | Working | Clears the slot in every thread. |
-| `TlsSetValue` | Working | Stores a value in the calling thread's slot. |
-| `TlsGetValue` | Working | Reads the calling thread's slot; unset slots return `NULL`. |
-| `CreateEventA` | Working | Wraps `NtCreateEvent`; name parameter ignored. |
-| `CreateEventW` | Working | Wraps `NtCreateEvent`; name parameter ignored. |
-| `SetEvent` | Working | Wraps `NtSetEvent`. |
-| `ResetEvent` | Working | Wraps `NtResetEvent`. |
-| `ResumeThread` | Working | Wraps `NtResumeThread`; returns previous suspend count (0 or 1) or `0xFFFFFFFF` on error. |
-| `WaitForMultipleObjects` | Implemented (untested) | Wraps `NtWaitForMultipleObjects`; returns `WAIT_OBJECT_0 + index`, `WAIT_TIMEOUT` or `WAIT_FAILED`. The test sample does not receive `WAIT_OBJECT_0` (`WAIT_MULTI_OK` does not appear in the serial log). |
+All 35 exports listed in `crates/wincompat/kernel32/kernel32.def`. Unresolved
+NTSTATUS values are translated by `ntstatus_to_win32` in
+`crates/wincompat/kernel32/src/lib.rs`; the full mapping:
 
-Unresolved NTSTATUS values are translated to Win32 error codes in
-`crates/wincompat/kernel32/src/lib.rs`; unknown statuses map to `317`
-(`ERROR_MR_MID_NOT_FOUND`).
+| NTSTATUS | Win32 error |
+| --- | --- |
+| `STATUS_SUCCESS` | 0 (`ERROR_SUCCESS`) |
+| `STATUS_INVALID_HANDLE` | 6 (`ERROR_INVALID_HANDLE`) |
+| `STATUS_INVALID_PARAMETER` | 87 (`ERROR_INVALID_PARAMETER`) |
+| `STATUS_ACCESS_DENIED` | 5 (`ERROR_ACCESS_DENIED`) |
+| `STATUS_NOT_IMPLEMENTED` / `STATUS_NOT_SUPPORTED` | 50 (`ERROR_NOT_SUPPORTED`) |
+| `STATUS_NO_MEMORY` | 8 (`ERROR_NOT_ENOUGH_MEMORY`) |
+| `STATUS_BUFFER_TOO_SMALL` | 122 (`ERROR_INSUFFICIENT_BUFFER`) |
+| `STATUS_ACCESS_VIOLATION` | 998 (`ERROR_NOACCESS`) |
+| `STATUS_CONFLICTING_ADDRESSES` | 487 (`ERROR_INVALID_ADDRESS`) |
+| anything else (e.g. `STATUS_OBJECT_NAME_NOT_FOUND`, `STATUS_OBJECT_NAME_COLLISION`, `STATUS_TIMEOUT` as an error) | 317 (`ERROR_MR_MID_NOT_FOUND`) |
+
+| API | Status | Behavior, flags and constraints | Evidence |
+| --- | --- | --- | --- |
+| `ExitProcess` | Tested | `NtTerminateProcess(CURRENT_PROCESS, code)`; code 0 prints `USER_EXIT_OK`, exits QEMU with 33. Never returns. | `run` |
+| `TerminateProcess` | Partial | Only `CURRENT_PROCESS` (`-1`) is accepted; the success path ends the whole run (guarded, unexercised in passing runs). Other handles set error 5 and return `FALSE` — tested. | `conform:terminateprocess_invalid` |
+| `GetCommandLineW` | Tested | Reads TEB `+0x60` → PEB `+0x20` → `ProcessParameters.CommandLine` (`+0x70`, header) → `.Buffer` (`+0x78`); returns UTF-16 `"hello.exe"`. | `hello:CMDLINE_OK` |
+| `GetCurrentProcess` | Tested | Pseudo handle `-1`. | `conform:getcurrentprocess_pseudo` |
+| `GetCurrentThread` | Tested | Pseudo handle `-2`. | `conform:getcurrentthread_pseudo` |
+| `GetCurrentProcessId` | Tested | Low 32 bits of TEB `ClientId.UniqueProcess` (`1`). | `hello:IDS_OK` |
+| `GetCurrentThreadId` | Tested | Low 32 bits of TEB `ClientId.UniqueThread` (`1`). | `hello:IDS_OK` |
+| `GetLastError` / `SetLastError` | Tested | TEB `LastErrorValue` at `gs:[0x68]`; round-trip tested. Successful wrapper calls clear it to 0. | `conform:setlasterror_roundtrip`, `conform:*_clears_error` |
+| `GetStdHandle` | Tested | Maps `-10`/`-11`/`-12` to `0x100`/`0x101`/`0x102`; other values return `INVALID_HANDLE_VALUE` with error 6. | `conform:getstdhandle_*` |
+| `QueryPerformanceCounter` | Tested | Wraps `NtQueryPerformanceCounter`; `TRUE`/`FALSE` + last error; monotonic within a run. | `hello:QPC_OK`, `conform:qpc_*` |
+| `Sleep` | Partial | `0` returns immediately; otherwise blocks ≥1 PIT tick (10 ms granularity, deviation D9). Another Ready thread runs while sleeping. | `conform` (Sleep survival) |
+| `VirtualAlloc` | Tested | Wraps `NtAllocateVirtualMemory` with `ZeroBits = 0`; returns the base or `0` + last error (50/87 paths tested). | `hello:VALLOC_OK`, `conform:valloc_*` |
+| `VirtualFree` | Tested | Wraps `NtFreeVirtualMemory`; only `MEM_RELEASE` with size 0 succeeds. | `hello:VFREE_OK`, `conform:vfree_*` |
+| `WriteFile` | Tested | Console handles → COM1; writable-file handles → writable FS; everything else fails with error 6. Stores bytes written; zero-length writes succeed. | `conform:writefile_*`, all marker output |
+| `WriteConsoleA` | Tested | Forwards to `WriteFile` for console handles; ANSI only, console modes ignored. | `conform:writeconsolea_*` |
+| `CreateThread` | Tested | Wraps `NtCreateThread`; flags `0` or `CREATE_SUSPENDED` only; NULL start → error 87; other flags → error 50; `lpThreadId` optional. | `hello:THREAD_OK`, `conform:createthread_*` |
+| `CreateProcessA` | Implemented | MVP wrapper around `NtCreateProcess`: always loads `Apps/child.exe`; most parameters ignored. Dormant (K3); fix owned by TASK-06. | — |
+| `ExitThread` | Tested | Wraps `NtExitThread`; never returns. | every created thread |
+| `WaitForSingleObject` | Partial | Thread/event handles; `WAIT_OBJECT_0`, `WAIT_TIMEOUT` or `WAIT_FAILED` + last error (6 for bad handles). Deviations D2/D3 (timeout units, poll) unexercised at result level beyond `WAIT_TIMEOUT`. | `hello:THREAD_WAIT_OK`, `hello:EVENT_OK`, `conform:wait_single_*` |
+| `SwitchToThread` | Tested | Wraps `NtYieldExecution`; returns `TRUE`. | `conform:switchtothread` |
+| `CreateFileA` | Tested | ANSI paths (≤259 chars; longer or NULL → error 123); maps to `NtCreateFile`. No `CreateFileW`, security attributes, templates or write access to initramfs files. | `hello:FS_OPEN_OK`, `conform:createfile_*`, `conform:writable_*` |
+| `ReadFile` | Tested | Works for opened initramfs/writable handles and stdin (COM2); EOF returns `TRUE` + 0 bytes (deviation D4). | `hello:FS_READ_OK`, `hello:STDIN_OK`, `conform:readfile_*` |
+| `CloseHandle` | Tested | Wraps `NtClose`. | `conform:closehandle_*` |
+| `GetFileSizeEx` | Tested | Wraps class 5 and returns `EndOfFile`; NULL pointer → error 87; invalid handle → error 6. | `conform:getfilesizeex_*` |
+| `TlsAlloc` / `TlsFree` / `TlsSetValue` / `TlsGetValue` | Tested | Wrap `NtTls`. `TlsFree`/`TlsSetValue` on invalid slots → error 87; `TlsGetValue` on unset/invalid slots → NULL (deviation D5). | `hello:TLS_OK`, `conform:tls_*` |
+| `CreateEventA` / `CreateEventW` | Tested | Wrap `NtCreateEvent`; name parameter ignored (no named events). Win32 `BOOL` parameters are normalized by the wrapper (any nonzero value is TRUE); the strict 0/1 validation remains at the Nt level for direct native callers. | `conform:createevent*`, `conform:createevent_nonzero_*` |
+| `SetEvent` / `ResetEvent` | Tested | Wrap `NtSetEvent`/`NtResetEvent`; observable through waits; invalid handle → error 6. | `conform:setevent_*`, `conform:resetevent_*` |
+| `ResumeThread` | Tested | Wraps `NtResumeThread`; returns the previous suspend count (0 or 1) or `0xFFFFFFFF` + error 6. | `conform:resumethread_*` |
+| `WaitForMultipleObjects` | Partial | Wraps `NtWaitForMultipleObjects`; returns `WAIT_OBJECT_0 + index`, `WAIT_TIMEOUT` or `WAIT_FAILED`. Immediate-satisfaction case tested; blocking case defective (K1, TASK-06). | `hello:WAIT_MULTI_OK`, `conform:wait_multiple_zero_count` |
+
+## Documented deviations from Win32 behavior
+
+These are the observed Shakilla behaviors that differ from real Windows. The
+suite asserts the Shakilla behavior where noted, so regressions are visible;
+the matrix never presents them as Windows-compatible.
+
+| # | Deviation | Where | Asserted by suite |
+| --- | --- | --- | --- |
+| D1 | `NtWriteFile` accepts the stdin handle `0x100` as a console handle (writes go to COM1). | `kernel/src/syscalls/io.rs` | No (serial noise) |
+| D2 | Wait timeouts: `kernel32` passes milliseconds × 10 000 as a **positive** value, which the kernel interprets as an **absolute** PIT tick count. Windows passes negative relative values. Result-level `WAIT_TIMEOUT` is correct; the waited duration is not. Fix: TASK-06. | `kernel32/src/threads.rs`, `kernel/src/syscalls/threads.rs` | Result level only (`conform:wait_single_timeout`) |
+| D3 | `WaitForSingleObject(handle, 0)` waits infinitely (0 maps to "no deadline"); Windows polls. | same as D2 | No (hang risk) |
+| D4 | A read at EOF succeeds with 0 bytes; Windows returns `FALSE` + `ERROR_HANDLE_EOF` (38). | `kernel/src/syscalls/io.rs` | Yes (`conform:readfile_sample_eof`) |
+| D4a | Auto-reset events are consumed on signal even with no waiter; Windows keeps them signaled until a waiter consumes it. With multiple waiters, one signal releases all. | `kernel/src/sched/mod.rs` (`wake_handle`) | Yes (`conform:autoreset_consumed_without_waiter`) |
+| D5 | `TlsGetValue` on an unset or invalid slot returns NULL with success; Windows sets `ERROR_INVALID_PARAMETER` (87) for invalid slots. | `kernel/src/syscalls/tls.rs` | Result only (`conform:tls_getvalue_invalid_slot`) |
+| D6 | `STATUS_OBJECT_NAME_NOT_FOUND` and `STATUS_OBJECT_NAME_COLLISION` map to Win32 317; Windows maps them to 2/3/183 via `FormatMessage`. `OPEN_EXISTING` never resolves writable-FS files (reopen with `OPEN_ALWAYS`). | `kernel32/src/lib.rs`, `kernel/src/syscalls/files.rs` | Yes (`conform:createfile_missing_file_error`, `conform:writable_create_new_collision_error`) |
+| D7 | `NtResumeThread` returns the previous suspend count (0/1) as the NTSTATUS value; NTSTATUS values are not used this way on Windows. | `kernel/src/syscalls/threads.rs` | Yes (`conform:resumethread_first_count/second_count`) |
+| D8 | `NtAddVectoredExceptionHandler` returns the handler address truncated to the 32-bit status slot. | `kernel/src/syscalls/exceptions.rs` | No (VEH unexercised) |
+| D9 | `Sleep` granularity is the 10 ms PIT tick, minimum one tick. | `kernel32/src/lib.rs`, `kernel/src/syscalls/time.rs` | No (timing not asserted) |
+
+## Known defects (not fixed by this task)
+
+| # | Defect | Evidence | Owner |
+| --- | --- | --- | --- |
+| K1 | Threads blocked in `NtWaitForMultipleObjects` are never woken: `wake_handle` only matches `WaitObject.handle` (single-object waits) and ignores the `handles` array, so `SetEvent`/thread exit cannot release multi-object waiters; with an infinite timeout and no other runnable thread the scheduler ends the run. | Code path `kernel/src/sched/mod.rs::wake_handle`; TASK-02 audit V-02 recorded the symptom (`WAIT_MULTI_OK` missing) — TASK-03 found the true root cause of the symptom (the RAX convention bug, now fixed) and this remaining wake-path defect. | TASK-06 |
+| K2 | Wait timeout sign convention (D2/D3). | `kernel32/src/threads.rs` + `kernel/src/syscalls/threads.rs` | TASK-06 |
+| K3 | `CreateProcessA`/`NtCreateProcess` dormant: child process lifecycle undefined — a child's `ExitProcess` ends the whole run; per-process termination (SSN `0x18`) unreachable (no stub). | `kernel/src/syscalls/processes.rs`, TASK-02 audit V-03 | TASK-06 |
+| K4 | TLS-callback path implemented but unverified: no test image carries a PE TLS directory (MinGW `-nostdlib` emits none; `TLSTableRVA: 0x0` in all four shipped images). | `kernel/src/loader/tls.rs`, TASK-02 audit V-01, relocation evidence | TASK-04 |
+| K5 | Registry, directory enumeration and VEH syscalls have no Win32 wrappers and no automated coverage; testing them needs direct `ntdll` imports in samples (no `ntdll` import library is built yet). | `kernel/src/syscalls/{registry,directory,exceptions}.rs` | Follow-up coverage task (see roadmap) |
 
 ## Not implemented
 
-None of the following exist yet; importing them will cause PE loading to fail
-with an unresolved import error:
+### Unsupported DLLs and binary formats
+
+Importing any of these fails PE loading with an unresolved-import error
+(`imports: imported DLL is not loaded` / `imports: unresolved symbol`):
 
 - `kernelbase.dll`, `advapi32.dll`, `user32.dll`, `gdi32.dll`, `shell32.dll`,
-  `msvcrt.dll`, UCRT or any other Windows DLL.
-- Fibers, process/thread synchronization objects beyond thread-handle waits and
-  events, timers, APCs.
-- Persistent (on-disk) writable files, real directories, pipes, memory-mapped
-  files and a persistent Windows registry. The kernel does contain a
-  per-process writable in-memory filesystem (`NtCreateFile` with
-  `CREATE_ALWAYS`/`OPEN_ALWAYS`/`GENERIC_WRITE`, plus `NtQueryDirectoryFile`)
-  and a per-process in-memory registry (`NtCreateKey`/`NtSetValueKey`/
-  `NtQueryValueKey`); neither is exercised by the automated test suite,
-  neither has a Win32 wrapper, and neither survives process exit.
-- Verified TLS-callback execution: the kernel parses TLS directories and chains
-  callbacks (`loader/tls.rs`), but no current test image carries a TLS
-  directory, so the path is unverified. Frame-based exception handling (SEH)
-  and stack unwinding are absent; only vectored handlers exist. DLL load
-  notifications, resources, manifests, COM and .NET are absent.
-- Windows syscall table compatibility: Shakilla uses its own SSNs (`0x00..0x1C`).
-  Unmodified Windows `ntdll.dll` binaries are not a target yet; the provided
-  `ntdll.dll` is Shakilla's own build.
-- GUI, networking, audio, drivers, power management, SMP.
+  `msvcrt.dll`, UCRT, `ws2_32.dll`, `ole32.dll` — and every other Windows DLL.
+  Only `ntdll.dll` and `kernel32.dll` exist; imports resolve against already
+  loaded modules only (no on-demand DLL loading, no API sets, no KnownDLLs).
+- PE32 (32-bit), ARM64 and other machine types: rejected by the loader.
+- PE features: forwarded exports (rejected), delay-load imports, bound imports,
+  load configuration directory, resources, manifests, COM, .NET metadata, TLS
+  directory data (callbacks are chained but no shipped image carries a TLS
+  directory — K4), SEH frame-based exception handling and stack unwinding
+  (only vectored handlers exist), DLL load notifications.
+- Unmodified Windows `ntdll.dll`/`kernel32.dll` binaries (see syscall
+  numbering section above).
+- GUI, networking, audio, drivers, power management, SMP, fibers, APCs,
+  timers, mutexes/semaphores, pipes, mailslots, memory-mapped files,
+  persistent (on-disk) files, real directories, persistent registry.
 - Unmodified WinRust shell binaries (`topbar`, `reshell`, `rust-explorer`,
-  `rust-search`, `rtaskmgr-win32`, etc.). WinRust is a set of native Win32
+  `rust-search`, `rtaskmgr-win32`, ...). WinRust is a set of native Win32
   Windows shell replacements, not an operating system; running those binaries
   would require the GUI, shell, NTFS and process-investigation surfaces that
-  Shakilla does not implement yet. Porting individual WinRust modules directly
-  to Shakilla's framebuffer/syscalls is a possible later direction.
+  Shakilla does not implement. See the
+  [workload register](../internal/application-compatibility-workloads.md).
 
-## PE loader support
+### PE loader support (validated against `kernel/src/loader/`)
 
 | Feature | Status |
 | --- | --- |
 | PE32+ (`0x20B`) x86_64 (`0x8664`) images | Supported |
 | PE32 / ARM64 / other machines | Rejected |
 | Section alignment `0x1000`, file alignment 1..`0x10000` | Required |
+| ≤96 sections, `SizeOfImage` ≤256 MiB, `SizeOfHeaders` ≤ min(SizeOfImage, file size) | Enforced |
+| Section raw ranges and section ends validated against file and `SizeOfImage` | Enforced |
 | Headers and section raw data mapping | Supported |
 | BSS tails and zero-filled pages | Supported (zeroed frames) |
-| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` | Supported; other types fail |
-| Preferred base honored when free | Yes; fallback window `1..12 GiB` uses relocations |
-| Import resolution by name and ordinal | Supported against already loaded modules |
-| DLL lookup order | Previously loaded modules only, case-insensitive base name |
+| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` (≤4096 blocks, targets must lie inside the image) | Supported; other types fail |
+| Preferred base honored when page-aligned, in the user range (≥1 GiB) and free | Yes |
+| Fallback window when the preferred base is occupied | `0x1_0000_0000..0x3_0000_0000` (1..3 GiB), 64 KiB steps; requires a relocation directory |
+| Import resolution by name (hint/name table) and ordinal (thunk bit 63) | Supported against already loaded modules, case-insensitive base name; ≤512 descriptors, ≤65 536 thunks per descriptor, names ≤256 bytes |
 | Forwarded exports | Rejected (`exports: forwarded exports are not supported`) |
 | Delay-load imports, bound imports, load config | Ignored / unsupported |
-| TLS directory / callbacks | Parsed and invoked (`loader/tls.rs`); unverified — no test image carries a TLS directory |
-| Section protections | Executable from `0x2000_0000`, writable from `0x8000_0000`, NX otherwise; RWX sections allowed |
+| TLS directory / callbacks | Parsed and chained before the entry point; unverified — no shipped image carries a TLS directory (K4) |
+| Section protections | Executable from `IMAGE_SCN_MEM_EXECUTE`, writable from `IMAGE_SCN_MEM_WRITE`, otherwise user read-only + NX; RWX sections allowed (no W^X policy) |
+
+Relocation-table facts for the four shipped images (llvm-readobj evidence,
+TASK-03 verification):
+
+| Image | ImageBase | Base relocation table | TLS directory |
+| --- | --- | --- | --- |
+| `ntdll.dll` | `0x180000000` | none — loadable only at its preferred base | none |
+| `kernel32.dll` | `0x180200000` | none — loadable only at its preferred base | none |
+| `Apps/hello.exe` | `0x140000000` | present (1 block) | none |
+| `Apps/child.exe` | `0x150000000` | none — loadable only at its preferred base | none |
+
+All four load at their preferred bases in the fixed boot order
+(`ntdll.dll` → `kernel32.dll` → `Apps/hello.exe`).
 
 ## Environment and process contract
 
-- One process (`PID 1`) with a main thread (`TID 1`) and user-created threads
-  (`TID 2` and above). Threads share the process address space.
+- One initial process (PID 1) with a main thread (TID 1) and user-created
+  threads (TID 2 and above). Threads share the process address space.
 - Main user stack: 1 MiB at `0x5000_0000`; entry RSP `STACK_TOP - 8` (16-byte
   aligned top minus 8 to match Windows x64 function entry alignment). Created
   thread stacks are allocated downward from `0x4000_0000` and their TEBs from
-  `0x6100_0000`.
+  the `0x6100_0000` pool.
 - Command line `"hello.exe"`; image path `C:\Shakilla\Apps\hello.exe`.
 - Standard handles: stdin `0x100`, stdout `0x101`, stderr `0x102`. Kernel
-  objects use handle values `0x200` and above.
-- `hello.exe` sample (built by xtask from `userland/samples/hello.c`) exercises
-  `HELLO_PE_OK`, `CMDLINE_OK`, `VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`,
+  objects use handle values `0x200` and above. Pseudo handles: process `-1`,
+  thread `-2`.
+- `Apps/hello.exe` is built by xtask from `userland/samples/hello.c`,
+  `conformance.c` and `conformance_fs.c`. It exercises the smoke-test markers
+  (`HELLO_PE_OK`, `CMDLINE_OK`, `VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`,
   `THREAD_OK`, `THREAD_WAIT_OK`, `FS_OPEN_OK`, `FS_READ_OK`, `EVENT_OK`,
-  `TLS_OK`, `RESUME_THREAD_OK`, `STDIN_OK` and `USER_EXIT_OK`, plus kernel
-  `KERNEL_OK`, the UVC boot-selftest markers and QEMU exit code 33.
-  `Apps/child.exe` ships in the initramfs, but the current sample never spawns
-  it. The sample's dormant TLS callback (`TLS_CALLBACK_OK`) does not run
-  because the MinGW build produces no PE TLS directory.
+  `TLS_OK`, `RESUME_THREAD_OK`, `WAIT_MULTI_OK`, `STDIN_OK`, `USER_EXIT_OK`)
+  and the conformance suite (`CONFORM_ALL_OK` / `CONFORM_FAIL <name>`).
+  `Apps/child.exe` ships in the initramfs, but no test spawns it (K3). The
+  sample's dormant TLS callback (`TLS_CALLBACK_OK`) does not run because the
+  MinGW build produces no PE TLS directory (K4).
 
 ## Verification
 
-`cargo run -p xtask -- test` requires every marker in `REQUIRED_MARKERS`
-(`xtask/src/qemu/mod.rs`): `KERNEL_OK`, `HELLO_PE_OK`, `CMDLINE_OK`,
-`VALLOC_OK`, `VFREE_OK`, `QPC_OK`, `IDS_OK`, `THREAD_OK`, `THREAD_WAIT_OK`,
-`FS_READ_OK`, `EVENT_OK`, `RESUME_THREAD_OK`, `TLS_OK`, `USER_EXIT_OK`,
-`UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and `UVC_MJPEG_OK`;
-it rejects failure/exception markers (including `STDIN_FAIL`) and requires
-QEMU exit code 33. The stdin scenario additionally prints `STDIN_READY` before
-the injected byte and `STDIN_OK` after it. The same contract passes with
-`--firmware uefi`; both firmwares were verified locally at commit `89512f2`
-(WSL execution path). For a pushed commit, take the latest CI run as
-authoritative. This is the only claim of working behavior; anything not
-covered by the code paths above is unimplemented or unverified.
+`cargo run -p xtask -- test` (and `--firmware uefi`) requires every marker in
+`REQUIRED_MARKERS` (`xtask/src/qemu/mod.rs`):
+
+```
+KERNEL_OK, HELLO_PE_OK, CMDLINE_OK, VALLOC_OK, VFREE_OK, QPC_OK, IDS_OK,
+THREAD_OK, THREAD_WAIT_OK, FS_READ_OK, EVENT_OK, RESUME_THREAD_OK, TLS_OK,
+WAIT_MULTI_OK, CONFORM_ALL_OK, USER_EXIT_OK,
+UVC_SELFTEST_OK, UVC_NEGOTIATE_OK, UVC_CONSUMER_OK, UVC_MJPEG_OK
+```
+
+and rejects failure markers (`KERNEL PANIC`, `USER_EXCEPTION`,
+`USER_EXIT_FAILURE`, `STDIN_FAIL`, `RESUME_THREAD_FAIL`, `WAIT_MULTI_FAIL`,
+`CHILD_SPAWN_FAIL`, `CONFORM_FAIL`, ...), requiring QEMU exit code 33. The
+stdin scenario additionally prints `STDIN_READY` before the injected byte and
+`STDIN_OK` after it.
+
+The conformance suite prints one `CONFORM_ALL_OK` marker when every named
+check passes and one `CONFORM_FAIL <name> [err=<got> want=<want>]` line per
+failed check; the check names above are the stable evidence identifiers for
+this matrix. Both firmwares must pass for a Tested claim to stand; the
+verification runs for the current matrix revision are recorded in the TASK-03
+task file and audit record under `docs/internal/`.
+
+This is the only claim of working behavior; anything not covered by the code
+paths and tests above is unimplemented or unverified.

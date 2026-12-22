@@ -242,8 +242,8 @@ with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 | SSN | Name | Arguments | Behavior |
 | --- | --- | --- | --- |
 | `0x00` | `NtTerminateProcess` | `(ProcessHandle, ExitStatus)` | Only `CURRENT_PROCESS` (`usize::MAX`). Status 0 prints `USER_EXIT_OK` and exits QEMU with `0x10` (host code 33); nonzero prints `USER_EXIT_FAILURE` and exits with `0x11` (host code 35). |
-| `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Accepts `HANDLE_STDOUT` (`0x101`) and `HANDLE_STDERR` (`0x102`), max 16 MiB. Copies user buffer in 4 KiB chunks to COM1, then writes `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Event/APC/ByteOffset/Key ignored. |
-| `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs file handle into the user buffer and fills `IO_STATUS_BLOCK`. `HANDLE_STDIN` blocks on COM2 (`0x2F8`) until the requested bytes arrive; the automated QEMU test feeds them through the COM2 chardev socket. Event/APC/ByteOffset/Key ignored. |
+| `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Console handles (`0x100`–`0x102`) copy the user buffer in 4 KiB chunks to COM1 (max 16 MiB), then write `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Writable in-memory file handles append at the handle offset (`Information` = bytes written); initramfs handles return `STATUS_ACCESS_DENIED`; unknown handles return `STATUS_INVALID_HANDLE`. Event/APC/ByteOffset/Key ignored. |
+| `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs or writable in-memory file handle into the user buffer and fills `IO_STATUS_BLOCK`; a read at EOF succeeds with 0 bytes. `HANDLE_STDIN` blocks on COM2 (`0x2F8`) until the requested bytes arrive; the automated QEMU test feeds them through the COM2 chardev socket. Event/APC/ByteOffset/Key ignored. |
 | `0x03` | `NtClose` | `(Handle)` | Closes kernel-created table handles (`0x200` and above). The three standard handles are accepted and remain valid. |
 | `0x04` | `NtAllocateVirtualMemory` | `(ProcessHandle, BaseAddress*, ZeroBits, RegionSize*, AllocationType, Protect)` | `CURRENT_PROCESS` only. Requires `ZeroBits <= 16` and `AllocationType == MEM_RESERVE | MEM_COMMIT` (`0x3000`); other combinations return `STATUS_NOT_SUPPORTED`. `Protect` must be one of `PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`, `PAGE_EXECUTE_READ`, `PAGE_EXECUTE_READWRITE`. Size 1..=256 MiB rounded up to pages. Base 0 picks the first free 64 KiB-aligned slot in `0x7000_0000..0x7F00_0000`; an explicit base must be page-aligned, free, and fit below the user limit. Maps zeroed user pages with the requested flags, writes back the aligned base and size, and records the allocation for later release. |
 | `0x05` | `NtFreeVirtualMemory` | `(ProcessHandle, BaseAddress*, RegionSize*, FreeType)` | `CURRENT_PROCESS` only. Supports `MEM_RELEASE` (`0x8000`) with `RegionSize == 0` for a previously recorded allocation: unmaps every page, frees the frames and returns success. `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`. |
@@ -251,16 +251,16 @@ with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 | `0x07` | `NtQueryPerformanceCounter` | `(Counter*, Frequency*)` | Either pointer may be null. Writes `TICKS * 100_000` as the counter and `10_000_000` (10 MHz virtual frequency) as the frequency. Resolution is limited by the 100 Hz PIT to 10 ms ticks. |
 | `0x08` | `NtCreateThread` | `(ThreadHandle*, StackSize, StartAddress, Parameter, CreationFlags, ThreadId*)` | Shakilla's own simplified thread creation. Maps a 1 MiB user stack (or the requested page-aligned size, max 16 MiB) and a TEB, writes `ntdll!RtlUserThreadStart` as the thread return address, and queues the thread as Ready (or Suspended when `CREATE_SUSPENDED` is set). Other flags return `STATUS_NOT_SUPPORTED`. |
 | `0x09` | `NtExitThread` | `(ExitStatus)` | Marks the calling thread Exited, wakes threads waiting on its handle and schedules another thread. When no thread remains, the process run ends. |
-| `0x0A` | `NtWaitForSingleObject` | `(Handle, Alertable, Timeout*)` | Waits on a thread handle. `Timeout` is a `LARGE_INTEGER` in 100 ns units (negative relative, positive absolute, null/zero infinite). Already-exited threads return immediately. Non-thread handles return `STATUS_INVALID_HANDLE`. |
-| `0x0B` | `NtCreateFile` | `(FileHandle*, DesiredAccess, ObjectAttributes, IoStatusBlock, AllocationSize*, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer*, EaLength)` | Read-only support for files already in the initramfs. Only `GENERIC_READ`, `FILE_SHARE_READ` and `OPEN_EXISTING` (or disposition 1) are accepted. Windows paths under `C:\Shakilla\` map case-insensitively to initramfs names. |
-| `0x0C` | `NtQueryInformationFile` | `(Handle, IoStatusBlock*, Buffer*, Length, FileInformationClass)` | Supports `FileStandardInformation` (class 5) and `FilePositionInformation` (class 4) for initramfs files. Other classes return `STATUS_INVALID_INFO_CLASS`. |
+| `0x0A` | `NtWaitForSingleObject` | `(Handle, Alertable, Timeout*)` | Waits on thread handles (satisfied when Exited) and event handles (satisfied when signaled). `Timeout` is a `LARGE_INTEGER` in 100 ns units (negative relative, positive absolute, null/zero infinite; `kernel32` currently passes positive values — see the compatibility matrix deviation D2). Already-satisfied handles return immediately. All other handle types return `STATUS_INVALID_HANDLE`. |
+| `0x0B` | `NtCreateFile` | `(FileHandle*, DesiredAccess, ObjectAttributes, IoStatusBlock, AllocationSize*, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer*, EaLength)` | Windows paths under `C:\Shakilla\` map case-insensitively. `OPEN_EXISTING` + `GENERIC_READ` opens read-only initramfs files; `CREATE_NEW`/`CREATE_ALWAYS`/`OPEN_ALWAYS`/`TRUNCATE_EXISTING` + `GENERIC_WRITE` create/open files in the per-process writable in-memory filesystem (`OPEN_EXISTING` never resolves writable files). Write access requires `FILE_SHARE_READ`; missing read+write access returns `STATUS_ACCESS_DENIED`. |
+| `0x0C` | `NtQueryInformationFile` | `(Handle, IoStatusBlock*, Buffer*, Length, FileInformationClass)` | Supports `FileStandardInformation` (class 5) and `FilePositionInformation` (class 4) for initramfs and writable files. Other classes return `STATUS_INVALID_INFO_CLASS`. |
 | `0x0D` | `NtYieldExecution` | `()` | Gives another Ready thread the CPU; returns immediately when the current thread is the only runnable one. |
 | `0x0E` | `NtTls` | `(Operation, Slot, ValueOrOutPointer)` | Custom per-thread TLS slots. `TLS_ALLOC` grows the slot table for every thread and writes the new slot; `TLS_FREE`, `TLS_SET_VALUE` and `TLS_GET_VALUE` operate on the calling thread's values. `kernel32.dll` exposes the real `TlsAlloc`/`TlsFree`/`TlsSetValue`/`TlsGetValue` signatures. |
 | `0x0F` | `NtCreateEvent` | `(EventHandle*, ManualReset, InitialState)` | Creates a process-local synchronization event. `kernel32.dll` exposes `CreateEventA`/`CreateEventW`. |
 | `0x10` | `NtSetEvent` | `(EventHandle)` | Signals the event and wakes every thread blocked on it; auto-reset events are consumed by the first waiter. |
 | `0x11` | `NtResetEvent` | `(EventHandle)` | Clears the event state. |
 | `0x12` | `NtResumeThread` | `(ThreadHandle)` | Moves a `Suspended` thread to `Ready`; returns the previous suspend count (`0` or `1`). Non-thread handles return `STATUS_INVALID_HANDLE`. Exercised by the test sample (`RESUME_THREAD_OK`). |
-| `0x13` | `NtWaitForMultipleObjects` | `(Handles*, Count, WaitAll, TimeoutPtr)` | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise for any one. Returns `WAIT_OBJECT_0 + index` of the first satisfied handle (or `WAIT_OBJECT_0` when `WaitAll`); timeouts use PIT ticks. Not verified end-to-end: the sample's `WAIT_MULTI_OK` marker does not appear in the serial log. |
+| `0x13` | `NtWaitForMultipleObjects` | `(Handles*, Count, WaitAll, TimeoutPtr)` | Waits on 1..=64 thread/event handles; `WaitAll` waits for all, otherwise for any one. Returns `WAIT_OBJECT_0 + index` of the first satisfied handle (or `WAIT_OBJECT_0` when `WaitAll`); timeouts use PIT ticks. The already-signaled case is verified end-to-end (`WAIT_MULTI_OK`). Known defect: a thread that actually blocks is never woken (`wake_handle` only matches single-object waits); fix owned by TASK-06 — see the compatibility matrix (K1). |
 | `0x14` | `NtAddVectoredExceptionHandler` | `(First, Handler)` | Registers a vectored exception handler and returns the handler address as the handle value. Not exercised by the automated test suite. |
 | `0x15` | `NtRemoveVectoredExceptionHandler` | `(Handler)` | Removes a previously registered vectored exception handler. Not exercised by the automated test suite. |
 | `0x16` | `NtExceptionComplete` | `(Disposition)` | Called by the VEH trampoline after a handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes the faulting instruction, `EXCEPTION_CONTINUE_SEARCH` tries the next handler. Not exercised by the automated test suite. |
@@ -338,8 +338,12 @@ except `NtTerminateProcessEx` (`0x18`).
   with `llvm-readobj` (`TLSTableRVA: 0x0` in `hello.exe`) — so this path is
   implemented but not verified end-to-end.
 - Native `ntdll.dll` and `kernel32.dll` are built at their preferred bases
-  (`0x180000000`, `0x180200000`); `hello.exe` links at `0x140000000` with no
-  relocation table, so all three load at their preferred bases in milestone 0.
+  (`0x180000000`, `0x180200000`). Verified relocation directories (llvm-readobj,
+  TASK-03 evidence): `ntdll.dll`, `kernel32.dll` and `Apps/child.exe` carry no
+  base-relocation table and are loadable only at their preferred bases;
+  `Apps/hello.exe` (`0x140000000`) carries a one-block table. All four images
+  load at their preferred bases in the fixed boot order; none carries a TLS
+  directory.
 
 ## Windows process environment (`win/environment.rs`)
 
@@ -385,10 +389,12 @@ while preemptive and multi-core scheduling are tracked in
    builds pass `/BASE` via their `build.rs`).
 2. `dlltool` generates `target/userland/samples/libkernel32.a` from
    `crates/wincompat/kernel32/kernel32.def`; MinGW `gcc` compiles
-   `userland/samples/hello.c` into `hello.exe` (`--image-base,0x140000000`)
-   and `userland/samples/child.c` into `child.exe`
-   (`--image-base,0x150000000`), both with `--subsystem,console`,
-   `--entry,entry`, `--dynamicbase`, `-nostdlib`.
+   `userland/samples/hello.c`, `conformance.c` and `conformance_fs.c` into
+   `hello.exe` (`--image-base,0x140000000`) and `userland/samples/child.c`
+   into `child.exe` (`--image-base,0x150000000`), both with
+   `--subsystem,console`, `--entry,entry`, `--dynamicbase`, `-nostdlib`.
+   The conformance sources form the TASK-03 compatibility test suite
+   (`CONFORM_ALL_OK` / `CONFORM_FAIL <name>` markers).
 3. `xtask` writes `target/initramfs.img` with `SHAKFS01` and five entries:
    `System32/ntdll.dll`, `System32/kernel32.dll`, `Apps/hello.exe`,
    `Apps/child.exe` and `Data/sample.txt`.

@@ -158,6 +158,3 @@ impl WritableFs {
         self.files.is_empty()
     }
 }
-
-/// STATUS_OBJECT_NAME_COLLISION is not defined in shakilla_abi yet; add it.
-pub const STATUS_OBJECT_NAME_COLLISION: i32 = 0xC000_0035u32 as i32;

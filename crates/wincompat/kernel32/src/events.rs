@@ -18,10 +18,13 @@ use super::ntstatus_to_win32;
 
 unsafe fn create_event(manual_reset: i32, initial_state: i32) -> usize {
     let mut handle = 0usize;
+    // Win32 BOOL semantics: any nonzero value is TRUE. Normalize before
+    // calling the kernel; NtCreateEvent itself keeps the strict 0/1
+    // validation for direct native-API callers.
     let status = NtCreateEvent(
         &mut handle,
-        manual_reset as u32,
-        initial_state as u32,
+        i32::from(manual_reset != 0) as u32,
+        i32::from(initial_state != 0) as u32,
     );
     if status >= 0 {
         set_last_error_raw(ERROR_SUCCESS);

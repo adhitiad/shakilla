@@ -99,14 +99,17 @@ pub unsafe extern "system" fn WaitForSingleObject(handle: usize, milliseconds: u
         &mut timeout
     };
     let status = NtWaitForSingleObject(handle, 0, timeout_ptr);
+    // STATUS_TIMEOUT (0x0000_0102) has success severity, so it must be
+    // matched before the `>= 0` arm; otherwise every timed-out wait would
+    // be reported as WAIT_OBJECT_0.
     match status {
-        x if x >= 0 => {
-            set_last_error_raw(ERROR_SUCCESS);
-            WAIT_OBJECT_0
-        }
         STATUS_TIMEOUT => {
             set_last_error_raw(ERROR_SUCCESS);
             WAIT_TIMEOUT
+        }
+        x if x >= 0 => {
+            set_last_error_raw(ERROR_SUCCESS);
+            WAIT_OBJECT_0
         }
         other => {
             set_last_error_raw(ntstatus_to_win32(other));
@@ -157,14 +160,16 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
         &mut timeout
     };
     let status = NtWaitForMultipleObjects(handles, n_count, wait_all as u32, timeout_ptr);
+    // STATUS_TIMEOUT has success severity; match it before the `>= 0` arm
+    // (see WaitForSingleObject for the full rationale).
     match status {
-        x if x >= 0 => {
-            set_last_error_raw(ERROR_SUCCESS);
-            x as u32
-        }
         STATUS_TIMEOUT => {
             set_last_error_raw(ERROR_SUCCESS);
             WAIT_TIMEOUT
+        }
+        x if x >= 0 => {
+            set_last_error_raw(ERROR_SUCCESS);
+            x as u32
         }
         other => {
             set_last_error_raw(ntstatus_to_win32(other));

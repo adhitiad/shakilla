@@ -84,6 +84,8 @@ pub const STATUS_ACCESS_DENIED: i32 = 0xC000_0022u32 as i32;
 pub const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
 pub const STATUS_NOT_SUPPORTED: i32 = 0xC000_00BBu32 as i32;
 pub const STATUS_OBJECT_NAME_NOT_FOUND: i32 = 0xC000_0034u32 as i32;
+/// Returned by `NtCreateFile` with `CREATE_NEW` when the file already exists.
+pub const STATUS_OBJECT_NAME_COLLISION: i32 = 0xC000_0035u32 as i32;
 pub const STATUS_END_OF_FILE: i32 = 0xC000_0011u32 as i32;
 pub const STATUS_UNSUCCESSFUL: i32 = 0xC000_0001u32 as i32;
 

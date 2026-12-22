@@ -35,7 +35,7 @@
 
 | SSN | Name | Behaviour |
 | --- | --- | --- |
-| `0x0B` | `NtCreateFile` | Read-only initramfs files (`OPEN_EXISTING`, `GENERIC_READ`) and writable in-memory files (create dispositions + `GENERIC_WRITE`). Returns a handle at `0x200+`. |
+| `0x0B` | `NtCreateFile` | Read-only initramfs files (`OPEN_EXISTING`, `GENERIC_READ`) and writable in-memory files (create dispositions + `GENERIC_WRITE`). Create dispositions consult the initramfs namespace first and never shadow it (`CREATE_NEW` → `STATUS_OBJECT_NAME_COLLISION`; other dispositions on an initramfs name → `STATUS_ACCESS_DENIED`). Writable handles honor exactly the requested access (`readable`/`writable` reflect `GENERIC_READ`/`GENERIC_WRITE`). Returns a handle at `0x200+`. |
 | `0x02` | `NtReadFile` | Reads from an opened initramfs file handle into the user buffer, fills `IO_STATUS_BLOCK`. `HANDLE_STDIN` blocks on COM2 until bytes arrive; the automated QEMU test feeds them through the COM2 chardev socket and is verified end-to-end (`STDIN_OK`, both firmwares). See [drivers.md](drivers.md). |
 | `0x0C` | `NtQueryInformationFile` | Supports `FileStandardInformation` (class 5) and `FilePositionInformation` (class 4) for initramfs and writable files; other classes return `STATUS_INVALID_INFO_CLASS`. |
 | `0x19` | `NtQueryDirectoryFile` | Enumerates the writable in-memory filesystem's files as `FILE_NAMES_INFORMATION` (class 9); writable file handles only. Not exercised by the automated test suite. |
@@ -43,17 +43,33 @@
 
 ## Win32 wrappers (`crates/wincompat/kernel32`)
 
-`CreateFileA`, `ReadFile`, `CloseHandle`, `GetFileSizeEx` forward to the
-`ntdll.dll` stubs. File handles use the same `Handle::File` table entries.
-There is no Win32 wrapper for `NtQueryDirectoryFile` or the writable-file
-dispositions yet.
+`CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle` and `GetFileSizeEx`
+forward to the `ntdll.dll` stubs; file handles use the same `Handle::File`
+table entries. Since TASK-03 the writable-file create dispositions are
+reachable through `CreateFileA` (`GENERIC_WRITE` + `CREATE_NEW` /
+`CREATE_ALWAYS` / `OPEN_ALWAYS` / `TRUNCATE_EXISTING`) and the whole
+initramfs + writable-file surface is covered by the conformance suite
+(`conform:createfile_*`, `conform:writable_*`, `conform:readfile_*`,
+`conform:getfilesizeex_*`). `OPEN_EXISTING` still resolves only against the
+initramfs; reopen writable files with `OPEN_ALWAYS`. TASK-03 also fixed the
+double path normalization that made every writable create disposition fail
+with `STATUS_OBJECT_NAME_NOT_FOUND`, and the `NtQueryDirectoryFile` name
+truncation. The PR review iteration hardened the writable path further:
+create dispositions consult the initramfs namespace first and never shadow a
+read-only name, and writable handles enforce exactly the requested access
+(`readable`/`writable` reflect `GENERIC_READ`/`GENERIC_WRITE`; reading a
+write-only handle returns `STATUS_ACCESS_DENIED`). There is no Win32 wrapper
+for `NtQueryDirectoryFile` or the registry syscalls yet (compatibility matrix
+K5).
 
 ## Invariants and limits
 
 - The initramfs is strictly read-only; writable storage is per-process and
-  in-memory only. No `NtWriteFile` to disk exists (stdout/stderr only), no
-  file deletion, no explicit seek API. Reads advance the handle's sequential
-  offset, which `FilePositionInformation` reports.
+  in-memory only. `NtWriteFile` writes to the serial console (standard
+  handles) and to writable in-memory files; nothing is written to disk
+  (there is no disk), files cannot be deleted and there is no explicit seek
+  API. Reads advance the handle's sequential offset, which
+  `FilePositionInformation` reports.
 - No real disk driver, VFS layer, FAT/NTFS support or page cache.
-- Planned: persistent writable storage behind a block device (TASK-07), then
-  Win32 coverage for the existing in-memory capabilities (TASK-03).
+- Planned: persistent writable storage behind a block device (TASK-07);
+  Win32 wrappers for directory enumeration and the registry (follow-up, K5).

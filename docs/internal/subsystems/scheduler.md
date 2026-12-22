@@ -50,13 +50,26 @@
 ## User-mode wrappers
 
 `kernel32.dll` exports `CreateThread`, `ExitThread`, `WaitForSingleObject`,
-`SwitchToThread`, `CreateEventA/W`, `SetEvent`, `ResetEvent` through
-`ntdll.dll` stubs. `ResumeThread` is implemented and exercised by the QEMU
-test sample (`RESUME_THREAD_OK`). `WaitForMultipleObjects` and
-`CreateProcessA` are implemented but unverified: the current sample never
-observes `WAIT_OBJECT_0` (`WAIT_MULTI_OK` does not appear in the serial log)
-and never spawns a child process. `NtTerminateProcessEx` (SSN `0x18`) has no
-`ntdll.dll` stub yet, so user mode cannot reach it.
+`WaitForMultipleObjects`, `SwitchToThread`, `CreateEventA/W`, `SetEvent`,
+`ResetEvent` through `ntdll.dll` stubs. `ResumeThread` and the
+already-signaled `WaitForMultipleObjects` case are exercised by the QEMU test
+sample (`RESUME_THREAD_OK`, `WAIT_MULTI_OK`). TASK-03 fixed two defects in
+this area: the syscall epilogue returned the SSN instead of the NTSTATUS in
+`RAX` (every immediate result looked like a small positive "status"), and
+`kernel32` matched `STATUS_TIMEOUT` (success severity, `0x102`) only after
+the `>= 0` arm, so timed waits reported `WAIT_OBJECT_0`.
+
+Remaining known defects (compatibility matrix K1–K3, owned by TASK-06):
+
+- A thread that actually **blocks** in `NtWaitForMultipleObjects` is never
+  woken: `wake_handle` only matches `WaitObject.handle` (single-object
+  waits) and ignores the `handles` array.
+- `kernel32` passes wait timeouts as positive 100 ns values, which the
+  kernel interprets as absolute PIT ticks; Windows uses negative relative
+  values. `WaitForSingleObject(h, 0)` waits infinitely instead of polling.
+- `CreateProcessA` is dormant and never spawns a child; a child's
+  `ExitProcess` would end the whole run because per-process termination
+  (SSN `0x18`) has no `ntdll.dll` stub.
 
 ## Known limits
 

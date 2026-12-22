@@ -320,9 +320,15 @@ pub fn dispatch(frame: &mut SyscallFrame) {
 
     match outcome {
         Outcome::Status(status) => {
-            // Get mutable access to current process's state to write RAX.
+            // Windows x64 syscall contract: the NTSTATUS returns in RAX. The
+            // live frame is what the syscall entry stub pops into the user
+            // registers, so the status must be written there; mirroring it
+            // into the thread's saved frame keeps the value intact when a
+            // preemption right after this syscall schedules another thread
+            // (schedule() re-saves the live frame).
+            frame.rax = status as u32 as u64;
             let state = &mut processes[current_idx].state;
-            state.threads[state.current].frame.rax = status as u32 as u64;
+            state.threads[state.current].frame.rax = frame.rax;
             if preempt && crate::sched::has_other_ready(state) {
                 if let Some(root) =
                     crate::sched::schedule(&mut *processes, &mut current_idx, frame)

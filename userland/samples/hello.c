@@ -44,6 +44,11 @@ __declspec(dllimport) int __stdcall TlsFree(DWORD);
 __declspec(dllimport) int __stdcall TlsSetValue(DWORD, void *);
 __declspec(dllimport) void * __stdcall TlsGetValue(DWORD);
 
+/* TASK-03 conformance suite, implemented in conformance.c and linked into
+   the same image. Prints CONFORM_ALL_OK when every documented behavior
+   check passes, otherwise CONFORM_FAIL lines. */
+void run_conformance(void *stdout_handle);
+
 #define GENERIC_READ 0x80000000u
 #define FILE_SHARE_READ 1u
 #define OPEN_EXISTING 3u
@@ -193,13 +198,20 @@ void entry(void) {
     if (ev1 && ev2) {
         SetEvent(ev1);
         SetEvent(ev2);
+        /* Already-signaled handles: the kernel must return WAIT_OBJECT_0
+           without blocking. Blocking multi-object waits remain a known
+           defect owned by TASK-06 and are not exercised here. */
         DWORD wmo = WaitForMultipleObjects(2, ev_handles, TRUE, INFINITE);
         if (wmo == WAIT_OBJECT_0) {
             print(out, "WAIT_MULTI_OK\r\n");
+        } else {
+            print(out, "WAIT_MULTI_FAIL\r\n");
         }
         CloseHandle(ev1);
         CloseHandle(ev2);
     }
+
+    run_conformance(out);
 
     HANDLE in = GetStdHandle((DWORD)-10); /* STD_INPUT_HANDLE */
     print(out, "STDIN_READY\r\n");

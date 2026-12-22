@@ -245,7 +245,8 @@ pub unsafe extern "system" fn GetCommandLineW() {
     naked_asm!(
         // rax = gs:[0x60] (PEB)
         // rax = [rax + 0x20] (ProcessParameters)
-        // rax = [rax + 0x70] (CommandLine.Buffer)
+        // rax = [rax + 0x70] (CommandLine UNICODE_STRING header)
+        // rax = [rax + 0x78] (CommandLine.Buffer; UNICODE_STRING.Buffer = +0x08)
         "mov rax, qword ptr gs:[0x60]",
         "mov rax, qword ptr [rax + 0x20]",
         "mov rax, qword ptr [rax + 0x78]",
