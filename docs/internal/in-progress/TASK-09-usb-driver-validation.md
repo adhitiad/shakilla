@@ -14,6 +14,8 @@ Establish which USB controller and device classes are actually initialized and f
 - Record USB-specific lifecycle, DMA, interrupt and device-removal requirements as input to the broader driver model in TASK-15.
 - Add QEMU device scenarios for enumeration and transfer success/failure.
 - Keep camera/UVC support separate from keyboard/HID support.
+- Keep printer/scanner device paths separate from HID and camera/UVC: scanners (USB class-2, image capture) and printers (USB class-7) each need their own enumeration, transfer and failure-path tests, not a reuse of the HID or UVC paths.
+- Keep other USB device classes (game controllers, fingerprint/biometric readers, smart-card readers, YubiKey-class security tokens, and similar) separate from HID/UVC/printer/scanner classes; validate each class independently before marking it supported or listing it as planned.
 
 ## Checklist
 - [ ] Confirm PCI class/subclass matching and controller initialization.
@@ -22,6 +24,7 @@ Establish which USB controller and device classes are actually initialized and f
 - [ ] Test HID keyboard enumeration and input delivery in QEMU.
 - [ ] Test transfer cancellation, disconnect, stall, and controller error paths.
 - [ ] Verify UVC parsing independently; do not claim camera streaming without end-to-end frames.
+- [ ] Test scanner/imaging (class-2) and printer (class-7) transfer paths; document supported/unsupported classes or mark Unsupported.
 - [ ] Document supported controller/device matrix.
 - [ ] Add evidence logs and update architecture documentation.
 
