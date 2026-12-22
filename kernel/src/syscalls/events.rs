@@ -4,7 +4,7 @@
 //! `0x200` upward. `NtWaitForSingleObject` blocks a thread on an event handle;
 //! `NtSetEvent` wakes every thread waiting on that handle.
 
-use super::{handles as ht, user, Outcome, ProcessState};
+use super::{handles as ht, user, Outcome, Process, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use shakilla_abi::*;
 
@@ -27,10 +27,16 @@ pub fn create_event(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         Some(handle) => handle,
         None => return Outcome::Status(STATUS_NO_MEMORY),
     };
-    state.handles[handle - 0x200] = Some(ht::Handle::Event(ht::EventObject {
-        signaled: initial_state != 0,
-        manual_reset: manual_reset != 0,
-    }));
+    if !ht::set(
+        &mut state.handles,
+        handle,
+        ht::Handle::Event(ht::EventObject {
+            signaled: initial_state != 0,
+            manual_reset: manual_reset != 0,
+        }),
+    ) {
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
     match user::write_u64(&state.space, handle_ptr, handle as u64) {
         Ok(()) => Outcome::Status(STATUS_SUCCESS),
         Err(status) => {
@@ -57,15 +63,30 @@ fn with_event(
 }
 
 /// `NtSetEvent(HANDLE Event)` — signal the event and wake its waiters.
-pub fn set_event(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+pub fn set_event(processes: &mut [Process], current_idx: usize, frame: &SyscallFrame) -> Outcome {
     let handle = frame.r10 as usize;
-    let result = with_event(state, handle, |event| {
-        event.signaled = true;
-    });
-    if matches!(result, Outcome::Status(STATUS_SUCCESS)) {
-        crate::sched::wake_handle(state, handle);
+    let manual_reset = {
+        let state = &mut processes[current_idx].state;
+        match ht::get_mut(&mut state.handles, handle) {
+            Some(ht::Handle::Event(event)) => {
+                event.signaled = true;
+                event.manual_reset
+            }
+            _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+        }
+    };
+    crate::sched::wake::wake_waiters(processes);
+    // Documented deviation (TASK-03): the signal path consumes an auto-reset
+    // event even when no thread waits on it. Waiters woken above observed it
+    // signaled before this reset.
+    if !manual_reset {
+        if let Some(ht::Handle::Event(event)) =
+            ht::get_mut(&mut processes[current_idx].state.handles, handle)
+        {
+            event.signaled = false;
+        }
     }
-    result
+    Outcome::Status(STATUS_SUCCESS)
 }
 
 /// `NtResetEvent(HANDLE Event)` — clear the event state.

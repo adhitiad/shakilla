@@ -32,6 +32,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "TLS_OK",
     "WAIT_MULTI_OK",
     "CONFORM_ALL_OK",
+    "LIFECYCLE_OK",
     "CHILD_OK",
     "USER_EXIT_OK",
     "UVC_SELFTEST_OK",
@@ -52,6 +53,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "RESUME_THREAD_FAIL",
     "WAIT_MULTI_FAIL",
     "CHILD_SPAWN_FAIL",
+    "CHILD_FAIL",
     "CONFORM_FAIL",
 ];
 

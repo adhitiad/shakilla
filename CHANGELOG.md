@@ -17,6 +17,47 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   `writefile_writable_unmapped_buffer` → Win32 error 998), positive
   cross-page/unaligned buffer reads, and `valloc_unaligned_base`/
   `valloc_occupied_base` (errors 87/487) in the conformance suite.
+- TASK-06 process, thread and handle lifecycle:
+  - generation-tagged handle tables (`win/handles.rs`): a 16-bit slot
+    generation in the high bits makes closed and stale handles permanently
+    invalid and reused slots return a different value; close-during-wait wakes
+    same-process waiters with `STATUS_INVALID_HANDLE` (deviation D10; no object
+    reference counting, D11).
+  - stable PID/TID wait targets and system-wide `sched::wake::wake_waiters`
+    covering single- and multi-object waits, mixed event/thread/process sets
+    and parent-owned child handles (K1 generalized, K3 completed);
+    `NtWaitForMultipleObjects` accepts process handles.
+  - validated image-path contract for `NtCreateProcess`
+    (`syscalls/image.rs`: UTF-16, optional `\??\`/`\\?\` and drive prefixes,
+    `SHAKILLA/`, ASCII `.exe`, no traversal components, existing initramfs
+    entry); NULL selects `Apps/child.exe`.
+  - parent-owned child process and main-thread handles in `NtCreateProcess`,
+    suspended-child resume via `NtResumeThread`/`ResumeThread`, cross-process
+    termination via `NtTerminateProcessEx`/`TerminateProcess`, rollback of
+    address spaces and handles on creation failure.
+  - zombie process reclamation (`syscalls/reap.rs`, `memory/teardown.rs`):
+    exited non-current processes release their address space, stacks, TEBs,
+    modules, allocations and handles after the CR3 switch; the table entry is
+    dropped once no handle or blocked wait still names its PID.
+  - `conformance_proc.c` lifecycle checks (`LIFECYCLE_OK`, required marker):
+    handle generations/stale/reuse, image paths, spawn/terminate, suspended
+    resume, multi-object process waits, close-during-wait and 65
+    spawn/wait/close cycles. New documented deviations D10 and D11.
+  - Post-review hardening (committed with TASK-06): `win/handles.rs::decode`
+    rejects handle values with any bit 32..63 set as invalid aliases;
+    `syscalls/threads.rs` rolls back partial stack/TEB mappings on failure,
+    rejects TID overflow before mapping, allocates whole 1 MiB stack slots
+    (up to 16 MiB), writes the actual `pid` into the TEB and installs the
+    handle before user-visible writes with rollback; `memory/paging.rs` frees
+    an allocated frame when `map_page` fails and refuses to walk shared
+    supervisor/huge intermediate entries; `memory/teardown.rs::destroy_space`
+    frees all private `PAGE_USER` PML4 slots 0..511 (not just slot 0);
+    `syscalls/process.rs` counts blocked threads with a deadline as runnable
+    during termination; `sched/wake.rs` resolves missing process/thread
+    targets to `TargetState::Invalid`; `kernel32!CreateProcessA` rejects ANSI
+    paths longer than 259 chars with `ERROR_FILENAME_EXCED_RANGE` (206);
+    `child.c` verifies main PID >= 2, TID 1 and a worker TID 2 seeing the same
+    PID on a 2 MiB stack.
 - TASK-03 Windows-compatibility conformance suite:
   `userland/samples/conformance.h`, `conformance.c` and `conformance_fs.c`
   are linked into `Apps/hello.exe` and assert the documented success and
@@ -43,9 +84,8 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   `CREATE_SUSPENDED` thread creation and multi-handle waits.
 - Process creation: `NtCreateProcess` and `kernel32!CreateProcessA`; multiple
   processes with separate address spaces; `NtTerminateProcessEx` for
-  cross-process termination. Implemented but not yet covered by the automated
-  test suite (no sample spawns `Apps/child.exe`); see
-  `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
+  cross-process termination; process/thread lifecycle verified by the TASK-06
+  `conformance_proc.c` checks (`LIFECYCLE_OK`, `CHILD_OK`).
 - Vectored exception handling: `NtAddVectoredExceptionHandler`,
   `NtRemoveVectoredExceptionHandler`, `NtExceptionComplete`; VEH dispatch on
   user-mode exceptions via trampoline page.

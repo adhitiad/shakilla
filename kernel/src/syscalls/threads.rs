@@ -36,6 +36,9 @@ fn map_pages(space: &AddressSpace, base: u64, size: u64) -> Result<(), i32> {
             .map_new_page(base + offset, USER_RW_NOEXEC)
             .is_none()
         {
+            // Release pages mapped before the failure so a failed syscall
+            // leaves no partial stack/TEB region behind.
+            memory::unmap_and_free(space, base, offset);
             return Err(STATUS_NO_MEMORY);
         }
         offset += PAGE_SIZE;
@@ -77,7 +80,7 @@ fn write_teb(
 ///
 /// Shakilla's own simplified thread-creation syscall. `kernel32!CreateThread`
 /// wraps it with the real Win32 signature.
-pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -> Outcome {
     let handle_ptr = frame.r10;
     let stack_size = frame.rdx;
     let start = frame.r8;
@@ -122,6 +125,12 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     if size > MAX_STACK_SIZE {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
+    // Reject TID space exhaustion before making any mapping changes; using
+    // the last TID would leave `next_tid` unable to advance without aliasing.
+    let next_tid = match state.next_tid.checked_add(1) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
 
     let exit_trampoline = match crate::loader::find_export(
         &state.space,
@@ -144,8 +153,18 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
 
     let stack_index = state.next_stack_index;
     let teb_index = state.next_teb_index;
-    let stack_top = match stack_index
-        .saturating_add(1)
+    // Each created thread consumes whole 1 MiB stack slots from
+    // THREAD_STACK_BASE, so a stack larger than 1 MiB (up to 16 MiB) gets
+    // enough contiguous slots instead of colliding with the previous one.
+    let stack_slots = match size.checked_add(THREAD_STACK_SIZE - 1) {
+        Some(rounded) => rounded / THREAD_STACK_SIZE,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let stack_end_index = match stack_index.checked_add(stack_slots) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let stack_top = match stack_end_index
         .checked_mul(THREAD_STACK_SIZE)
         .and_then(|end| THREAD_STACK_BASE.checked_add(end))
     {
@@ -191,7 +210,7 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
         return Outcome::Status(status);
     }
     let tid = state.next_tid;
-    if let Err(status) = write_teb(&state.space, teb, 1, tid as u64, stack_base, stack_top) {
+    if let Err(status) = write_teb(&state.space, teb, pid as u64, tid as u64, stack_base, stack_top) {
         memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
         memory::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
@@ -205,6 +224,17 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
             return Outcome::Status(STATUS_NO_MEMORY);
         }
     };
+    // Install the handle before publishing output values; if any user write
+    // fails below, the slot object and generation bump are rolled back.
+    if !ht::set(
+        &mut state.handles,
+        handle,
+        ht::Handle::Thread { pid, tid },
+    ) {
+        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        memory::unmap_and_free(&state.space, stack_base, size);
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
 
     // SAFETY: `SyscallFrame` is a plain register snapshot; zero is a valid
     // starting context for every general-purpose register.
@@ -230,7 +260,6 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
             ThreadState::Ready
         },
     );
-    thread.handle = Some(handle);
     // Size the new thread's TLS vector to the slots allocated so far so
     // `NtTls` set/get/free behave on it like on the main thread instead of
     // failing with STATUS_INVALID_PARAMETER for every allocated slot.
@@ -255,13 +284,12 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
         return Outcome::Status(status);
     }
 
-    // Commit: the thread becomes visible to the scheduler.
-    state.next_tid = tid.saturating_add(1);
-    state.next_stack_index = stack_index.saturating_add(1);
+    // Commit: the thread becomes visible to the scheduler. The handle is
+    // already installed, and every fallible step above has completed.
+    state.next_tid = next_tid;
+    state.next_stack_index = stack_end_index;
     state.next_teb_index = teb_index.saturating_add(1);
-    let index = state.threads.len();
     state.threads.push(thread);
-    state.handles[handle - 0x200] = Some(ht::Handle::Thread(index));
 
     Outcome::Status(STATUS_SUCCESS)
 }
@@ -279,11 +307,11 @@ pub fn exit_thread(
 ) -> Outcome {
     let exit_code = frame.r10 as u32;
     let current = processes[current_idx].state.current;
-    processes[current_idx].state.threads[current].state = ThreadState::Exited;
-    processes[current_idx].state.threads[current].exit_code = exit_code;
-    processes[current_idx].state.threads[current].wait = None;
-    if let Some(handle) = processes[current_idx].state.threads[current].handle {
-        crate::sched::wake_handle(&mut processes[current_idx].state, handle);
+    {
+        let state = &mut processes[current_idx].state;
+        state.threads[current].state = ThreadState::Exited;
+        state.threads[current].exit_code = exit_code;
+        state.threads[current].wait = None;
     }
     let last_live = !processes[current_idx]
         .state
@@ -295,11 +323,14 @@ pub fn exit_thread(
             processes, current_idx, exit_code,
         );
     }
+    // Wake thread waiters (same process or a parent holding a cross-process
+    // thread handle for this TID).
+    crate::sched::wake::wake_waiters(processes);
     Outcome::Scheduled
 }
 
 /// `NtYieldExecution()` — give another ready thread a chance to run.
-pub fn yield_execution(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
+pub fn yield_execution(state: &mut ProcessState, _frame: &mut SyscallFrame) -> Outcome {
     if crate::sched::has_other_ready(state) {
         Outcome::Scheduled
     } else {
@@ -311,19 +342,39 @@ pub fn yield_execution(state: &mut ProcessState, frame: &mut SyscallFrame) -> Ou
 /// `CREATE_SUSPENDED`, moving it from `Suspended` to `Ready`. Returns the
 /// previous suspend count (Shakilla tracks only 0 or 1, so this is 0 when the
 /// thread was not suspended and 1 when it was).
-pub fn resume_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+///
+/// Thread handles carry `(pid, tid)`, so a parent can resume a suspended
+/// child's main thread through the handle it received from `NtCreateProcess`
+/// (TASK-06).
+pub fn resume_thread(
+    processes: &mut [Process],
+    current_idx: usize,
+    frame: &SyscallFrame,
+) -> Outcome {
     let handle = frame.r10 as usize;
-    let Some(ht::Handle::Thread(index)) = ht::get(&state.handles, handle) else {
+    let (pid, tid) = match ht::get(&processes[current_idx].state.handles, handle) {
+        Some(ht::Handle::Thread { pid, tid }) => (*pid, *tid),
+        _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+    };
+    let Some(target_idx) = super::find_process_index(processes, pid) else {
         return Outcome::Status(STATUS_INVALID_HANDLE);
     };
-    let previous = if state.threads[*index].state == ThreadState::Suspended {
+    let process = &mut processes[target_idx];
+    if process.has_exited() {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    }
+    let Some(thread) = process.state.threads.iter_mut().find(|t| t.id == tid) else {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    };
+    if thread.state == ThreadState::Exited {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    }
+    let previous = if thread.state == ThreadState::Suspended {
+        thread.state = ThreadState::Ready;
         1u32
     } else {
         0u32
     };
-    if state.threads[*index].state == ThreadState::Suspended {
-        state.threads[*index].state = ThreadState::Ready;
-    }
     Outcome::Status(previous as i32)
 }
 

@@ -19,21 +19,34 @@ pub enum ThreadState {
     Exited,
 }
 
+/// Object a blocked thread waits on. Process and thread targets use stable
+/// PIDs/TIDs instead of table indices so a wait survives process-table reaping
+/// and can observe a child process's thread (TASK-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitTarget {
+    /// Unused slot in the fixed-size target array.
+    None,
+    /// A process, signaled once all of its threads exited.
+    Process(u32),
+    /// A thread, signaled once that thread exited.
+    Thread { pid: u32, tid: u32 },
+    /// Event object in process `pid`'s handle table behind `handle` (the full
+    /// generation-tagged handle value, so a reused slot never aliases it).
+    Event { pid: u32, handle: usize },
+}
+
 /// What a blocked thread is waiting for.
 #[derive(Debug, Clone, Copy)]
 pub struct WaitObject {
-    /// Single handle the thread waits on (for NtWaitForSingleObject).
-    pub handle: Option<usize>,
-    /// Multiple handles the thread waits on (for NtWaitForMultipleObjects).
-    pub handles: Option<[usize; 64]>,
-    /// Number of valid entries in `handles`.
-    pub handle_count: usize,
-    /// True when waiting on `handles` requires all to be signaled.
+    /// Resolved wait targets. Entries past `target_count` are `None`.
+    pub targets: [WaitTarget; 64],
+    /// Handle values the targets were resolved from. `NtClose` uses them to
+    /// abandon a wait whose handle is closed (close-during-wait semantics).
+    pub sources: [usize; 64],
+    /// Number of valid entries in `targets`/`sources`.
+    pub target_count: usize,
+    /// True when waiting on every target requires all to be signaled.
     pub wait_all: bool,
-    /// Process index (into `PROCESSES`) when waiting on a process handle.
-    /// Process termination wakes these waiters system-wide
-    /// (`sched::wake_process`), which a per-process handle table cannot do.
-    pub process: Option<usize>,
     /// Absolute PIT tick deadline, if the wait is timed.
     pub deadline: Option<u64>,
     /// NTSTATUS written to the thread's frame when the wait ends.
@@ -42,8 +55,8 @@ pub struct WaitObject {
 
 /// One schedulable user thread.
 pub struct Thread {
-    /// Thread ID. Exported for diagnostics; not read within the kernel crate.
-    #[allow(dead_code)]
+    /// Thread ID, unique within its process. Wait targets and thread handles
+    /// refer to a thread by `(pid, id)`.
     pub id: u32,
     pub state: ThreadState,
     /// Saved user-mode register context (also the initial context for new threads).
@@ -56,8 +69,6 @@ pub struct Thread {
     #[allow(dead_code)]
     pub stack_top: u64,
     pub exit_code: u32,
-    /// Handle value associated with this thread, used by `WaitForSingleObject`.
-    pub handle: Option<usize>,
     pub wait: Option<WaitObject>,
     /// Tick when the thread last started running, used for preemption quanta.
     pub last_run: u64,
@@ -83,7 +94,6 @@ impl Thread {
             stack_base,
             stack_top,
             exit_code: 0,
-            handle: None,
             wait: None,
             last_run: 0,
             tls: Vec::new(),

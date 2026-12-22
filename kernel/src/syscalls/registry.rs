@@ -140,7 +140,9 @@ pub fn create_key(
         Some(handle) => handle,
         None => return Outcome::Status(STATUS_NO_MEMORY),
     };
-    state.handles[handle - 0x200] = Some(ht::Handle::Registry(index));
+    if !ht::set(&mut state.handles, handle, ht::Handle::Registry(index)) {
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
         // The caller never received the handle; release the table entry
         // (TASK-05 failure-path consistency). The registry entry stays: it

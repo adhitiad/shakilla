@@ -6,11 +6,11 @@
 | --- | --- | --- |
 | Boot | `main.rs`, `process.rs`, `qemu.rs` | Read `BootInfo`, initialize subsystems, load initramfs images, enter ring 3; `isa-debug-exit` helper |
 | Arch | `arch/gdt.rs`, `arch/idt.rs`, `arch/interrupts.rs`, `arch/syscall.rs`, `arch/pci.rs` | GDT/TSS, IDT stubs, 8259 PIC + PIT, MSR setup and syscall entry, PCI configuration access |
-| Memory | `memory/frame.rs`, `memory/heap.rs`, `memory/paging.rs` | Frame bitmap, kernel heap, 4-level page tables, address spaces |
+| Memory | `memory/frame.rs`, `memory/heap.rs`, `memory/paging.rs`, `memory/teardown.rs` | Frame bitmap, kernel heap, 4-level page tables, address spaces, address-space teardown |
 | Loader | `loader/pe.rs`, `loader/mod.rs`, `loader/map.rs`, `loader/reloc.rs`, `loader/imports.rs`, `loader/exports.rs`, `loader/tls.rs` | PE loading policy over `shakilla-pe`, mapping, relocations, imports, TLS-callback chaining |
-| Windows env | `win/environment.rs`, `win/handles.rs`, `win/mod.rs` | TEB/PEB, process parameters, handle table |
-| Scheduler | `sched/` | Thread objects, run queue, blocking/wakeup, context switch preparation, multi-process switching |
-| Syscalls | `syscalls/` (`io`, `files`, `memory`, `time`, `threads`, `tls`, `events`, `exceptions`, `process`, `processes`, `directory`, `registry`, `user`) | SSN dispatch, user-pointer validation, per-syscall handlers |
+| Windows env | `win/environment.rs`, `win/handles.rs`, `win/mod.rs` | TEB/PEB, process parameters, generation-tagged handle table |
+| Scheduler | `sched/` (`thread.rs`, `wake.rs`, `mod.rs`) | Thread objects, run queue, wait targets, system-wide wait evaluation/wakeup, context switch preparation, multi-process switching |
+| Syscalls | `syscalls/` (`io`, `files`, `memory`, `time`, `threads`, `tls`, `events`, `exceptions`, `process`, `processes`, `image`, `waits`, `reap`, `directory`, `registry`, `user`) | SSN dispatch, user-pointer validation, per-syscall handlers, image-path validation, zombie reclamation |
 | Drivers | `console.rs`, `input.rs`, `drivers/vga.rs`, `usb/` | COM1 serial output, PS/2 keyboard input, VGA text-mode preview, UHCI/UVC/HID enumeration and boot self-tests |
 | FS | `fs/initramfs.rs`, `fs/writable.rs`, `fs/mod.rs` | Parse embedded `SHAKFS01` archive; per-process writable in-memory filesystem |
 

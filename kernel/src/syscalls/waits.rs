@@ -1,11 +1,17 @@
 //! Wait syscalls: `NtWaitForSingleObject`, `NtWaitForMultipleObjects` and
 //! the shared timeout decoding. Split from `threads.rs` (500-line rule):
 //! this module owns the wait surface, `threads.rs` owns thread lifecycle.
+//!
+//! Handles are resolved to stable wait targets at block time (process PID,
+//! `(pid, tid)` thread, or an event in a specific process's handle table), so
+//! multi-object waits may mix events, threads and process handles, including
+//! child process/thread handles owned by the caller (TASK-06).
 
 use super::{handles as ht, user, Outcome, Process, ProcessState};
 use crate::arch::interrupts::TICKS;
 use crate::arch::syscall::SyscallFrame;
-use crate::sched::thread::{ThreadState, WaitObject};
+use crate::sched::thread::{WaitObject, WaitTarget};
+use crate::sched::wake::{self, TargetState, WaitResult};
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 use shakilla_abi::*;
@@ -37,12 +43,27 @@ fn wait_deadline(state: &ProcessState, timeout_ptr: u64) -> Result<Option<u64>, 
     }
 }
 
+/// Resolve a handle in the calling process's table into a stable wait target.
+/// Non-waitable handles (files, registry keys, standard handles) and stale or
+/// invalid values yield `None`.
+fn resolve_target(state: &ProcessState, current_pid: u32, handle: usize) -> Option<WaitTarget> {
+    match ht::get(&state.handles, handle)? {
+        ht::Handle::Thread { pid, tid } => Some(WaitTarget::Thread { pid: *pid, tid: *tid }),
+        ht::Handle::Process(pid) => Some(WaitTarget::Process(*pid)),
+        ht::Handle::Event(_) => Some(WaitTarget::Event {
+            pid: current_pid,
+            handle,
+        }),
+        _ => None,
+    }
+}
+
 /// `NtWaitForSingleObject(HANDLE, BOOLEAN Alertable, PLARGE_INTEGER Timeout)`
 ///
-/// Thread, event and process handles are waitable. Waiting on an exited
-/// thread, a signaled event, or a process whose threads have all exited
-/// returns immediately. A process wait blocks until that process terminates
-/// and is woken system-wide by `sched::wake_process` (K3).
+/// Thread, event and process handles are waitable. A signaled target returns
+/// immediately; an unsatisfied wait blocks the thread with a target resolved
+/// from the caller's handle table and is woken system-wide by
+/// `sched::wake::wake_waiters`.
 pub fn wait_for_single_object(
     processes: &mut Vec<Process>,
     current_idx: usize,
@@ -51,82 +72,60 @@ pub fn wait_for_single_object(
     let handle = frame.r10 as usize;
     let timeout_ptr = frame.r8;
 
-    // Immutable phase: decode the deadline and check whether the object is
-    // already satisfied. Process handles resolve across the whole table.
-    let (deadline, waited_process) = {
-        let state = &processes[current_idx].state;
-        let deadline = match wait_deadline(state, timeout_ptr) {
+    let (deadline, target) = {
+        let process = &processes[current_idx];
+        let deadline = match wait_deadline(&process.state, timeout_ptr) {
             Ok(value) => value,
             Err(status) => return Outcome::Status(status),
         };
-        let process_index = match ht::get(&state.handles, handle) {
-            Some(ht::Handle::Thread(index)) => {
-                if state.threads.get(*index).map(|t| t.state) == Some(ThreadState::Exited) {
-                    return Outcome::Status(STATUS_SUCCESS);
-                }
-                None
-            }
-            Some(ht::Handle::Event(event)) => {
-                if event.signaled {
-                    return Outcome::Status(STATUS_SUCCESS);
-                }
-                None
-            }
-            Some(ht::Handle::Process(index)) => {
-                let all_exited = processes
-                    .get(*index)
-                    .map(|p| p.state.threads.iter().all(|t| t.state == ThreadState::Exited))
-                    .unwrap_or(true);
-                if all_exited {
-                    return Outcome::Status(STATUS_SUCCESS);
-                }
-                Some(*index)
-            }
-            _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+        let Some(target) = resolve_target(&process.state, process.pid, handle) else {
+            return Outcome::Status(STATUS_INVALID_HANDLE);
         };
-        (deadline, process_index)
+        (deadline, target)
     };
+
+    match wake::target_state(processes, target) {
+        TargetState::Signaled => {
+            wake::consume_auto_reset(processes, target);
+            return Outcome::Status(STATUS_SUCCESS);
+        }
+        TargetState::Invalid => return Outcome::Status(STATUS_INVALID_HANDLE),
+        TargetState::NotSignaled => {}
+    }
 
     let resume_status = if deadline.is_some() {
         STATUS_TIMEOUT
     } else {
         STATUS_SUCCESS
     };
-    crate::sched::block(
-        &mut processes[current_idx].state,
-        WaitObject {
-            handle: Some(handle),
-            handles: None,
-            handle_count: 0,
-            wait_all: false,
-            process: waited_process,
-            deadline,
-            resume_status,
-        },
-    );
+    let mut wait = WaitObject {
+        targets: [WaitTarget::None; 64],
+        sources: [0; 64],
+        target_count: 1,
+        wait_all: false,
+        deadline,
+        resume_status,
+    };
+    wait.targets[0] = target;
+    wait.sources[0] = handle;
+    crate::sched::block(&mut processes[current_idx].state, wait);
     Outcome::Scheduled
 }
 
-/// Returns `true` when `handle` is already satisfied: an exited thread or a
-/// signaled event. Process handles are not multi-waitable (see
-/// `wait_for_multiple_objects`) and report `false` here.
-pub(crate) fn is_handle_signaled(state: &ProcessState, handle: usize) -> bool {
-    match ht::get(&state.handles, handle) {
-        Some(ht::Handle::Thread(index)) => {
-            state.threads[*index].state == ThreadState::Exited
-        }
-        Some(ht::Handle::Event(event)) => event.signaled,
-        _ => false,
-    }
-}
-
 /// `NtWaitForMultipleObjects(HANDLE *Handles, ULONG Count, BOOLEAN WaitAll,
-///                            ULONG Milliseconds)` — waits on multiple handles.
-/// If `WaitAll` is true, returns when all are signaled; otherwise returns when
-/// any one is signaled. The return value is WAIT_OBJECT_0 + index of the first
-/// satisfied handle (for WaitAll=FALSE) or WAIT_OBJECT_0 (for WaitAll=TRUE).
+///                            PLARGE_INTEGER Timeout)` — waits on multiple
+/// handles. If `WaitAll` is true, returns when all are signaled; otherwise
+/// returns when any one is signaled. The return value is `WAIT_OBJECT_0 +
+/// index` of the first satisfied handle (for WaitAll=FALSE) or `WAIT_OBJECT_0`
+/// (WaitAll). Timeout semantics follow the same K2 convention as
+/// `NtWaitForSingleObject`.
+///
+/// Every handle must be waitable (thread, event or process); an invalid,
+/// stale or non-waitable handle fails the call with `STATUS_INVALID_HANDLE`
+/// before the thread blocks.
 pub fn wait_for_multiple_objects(
-    state: &mut ProcessState,
+    processes: &mut Vec<Process>,
+    current_idx: usize,
     frame: &mut SyscallFrame,
 ) -> Outcome {
     let handles_ptr = frame.r10 as *const usize;
@@ -137,70 +136,70 @@ pub fn wait_for_multiple_objects(
     if count == 0 || count > 64 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    if let Err(status) = user::check_range(
-        &state.space,
-        handles_ptr as u64,
-        count * 8,
-        false,
-    ) {
-        return Outcome::Status(status);
-    }
 
     let mut handles: [usize; 64] = [0; 64];
-    for (i, slot) in handles.iter_mut().take(count).enumerate() {
-        *slot = unsafe {
-            match user::read_u64(&state.space, handles_ptr.add(i) as u64) {
+    let mut targets = [WaitTarget::None; 64];
+    let deadline;
+    {
+        let process = &processes[current_idx];
+        let state = &process.state;
+        if let Err(status) =
+            user::check_range(&state.space, handles_ptr as u64, count * 8, false)
+        {
+            return Outcome::Status(status);
+        }
+        for (i, slot) in handles.iter_mut().take(count).enumerate() {
+            let slot_va = (handles_ptr as u64)
+                .checked_add((i as u64).saturating_mul(8))
+                .unwrap_or(u64::MAX);
+            *slot = match user::read_u64(&state.space, slot_va) {
                 Ok(v) => v as usize,
                 Err(status) => return Outcome::Status(status),
+            };
+            match resolve_target(state, process.pid, *slot) {
+                Some(target) => targets[i] = target,
+                None => return Outcome::Status(STATUS_INVALID_HANDLE),
             }
+        }
+        // Validate the timeout pointer before evaluating immediate
+        // satisfaction so a bad pointer is never hidden by a signaled target.
+        deadline = match wait_deadline(state, timeout_ptr) {
+            Ok(value) => value,
+            Err(status) => return Outcome::Status(status),
         };
     }
 
-    // Process handles are not waitable here: a blocked multi-object waiter
-    // is only woken through this process's handle table, so a
-    // cross-process wait could never be released. Reject them explicitly
-    // instead of blocking forever (K3 scope; process waits in multi-object
-    // sets are a TASK-06 follow-up).
-    for h in handles.iter().take(count) {
-        if matches!(ht::get(&state.handles, *h), Some(ht::Handle::Process(_))) {
-            return Outcome::Status(STATUS_NOT_SUPPORTED);
-        }
-    }
-
-    // Check for immediate satisfaction.
-    if wait_all {
-        if handles.iter().take(count).all(|h| is_handle_signaled(state, *h)) {
-            return Outcome::Status(WAIT_OBJECT_0 as i32);
-        }
-    } else {
-        for (i, h) in handles.iter().take(count).enumerate() {
-            if is_handle_signaled(state, *h) {
-                return Outcome::Status((WAIT_OBJECT_0 as i32) + (i as i32));
-            }
-        }
-    }
-
-    let deadline = match wait_deadline(state, timeout_ptr) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
-    };
-
-    let resume_status = if deadline.is_some() {
-        STATUS_TIMEOUT
-    } else {
-        STATUS_SUCCESS
-    };
-    crate::sched::block(
-        state,
-        WaitObject {
-            handle: None,
-            handles: Some(handles),
-            handle_count: count,
-            wait_all,
-            process: None,
-            deadline,
-            resume_status,
+    let mut wait = WaitObject {
+        targets,
+        sources: handles,
+        target_count: count,
+        wait_all,
+        deadline,
+        resume_status: if deadline.is_some() {
+            STATUS_TIMEOUT
+        } else {
+            STATUS_SUCCESS
         },
-    );
+    };
+
+    match wake::evaluate(processes, &wait) {
+        WaitResult::Complete(status) => {
+            if wait_all {
+                for target in wait.targets.iter().take(count) {
+                    wake::consume_auto_reset(processes, *target);
+                }
+            } else {
+                let index = (status - WAIT_OBJECT_0 as i32) as usize;
+                if let Some(target) = wait.targets.get(index) {
+                    wake::consume_auto_reset(processes, *target);
+                }
+            }
+            return Outcome::Status(status);
+        }
+        WaitResult::Invalid => return Outcome::Status(STATUS_INVALID_HANDLE),
+        WaitResult::Pending => {}
+    }
+
+    crate::sched::block(&mut processes[current_idx].state, wait);
     Outcome::Scheduled
 }
