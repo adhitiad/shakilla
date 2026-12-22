@@ -21,6 +21,7 @@ pub mod threads;
 pub mod tls;
 pub mod time;
 pub mod user;
+pub mod waits;
 
 use crate::arch::syscall::SyscallFrame;
 use crate::fs::{Initramfs, writable::WritableFs};
@@ -202,8 +203,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
 
     let outcome = match frame.rax as u32 {
         SSN_NT_TERMINATE_PROCESS => {
-            let state = &mut processes[current_idx].state;
-            process::terminate_process(state, frame)
+            process::terminate_process(&mut processes, current_idx, frame)
         }
         SSN_NT_TERMINATE_PROCESS_EX => {
             processes::terminate_process_ex(&mut processes, current_idx, frame)
@@ -241,12 +241,10 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             threads::create_thread(state, frame)
         }
         SSN_NT_EXIT_THREAD => {
-            let state = &mut processes[current_idx].state;
-            threads::exit_thread(state, frame)
+            threads::exit_thread(&mut processes, current_idx, frame)
         }
         SSN_NT_WAIT_FOR_SINGLE_OBJECT => {
-            let state = &mut processes[current_idx].state;
-            threads::wait_for_single_object(state, frame)
+            waits::wait_for_single_object(&mut processes, current_idx, frame)
         }
         SSN_NT_YIELD_EXECUTION => {
             let state = &mut processes[current_idx].state;
@@ -282,7 +280,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         }
         SSN_NT_WAIT_FOR_MULTIPLE_OBJECTS => {
             let state = &mut processes[current_idx].state;
-            threads::wait_for_multiple_objects(state, frame)
+            waits::wait_for_multiple_objects(state, frame)
         }
         SSN_NT_ADD_VECTORED_EXCEPTION_HANDLER => {
             let state = &mut processes[current_idx].state;
@@ -357,13 +355,13 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         Outcome::Frame => {}
     }
 
-    // If terminate_process_ex switched processes (updated CURRENT_PROCESS_INDEX),
-    // write the new process's CR3 root.
-    let new_idx = *CURRENT_PROCESS_INDEX.lock();
-    if new_idx != current_idx {
-        let root = processes[new_idx].state.space.root;
-        unsafe {
-            crate::arch::write_cr3(root);
-        }
+    // schedule() selects the next running thread/process through the local
+    // index; persist it so the next syscall entry runs against the same
+    // process. Without this, a cross-process switch (K3) would leave the
+    // global index stale and the following syscall would operate on the
+    // wrong process state. The CR3 itself is written by the arms above when
+    // schedule() reports a process change (Some(root)).
+    if *CURRENT_PROCESS_INDEX.lock() != current_idx {
+        *CURRENT_PROCESS_INDEX.lock() = current_idx;
     }
 }

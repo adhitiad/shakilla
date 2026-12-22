@@ -75,4 +75,16 @@ Maps to `.agents/rules/09-license-audit.md` and
       (`LICENSE-MIT-LEGACY`) is asserted, and no published license is narrowed
       retroactively.
 
+## 7. Version and tag naming
+
+Maps to [versioning.md](versioning.md).
+
+- [ ] The version follows `vMAJOR.MINOR.PATCH[-PRERELEASE]`, where `MAJOR` is a
+      major release, `MINOR` a minor release, `PATCH` bug fixes / the starting
+      point, and `PRERELEASE` is `alpha`, `beta`, `rc` or none.
+- [ ] The git tag is `v<version>` (for example `v0.0.1-alpha`) and matches the
+      `CHANGELOG.md` heading and the crate `version` fields exactly.
+- [ ] No version or tag is reused, backdated, or applied retroactively to an
+      earlier release.
+
 - [ ] Version/tag created only after all boxes above are checked.

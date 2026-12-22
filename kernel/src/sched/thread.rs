@@ -30,6 +30,10 @@ pub struct WaitObject {
     pub handle_count: usize,
     /// True when waiting on `handles` requires all to be signaled.
     pub wait_all: bool,
+    /// Process index (into `PROCESSES`) when waiting on a process handle.
+    /// Process termination wakes these waiters system-wide
+    /// (`sched::wake_process`), which a per-process handle table cannot do.
+    pub process: Option<usize>,
     /// Absolute PIT tick deadline, if the wait is timed.
     pub deadline: Option<u64>,
     /// NTSTATUS written to the thread's frame when the wait ends.

@@ -96,6 +96,26 @@ static DWORD __stdcall conform_thread(void *parameter) {
     ExitThread(0);
 }
 
+/* K1 setters for the blocking multi-object wait checks. The events are
+   created and stored before the setter thread starts; both orderings
+   (setter first or waiter blocking first) resolve to the same result
+   because the events are manual-reset. */
+static HANDLE g_wmo_ev1;
+static HANDLE g_wmo_ev2;
+
+static DWORD __stdcall wmo_setter_both(void *parameter) {
+    (void)parameter;
+    SetEvent(g_wmo_ev1);
+    SetEvent(g_wmo_ev2);
+    ExitThread(0);
+}
+
+static DWORD __stdcall wmo_setter_second(void *parameter) {
+    (void)parameter;
+    SetEvent(g_wmo_ev2);
+    ExitThread(0);
+}
+
 /* Process pseudo-handles, standard-handle mapping and last-error state. */
 static void check_environment(void) {
     if (GetCurrentProcess() != (HANDLE)-1) fail("getcurrentprocess_pseudo");
@@ -249,8 +269,9 @@ static void check_threads(void) {
     Sleep(10);
 }
 
-/* Wait surfaces. Blocking multi-object waits and relative-timeout fidelity
-   are known defects owned by TASK-06 and are deliberately not asserted. */
+/* Wait surfaces. Timeout semantics follow the NT convention (K2): the
+   wrapper sends a negative relative value, zero polls, INFINITE waits
+   forever. Blocking multi-object waits are covered (K1). */
 static void check_waits(void) {
     /* Invalid handle: checked before blocking, so no hang is possible. */
     if (WaitForSingleObject(BAD_HANDLE, 0) != WAIT_FAILED) {
@@ -276,9 +297,8 @@ static void check_waits(void) {
         }
         CloseHandle(f);
     }
-    /* A finite timeout on an unsignaled event returns WAIT_TIMEOUT. The
-       kernel interprets the positive timeout value as an absolute PIT tick
-       (documented deviation); the returned value is timeout either way. */
+    /* A finite timeout on an unsignaled event returns WAIT_TIMEOUT after
+       the relative interval elapses (K2: relative, not absolute ticks). */
     HANDLE ev = CreateEventA(0, 1, 0, 0);
     if (ev == 0) {
         fail("wait_single_event_create");
@@ -287,7 +307,55 @@ static void check_waits(void) {
     if (WaitForSingleObject(ev, 1000) != WAIT_TIMEOUT) {
         fail("wait_single_timeout");
     }
+    /* Zero timeout polls (K2): unsignaled -> WAIT_TIMEOUT immediately,
+       signaled -> WAIT_OBJECT_0. */
+    if (WaitForSingleObject(ev, 0) != WAIT_TIMEOUT) {
+        fail("wait_single_poll_unsignaled");
+    }
+    SetEvent(ev);
+    if (WaitForSingleObject(ev, 0) != WAIT_OBJECT_0) {
+        fail("wait_single_poll_signaled");
+    }
     expect_true("wait_single_event_close", CloseHandle(ev));
+    /* K1: a blocking WaitAll multi-object wait wakes when the setter
+       signals both events; the resume value is WAIT_OBJECT_0. */
+    HANDLE mev1 = CreateEventA(0, 1, 0, 0);
+    HANDLE mev2 = CreateEventA(0, 1, 0, 0);
+    if (mev1 == 0 || mev2 == 0) {
+        fail("wmo_event_create");
+        if (mev1) CloseHandle(mev1);
+        if (mev2) CloseHandle(mev2);
+        return;
+    }
+    g_wmo_ev1 = mev1;
+    g_wmo_ev2 = mev2;
+    HANDLE wt = CreateThread(0, 0, wmo_setter_both, 0, 0, 0);
+    if (wt == 0) {
+        fail("wmo_setter_create");
+    } else {
+        HANDLE mhandles[2] = { mev1, mev2 };
+        if (WaitForMultipleObjects(2, mhandles, TRUE, INFINITE) != WAIT_OBJECT_0) {
+            fail("wmo_waitall_blocking");
+        }
+        CloseHandle(wt);
+    }
+    /* K1: a blocking WaitAny wait wakes with WAIT_OBJECT_0 + index of the
+       first signaled handle (mev2 is index 1). */
+    ResetEvent(mev1);
+    ResetEvent(mev2);
+    HANDLE wt2 = CreateThread(0, 0, wmo_setter_second, 0, 0, 0);
+    if (wt2 == 0) {
+        fail("wmo_setter2_create");
+    } else {
+        HANDLE mhandles2[2] = { mev1, mev2 };
+        DWORD r = WaitForMultipleObjects(2, mhandles2, FALSE, INFINITE);
+        if (r != WAIT_OBJECT_0 + 1) {
+            fail_err("wmo_waitany_blocking", r, WAIT_OBJECT_0 + 1);
+        }
+        CloseHandle(wt2);
+    }
+    CloseHandle(mev1);
+    CloseHandle(mev2);
     /* WaitForMultipleObjects with count 0: STATUS_INVALID_PARAMETER -> 87. */
     HANDLE dummy[1] = { (HANDLE)0x200 };
     if (WaitForMultipleObjects(0, dummy, TRUE, 0) != WAIT_FAILED) {
@@ -300,9 +368,9 @@ static void check_waits(void) {
 }
 
 /* Event object surface, including the observable effect of Set/Reset on
-   waits. The finite timeouts always resolve to WAIT_OBJECT_0 (signaled) or
-   WAIT_TIMEOUT (not signaled); the absolute-tick timeout deviation does not
-   change the returned value. */
+   waits. The finite timeouts resolve to WAIT_OBJECT_0 (signaled) or
+   WAIT_TIMEOUT (not signaled); with the K2 fix the timeout is a relative
+   interval, so the returned value is the same either way. */
 static void check_events(void) {
     /* Win32 BOOL semantics: any nonzero value is TRUE. CreateEventA with
        manual_reset=2 creates a manual-reset event that stays signaled
@@ -408,6 +476,7 @@ void run_conformance(HANDLE stdout_handle) {
     check_events();
     check_tls();
     check_clock_and_termination();
+    check_conformance_proc();
     if (g_failures == 0) {
         print("CONFORM_ALL_OK\r\n");
     }
