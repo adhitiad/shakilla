@@ -1,0 +1,31 @@
+# Shakilla Third-Party Notices
+
+This file lists the third-party software components bundled with or used by
+Shakilla and the license and copyright notices that govern them. The notices
+are reproduced from each component's own license metadata **without
+modification**. Shakilla does not relicense, trim or rewrite any third-party
+text. See `.agents/rules/09-license-audit.md`.
+
+Generated from `Cargo.lock` with `cargo about generate THIRD-PARTY-NOTICES.hbs
+-o THIRD-PARTY-NOTICES.md`. Regenerate this file whenever dependencies change;
+the release workflow regenerates it for every release bundle. Target-specific
+dependencies that Shakilla does not build for any of its targets are not
+bundled and therefore not listed.
+
+{{#each licenses}}
+
+---
+
+## {{name}}
+
+The following Shakilla components are licensed under this license:
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+License text (verbatim):
+
+{{text}}
+
+{{/each}}

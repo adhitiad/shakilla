@@ -155,8 +155,114 @@ static void check_writable_files(void) {
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 }
 
+/* TASK-05 boundary checks: ReadFile/WriteFile must reject invalid user
+   buffers with a controlled NTSTATUS (STATUS_ACCESS_VIOLATION -> 998) and
+   accept buffers that cross page boundaries or are unaligned. These also
+   regress the 32-bit stack-argument decoding fix: every expect_false below
+   only passes when the NTSTATUS actually reaches user mode and the decoded
+   length is the requested one. */
+static void check_user_buffer_boundaries(void) {
+    static const char expected[16] = {
+        'S', 'H', 'A', 'K', 'I', 'L', 'L', 'A',
+        '_',   'F', 'S', '_', 'O', 'K', '\r', '\n'
+    };
+    HANDLE f = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_READ,
+                           FILE_SHARE_READ, 0, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE) {
+        fail("boundary_sample_open");
+        return;
+    }
+    DWORD got = 0;
+
+    /* NULL and unmapped destination buffers: STATUS_ACCESS_VIOLATION. */
+    expect_false("readfile_null_buffer", ReadFile(f, 0, 4, &got, 0),
+                 ERR_NOACCESS);
+    expect_false("readfile_unmapped_buffer",
+                 ReadFile(f, (void *)0x1000, 4, &got, 0), ERR_NOACCESS);
+    /* A kernel-half address is rejected by the user-range limit
+       (check_range's USER_LIMIT test covers the canonical holes). */
+    expect_false("readfile_kernel_address",
+                 ReadFile(f, (void *)0xFFFF800000001000ull, 4, &got, 0),
+                 ERR_NOACCESS);
+
+    /* Read-only destination: the kernel writes the buffer, so a
+       PAGE_READONLY mapping is rejected (the writable user bit is
+       required). */
+    LPVOID ro = VirtualAlloc(0, 4096, 0x3000, 0x02);
+    if (ro == 0) {
+        fail("boundary_valloc_readonly");
+    } else {
+        expect_false("readfile_readonly_buffer", ReadFile(f, ro, 4, &got, 0),
+                     ERR_NOACCESS);
+        expect_true("boundary_readonly_release", VirtualFree(ro, 0, 0x8000));
+    }
+    CloseHandle(f);
+
+    /* A 16-byte buffer straddling a page boundary succeeds; the kernel
+       copies page by page through the direct map. */
+    unsigned char *two = (unsigned char *)VirtualAlloc(0, 8192, 0x3000, 0x04);
+    if (two == 0) {
+        fail("boundary_valloc_pages");
+        return;
+    }
+    f = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_READ,
+                    FILE_SHARE_READ, 0, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE) {
+        fail("boundary_sample_open_crosspage");
+        VirtualFree(two, 0, 0x8000);
+        return;
+    }
+    unsigned char *cross = two + 4090;
+    expect_true("readfile_crosspage_buffer", ReadFile(f, cross, 16, &got, 0));
+    if (got != 16) {
+        fail("readfile_crosspage_length");
+    }
+    for (int i = 0; i < 16; i++) {
+        if (cross[i] != expected[i]) {
+            fail("readfile_crosspage_content");
+            break;
+        }
+    }
+    CloseHandle(f);
+
+    /* An unaligned (odd) destination also succeeds: the kernel copy is
+       byte-wise and imposes no alignment. */
+    f = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_READ,
+                    FILE_SHARE_READ, 0, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE) {
+        fail("boundary_sample_open_unaligned");
+    } else {
+        expect_true("readfile_unaligned_buffer", ReadFile(f, two + 1, 16, &got, 0));
+        if (got != 16) {
+            fail("readfile_unaligned_length");
+        }
+        CloseHandle(f);
+    }
+    expect_true("boundary_pages_release", VirtualFree(two, 0, 0x8000));
+
+    /* WriteFile with an unmapped source buffer: console and writable file. */
+    DWORD n = 0;
+    expect_false("writefile_unmapped_buffer",
+                 WriteFile((HANDLE)0x101, (void *)0x1000, 4, &n, 0),
+                 ERR_NOACCESS);
+    HANDLE wf = CreateFileA("C:\\Shakilla\\Conformance\\boundary.txt",
+                            GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, 0);
+    if (wf == INVALID_HANDLE_VALUE) {
+        fail("boundary_writable_open");
+    } else {
+        expect_false("writefile_writable_unmapped_buffer",
+                     WriteFile(wf, (void *)0x1000, 4, &n, 0), ERR_NOACCESS);
+        expect_true("boundary_writable_close", CloseHandle(wf));
+    }
+}
+
 /* Suite entry point for the file surface (called by run_conformance). */
 void check_conformance_files(void) {
     check_initramfs_files();
     check_writable_files();
+    check_user_buffer_boundaries();
 }

@@ -237,6 +237,22 @@ must stay below `0x0000_8000_0000_0000`, and every covered page must be mapped
 with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 `STATUS_ACCESS_VIOLATION`; unknown SSNs return `STATUS_NOT_IMPLEMENTED`.
 
+Stack arguments declared 32-bit in the stub signature (`ULONG`/`DWORD`) are
+read through `stack_arg_u32`, which masks the slot to 32 bits: the x64
+convention leaves the upper half of a narrower argument undefined, and reading
+the full slot picks up stale stack garbage from earlier, deeper calls (a
+TASK-05 audit finding that made `NtWriteFile`/`NtReadFile` reject legitimate
+lengths). Pointer and `SIZE_T` arguments use the full 64-bit `stack_arg`.
+
+The NTSTATUS is delivered through the live `SyscallFrame` the entry stub pops
+into RAX; handlers that rewrite the frame themselves (the VEH context
+restoration) return `Outcome::Frame` so dispatch does not overwrite the
+restored user RAX.
+
+Per-process resource caps bound kernel heap growth from one misbehaving
+process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
+(`syscalls/processes.rs`); exhaustion returns `STATUS_NO_MEMORY`.
+
 ### Syscall table
 
 | SSN | Name | Arguments | Behavior |
@@ -249,27 +265,27 @@ with `PAGE_USER` (plus `PAGE_WRITABLE` when the kernel writes). Failures return
 | `0x05` | `NtFreeVirtualMemory` | `(ProcessHandle, BaseAddress*, RegionSize*, FreeType)` | `CURRENT_PROCESS` only. Supports `MEM_RELEASE` (`0x8000`) with `RegionSize == 0` for a previously recorded allocation: unmaps every page, frees the frames and returns success. `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`. |
 | `0x06` | `NtDelayExecution` | `(Alertable, DelayInterval*)` | Reads the signed 64-bit interval in 100 ns units. Negative = relative to now (rounded up to PIT ticks, at least one), positive = absolute tick count since boot, zero = return immediately. Waits with interrupts enabled around `HLT` until `TICKS` reaches the deadline. `Alertable` is ignored (no APC delivery). |
 | `0x07` | `NtQueryPerformanceCounter` | `(Counter*, Frequency*)` | Either pointer may be null. Writes `TICKS * 100_000` as the counter and `10_000_000` (10 MHz virtual frequency) as the frequency. Resolution is limited by the 100 Hz PIT to 10 ms ticks. |
-| `0x08` | `NtCreateThread` | `(ThreadHandle*, StackSize, StartAddress, Parameter, CreationFlags, ThreadId*)` | Shakilla's own simplified thread creation. Maps a 1 MiB user stack (or the requested page-aligned size, max 16 MiB) and a TEB, writes `ntdll!RtlUserThreadStart` as the thread return address, and queues the thread as Ready (or Suspended when `CREATE_SUSPENDED` is set). Other flags return `STATUS_NOT_SUPPORTED`. |
+| `0x08` | `NtCreateThread` | `(ThreadHandle*, StackSize, StartAddress, Parameter, CreationFlags, ThreadId*)` | Shakilla's own simplified thread creation. Maps a 1 MiB user stack (or the requested page-aligned size, max 16 MiB; the round-up is checked) and a TEB, writes `ntdll!RtlUserThreadStart` as the thread return address, and queues the thread as Ready (or Suspended when `CREATE_SUSPENDED` is set). Other flags return `STATUS_NOT_SUPPORTED`. A stack/TEB range overlapping an existing mapping returns `STATUS_CONFLICTING_ADDRESSES` instead of overwriting it; every failure path rolls back the mappings and the handle before returning. |
 | `0x09` | `NtExitThread` | `(ExitStatus)` | Marks the calling thread Exited, wakes threads waiting on its handle and schedules another thread. When no thread remains, the process run ends. |
 | `0x0A` | `NtWaitForSingleObject` | `(Handle, Alertable, Timeout*)` | Waits on thread handles (satisfied when Exited) and event handles (satisfied when signaled). `Timeout` is a `LARGE_INTEGER` in 100 ns units (negative relative, positive absolute, null/zero infinite; `kernel32` currently passes positive values — see the compatibility matrix deviation D2). Already-satisfied handles return immediately. All other handle types return `STATUS_INVALID_HANDLE`. |
 | `0x0B` | `NtCreateFile` | `(FileHandle*, DesiredAccess, ObjectAttributes, IoStatusBlock, AllocationSize*, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer*, EaLength)` | Windows paths under `C:\Shakilla\` map case-insensitively. `OPEN_EXISTING` + `GENERIC_READ` opens read-only initramfs files; `CREATE_NEW`/`CREATE_ALWAYS`/`OPEN_ALWAYS`/`TRUNCATE_EXISTING` + `GENERIC_WRITE` create/open files in the per-process writable in-memory filesystem (`OPEN_EXISTING` never resolves writable files). Write access requires `FILE_SHARE_READ`; missing read+write access returns `STATUS_ACCESS_DENIED`. |
 | `0x0C` | `NtQueryInformationFile` | `(Handle, IoStatusBlock*, Buffer*, Length, FileInformationClass)` | Supports `FileStandardInformation` (class 5) and `FilePositionInformation` (class 4) for initramfs and writable files. Other classes return `STATUS_INVALID_INFO_CLASS`. |
 | `0x0D` | `NtYieldExecution` | `()` | Gives another Ready thread the CPU; returns immediately when the current thread is the only runnable one. |
-| `0x0E` | `NtTls` | `(Operation, Slot, ValueOrOutPointer)` | Custom per-thread TLS slots. `TLS_ALLOC` grows the slot table for every thread and writes the new slot; `TLS_FREE`, `TLS_SET_VALUE` and `TLS_GET_VALUE` operate on the calling thread's values. `kernel32.dll` exposes the real `TlsAlloc`/`TlsFree`/`TlsSetValue`/`TlsGetValue` signatures. |
+| `0x0E` | `NtTls` | `(Operation, Slot, ValueOrOutPointer)` | Custom per-thread TLS slots, capped at 256 per process. `TLS_ALLOC` grows the slot table for every thread and writes the new slot; `TLS_FREE`, `TLS_SET_VALUE` and `TLS_GET_VALUE` operate on the calling thread's values. `kernel32.dll` exposes the real `TlsAlloc`/`TlsFree`/`TlsSetValue`/`TlsGetValue` signatures. |
 | `0x0F` | `NtCreateEvent` | `(EventHandle*, ManualReset, InitialState)` | Creates a process-local synchronization event. `kernel32.dll` exposes `CreateEventA`/`CreateEventW`. |
 | `0x10` | `NtSetEvent` | `(EventHandle)` | Signals the event and wakes every thread blocked on it; auto-reset events are consumed by the first waiter. |
 | `0x11` | `NtResetEvent` | `(EventHandle)` | Clears the event state. |
 | `0x12` | `NtResumeThread` | `(ThreadHandle)` | Moves a `Suspended` thread to `Ready`; returns the previous suspend count (`0` or `1`). Non-thread handles return `STATUS_INVALID_HANDLE`. Exercised by the test sample (`RESUME_THREAD_OK`). |
 | `0x13` | `NtWaitForMultipleObjects` | `(Handles*, Count, WaitAll, TimeoutPtr)` | Waits on 1..=64 thread/event handles; `WaitAll` waits for all, otherwise for any one. Returns `WAIT_OBJECT_0 + index` of the first satisfied handle (or `WAIT_OBJECT_0` when `WaitAll`); timeouts use PIT ticks. The already-signaled case is verified end-to-end (`WAIT_MULTI_OK`). Known defect: a thread that actually blocks is never woken (`wake_handle` only matches single-object waits); fix owned by TASK-06 — see the compatibility matrix (K1). |
-| `0x14` | `NtAddVectoredExceptionHandler` | `(First, Handler)` | Registers a vectored exception handler and returns the handler address as the handle value. Not exercised by the automated test suite. |
+| `0x14` | `NtAddVectoredExceptionHandler` | `(First, Handler)` | Registers a vectored exception handler; returns `STATUS_SUCCESS`. The handler must lie inside a loaded module image (`STATUS_INVALID_PARAMETER` otherwise), and a fault while an exception is already being dispatched is fatal instead of recursive. Not exercised by the automated test suite. |
 | `0x15` | `NtRemoveVectoredExceptionHandler` | `(Handler)` | Removes a previously registered vectored exception handler. Not exercised by the automated test suite. |
 | `0x16` | `NtExceptionComplete` | `(Disposition)` | Called by the VEH trampoline after a handler returns; `EXCEPTION_CONTINUE_EXECUTION` resumes the faulting instruction, `EXCEPTION_CONTINUE_SEARCH` tries the next handler. Not exercised by the automated test suite. |
-| `0x17` | `NtCreateProcess` | `(ProcessHandle*, ImagePath, Flags, ProcessId*, ThreadHandle*)` | Loads a PE from the initramfs into a new address space and creates its main thread in Ready or Suspended state; the MVP ignores `ImagePath` and always loads `Apps/child.exe`. Only `CREATE_SUSPENDED` is accepted. Not exercised by the current test sample. |
-| `0x18` | `NtTerminateProcessEx` | `(ProcessHandle, ExitStatus)` | Terminates a process by handle; terminating the current process switches to another runnable process. The kernel dispatches this SSN, but `ntdll.dll` exports no syscall stub for it, so it is unreachable from user mode. |
+| `0x17` | `NtCreateProcess` | `(ProcessHandle*, ImagePath, Flags, ProcessId*, ThreadHandle*)` | Loads a PE from the initramfs into a new address space and creates its main thread in Ready or Suspended state; the MVP ignores `ImagePath` and always loads `Apps/child.exe`. Only `CREATE_SUSPENDED` is accepted. Output pointers are validated before any kernel state changes; at most 64 processes exist, and a failed output write leaves the new process inert instead of running it orphaned. Not exercised by the current test sample. |
+| `0x18` | `NtTerminateProcessEx` | `(ProcessHandle, ExitStatus)` | Terminates a process by handle; the handle must resolve through the caller's own handle table. Terminating the current process switches to another runnable process. The kernel dispatches this SSN, but `ntdll.dll` exports no syscall stub for it, so it is unreachable from user mode. |
 | `0x19` | `NtQueryDirectoryFile` | `(FileHandle, ..., Buffer, Length, FileInformationClass, ...)` | Enumerates the files of the per-process writable in-memory filesystem; only `FileNamesInformation` (class 9) and writable file handles are supported. Not exercised by the automated test suite. |
-| `0x1A` | `NtCreateKey` | `(KeyHandle*, Access, ObjectAttributes, ...)` | Creates or opens a key in the per-process in-memory registry. Not exercised by the automated test suite. |
-| `0x1B` | `NtSetValueKey` | `(KeyHandle, ValueName, ..., Data, DataLength)` | Writes a UTF-16 value into an in-memory registry key. Not exercised by the automated test suite. |
-| `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ...)` | Reads a value back from an in-memory registry key. Not exercised by the automated test suite. |
+| `0x1A` | `NtCreateKey` | `(KeyHandle*, Access, ObjectAttributes, ...)` | Creates or opens a key in the per-process in-memory registry; the handle is the only output (the contract has no IOSB) and the `UNICODE_STRING` buffer is range-validated before reading. Not exercised by the automated test suite. |
+| `0x1B` | `NtSetValueKey` | `(KeyHandle, ValueName, ..., Data, DataLength)` | Writes a UTF-16 value into an in-memory registry key; name and data buffers are range-validated and the contract has no IOSB. Not exercised by the automated test suite. |
+| `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ResultLength*)` | Reads a value back from an in-memory registry key; the byte count is written to the `PULONG ResultLength` argument. Not exercised by the automated test suite. |
 
 The registry syscalls share one flat, per-process store: case-insensitive
 normalized UTF-16 paths mapping to UTF-16 values, bounded to 1024 keys and 256

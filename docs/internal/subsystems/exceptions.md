@@ -25,9 +25,14 @@
 
 | SSN | Name | Notes |
 | --- | --- | --- |
-| `0x14` | `NtAddVectoredExceptionHandler` | Registers a VEH handler; returns handler address as handle value. |
-| `0x15` | `NtRemoveVectoredExceptionHandler` | Removes a previously registered VEH handler. |
-| `0x16` | `NtExceptionComplete` | Called by VEH trampoline; reports handler disposition. |
+| `0x14` | `NtAddVectoredExceptionHandler` | Registers a VEH handler; returns `STATUS_SUCCESS`. The handler address must lie inside a loaded module image (`STATUS_INVALID_PARAMETER` otherwise) — the dispatcher loads it into RIP, so arbitrary addresses are refused (TASK-05). |
+| `0x15` | `NtRemoveVectoredExceptionHandler` | Removes a previously registered VEH handler; identifies it by address argument (no handle value exists). |
+| `0x16` | `NtExceptionComplete` | Called by VEH trampoline; reports handler disposition. `CONTINUE_EXECUTION`/`CONTINUE_SEARCH` return `Outcome::Frame` so dispatch does not overwrite the restored user RAX. |
+
+A fault raised while an exception is already being dispatched (for example a
+VEH handler touching a bad address) is treated as fatal instead of recursing —
+the dispatch path has a re-entrancy guard (`exception_context` already set →
+fatal), preventing a livelock (TASK-05).
 
 ## Trampoline
 

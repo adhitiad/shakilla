@@ -29,12 +29,15 @@ fn protection_flags(protect: u32) -> Option<u64> {
     Some(flags)
 }
 
-fn unmap_and_free(space: &crate::memory::paging::AddressSpace, base: u64, size: u64) {
+/// Unmap `[base, base + size)` and release the frames. Used for rollback
+/// when a syscall fails after mapping part of a region.
+pub(crate) fn unmap_and_free(space: &crate::memory::paging::AddressSpace, base: u64, size: u64) {
     let mut offset = 0u64;
     while offset < size {
         if let Some(pa) = space.unmap_page(base + offset) {
-            // SAFETY: The page was mapped by a previous allocation in this
-            // address space and is now unreachable from any virtual address.
+            // SAFETY: The page was mapped earlier in this address space by
+            // the failing syscall's own allocation path and is now
+            // unreachable from any virtual address.
             unsafe {
                 frame::free_frame(pa);
             }
@@ -57,12 +60,12 @@ pub fn allocate_virtual_memory(state: &mut ProcessState, frame: &SyscallFrame) -
     }
     let base_ptr = frame.rdx;
     let size_ptr = frame.r9;
-    let allocation_type = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let allocation_type = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let protect = match user::stack_arg(&state.space, frame, 6) {
-        Ok(value) => value as u32,
+    let protect = match user::stack_arg_u32(&state.space, frame, 6) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
     if allocation_type & (MEM_RESERVE | MEM_COMMIT) != (MEM_RESERVE | MEM_COMMIT)

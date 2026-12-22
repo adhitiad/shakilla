@@ -31,8 +31,8 @@ pub fn query_directory_file(
     let handle = frame.r10 as usize;
     let buffer_ptr = frame.r8;
     let length = frame.r9 as usize;
-    let class = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let class = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 
@@ -80,31 +80,35 @@ pub fn query_directory_file(
         }
 
         // next_entry_offset
-        if let Err(_) = state.space.write_u32(
-            buffer_ptr + offset as u64,
-            next_offset,
-        ) {
+        if state
+            .space
+            .write_u32(buffer_ptr + offset as u64, next_offset)
+            .is_err()
+        {
             return Outcome::Status(STATUS_ACCESS_VIOLATION);
         }
         // file_index
-        if let Err(_) = state.space.write_u32(
-            buffer_ptr + offset as u64 + 4,
-            i as u32,
-        ) {
+        if state
+            .space
+            .write_u32(buffer_ptr + offset as u64 + 4, i as u32)
+            .is_err()
+        {
             return Outcome::Status(STATUS_ACCESS_VIOLATION);
         }
         // file_name_length
-        if let Err(_) = state.space.write_u32(
-            buffer_ptr + offset as u64 + 8,
-            (name_units.len() * 2) as u32,
-        ) {
+        if state
+            .space
+            .write_u32(buffer_ptr + offset as u64 + 8, (name_units.len() * 2) as u32)
+            .is_err()
+        {
             return Outcome::Status(STATUS_ACCESS_VIOLATION);
         }
         // file_name
         for (j, unit) in name_units.iter().enumerate() {
-            if let Err(_) = state
+            if state
                 .space
                 .write_u16(buffer_ptr + offset as u64 + 12 + j as u64 * 2, *unit)
+                .is_err()
             {
                 return Outcome::Status(STATUS_ACCESS_VIOLATION);
             }

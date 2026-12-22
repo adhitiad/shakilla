@@ -13,6 +13,8 @@ file per topic so each rule file stays short and easy to load.
 | [06-language-and-docs.md](06-language-and-docs.md) | Language policy and documentation sync |
 | [07-temp-directory.md](07-temp-directory.md) | Temporary files go under `E:\opencode\tmp` |
 | [08-pr-merge-gate.md](08-pr-merge-gate.md) | Five-stage PR merge gate with required evidence |
+| [09-license-audit.md](09-license-audit.md) | Dependency license audit, copyleft ban, CLA gate, third-party notices |
+| [10-license-retroactivity.md](10-license-retroactivity.md) | No retroactive license changes on published code |
 
 Precedence: a direct instruction from the user overrides these rules for the current
 task; everything else in this folder still applies.

@@ -74,6 +74,11 @@ Remaining known defects (compatibility matrix K1–K3, owned by TASK-06):
 ## Known limits
 
 - No priority scheduling, no CPU affinity.
+- `block()` schedules via `schedule_inner`, and dispatch then calls
+  `schedule()` again for the handler's `Outcome::Scheduled` — a redundant
+  double scheduling. It is harmless today (the loaded thread is briefly
+  marked Ready and reloaded, or another Ready thread runs first) but should
+  be cleaned up when wait-lifecycle work lands (TASK-06, TASK-05 audit).
 - Per-thread FPU/SSE and TLS callbacks are not fully covered; TLS slots use
   the custom `NtTls` syscall (`0x0E`).
 - The PIT tick checks only run at syscall boundaries, so pure user compute

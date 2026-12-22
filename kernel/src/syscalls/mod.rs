@@ -137,6 +137,9 @@ pub enum Outcome {
     /// The handler already scheduled another thread; `frame.rax` must not be
     /// overwritten because it belongs to the next thread.
     Scheduled,
+    /// The handler already wrote the live `SyscallFrame` (for example the VEH
+    /// context restoration); dispatch must not touch `frame.rax`.
+    Frame,
 }
 
 /// All processes in the system.
@@ -348,6 +351,10 @@ pub fn dispatch(frame: &mut SyscallFrame) {
                 }
             }
         }
+        // The handler already wrote the live frame (VEH context restoration);
+        // `frame.rax` holds the restored user RAX and must not be replaced by
+        // a status value.
+        Outcome::Frame => {}
     }
 
     // If terminate_process_ex switched processes (updated CURRENT_PROCESS_INDEX),

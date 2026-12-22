@@ -7,6 +7,11 @@ use super::{user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use shakilla_abi::*;
 
+/// Maximum number of TLS slots one process can allocate. Every slot grows
+/// the TLS vector of every existing thread, so the cap bounds kernel heap
+/// growth from a single misbehaving process (TASK-05 resource limit).
+const MAX_TLS_SLOTS: usize = 256;
+
 /// `NtTls(Operation, Slot, ValueOrOutPointer)`
 pub fn tls(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     let operation = frame.r10 as u32;
@@ -15,6 +20,9 @@ pub fn tls(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
 
     match operation {
         TLS_ALLOC => {
+            if state.tls_slots >= MAX_TLS_SLOTS {
+                return Outcome::Status(STATUS_NO_MEMORY);
+            }
             if let Err(status) = user::check_range(&state.space, argument, 8, true) {
                 return Outcome::Status(status);
             }

@@ -47,10 +47,20 @@ pub enum Handle {
     Registry(usize),
 }
 
-/// Grow the handle table and return the new handle value.
-pub fn allocate(table: &mut Vec<Option<Handle>>) -> usize {
+/// Maximum number of kernel-created handles per process. Every
+/// `NtCreateFile`/`NtCreateEvent`/`NtCreateKey`/`NtCreateThread`/
+/// `NtCreateProcess` call consumes one entry, so the cap bounds kernel heap
+/// growth from a single misbehaving process (TASK-05 resource limit).
+pub const MAX_HANDLES: usize = 16 * 1024;
+
+/// Grow the handle table and return the new handle value, or `None` when
+/// the table is full.
+pub fn allocate(table: &mut Vec<Option<Handle>>) -> Option<usize> {
+    if table.len() >= MAX_HANDLES {
+        return None;
+    }
     table.push(None);
-    0x200 + table.len() - 1
+    Some(0x200 + table.len() - 1)
 }
 
 /// Remove the object behind `value`, returning it when present.

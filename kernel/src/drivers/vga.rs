@@ -9,7 +9,7 @@
 //!   CRT controller index port: 0x3D4, data port: 0x3D5
 //!   Cursor registers: index 0x0A (start), 0x0B (end), 0x0E/0x0F (position)
 
-use crate::arch::{inb, outb};
+use crate::arch::outb;
 use crate::memory::frame::phys_offset;
 use core::ptr::{read_volatile, write_volatile};
 use spin::Mutex;

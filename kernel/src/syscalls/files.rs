@@ -68,12 +68,12 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     let desired_access = frame.rdx as u32;
     let object_attributes = frame.r8;
     let iosb_ptr = frame.r9;
-    let share_access = match user::stack_arg(&state.space, frame, 7) {
-        Ok(value) => value as u32,
+    let share_access = match user::stack_arg_u32(&state.space, frame, 7) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
-    let disposition = match user::stack_arg(&state.space, frame, 8) {
-        Ok(value) => value as u32,
+    let disposition = match user::stack_arg_u32(&state.space, frame, 8) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 
@@ -154,7 +154,10 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             // reject every create disposition.
             match state.writable_fs.create_or_open(&path, disposition) {
                 Ok((index, created)) => {
-                    let handle = ht::allocate(&mut state.handles);
+                    let handle = match ht::allocate(&mut state.handles) {
+                        Some(handle) => handle,
+                        None => return Outcome::Status(STATUS_NO_MEMORY),
+                    };
                     state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
                         backing: ht::FileBacking::Memory(index),
                         offset: 0,
@@ -165,6 +168,11 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                         writable: write_access,
                     }));
                     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                        // The caller never received the handle; release the
+                        // table entry so the failure leaves no orphan object
+                        // (TASK-05 failure-path consistency). The writable
+                        // file itself stays: it is bounded and reopenable.
+                        ht::remove(&mut state.handles, handle);
                         return Outcome::Status(status);
                     }
                     let mut iosb = [0u8; 16];
@@ -178,7 +186,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 Err(status) => return Outcome::Status(status),
             }
         }
-        OPEN_EXISTING | 1 => false, // fall through to initramfs check below
+        OPEN_EXISTING => false, // fall through to initramfs check below
         _ => return Outcome::Status(STATUS_NOT_SUPPORTED),
     };
 
@@ -191,7 +199,10 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             return Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND);
         };
 
-        let handle = ht::allocate(&mut state.handles);
+        let handle = match ht::allocate(&mut state.handles) {
+            Some(handle) => handle,
+            None => return Outcome::Status(STATUS_NO_MEMORY),
+        };
         state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
             backing: ht::FileBacking::Initramfs(file),
             offset: 0,
@@ -199,6 +210,9 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             writable: false,
         }));
         if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+            // The caller never received the handle; release the table entry
+            // (TASK-05 failure-path consistency).
+            ht::remove(&mut state.handles, handle);
             return Outcome::Status(status);
         }
         let mut iosb = [0u8; 16];
@@ -221,8 +235,8 @@ pub fn query_information_file(state: &mut ProcessState, frame: &SyscallFrame) ->
     let iosb_ptr = frame.rdx;
     let buffer_ptr = frame.r8;
     let length = frame.r9 as usize;
-    let class = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value as u32,
+    let class = match user::stack_arg_u32(&state.space, frame, 5) {
+        Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
 

@@ -4,11 +4,11 @@
 //! `Apps/child.exe` for now) into a new address space and creates its main
 //! thread. `NtTerminateProcessEx` terminates a process by handle.
 
-use super::{CURRENT_PROCESS_INDEX, NEXT_PID, Outcome, PROCESSES, Process, ProcessState};
+use super::{CURRENT_PROCESS_INDEX, NEXT_PID, Outcome, Process, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
-use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use crate::memory::paging::{AddressSpace, ADDR_MASK};
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
 use crate::syscalls::user;
@@ -16,6 +16,12 @@ use crate::syscalls::handles as ht;
 use crate::win::environment;
 use shakilla_abi::*;
 use alloc::vec::Vec;
+
+/// Maximum number of processes in the system table. Each entry carries a
+/// full address space, handle table and an initramfs clone, so the cap
+/// bounds kernel heap growth from a single misbehaving process (TASK-05
+/// resource limit).
+const MAX_PROCESSES: usize = 64;
 
 // ---------------------------------------------------------------------------
 // NtCreateProcess
@@ -40,6 +46,21 @@ pub fn create_process(
     // Current process index (used to borrow its address space for user I/O).
     let current_idx = *CURRENT_PROCESS_INDEX.lock();
 
+    // TASK-05: validate every output pointer before any kernel state
+    // changes, so a bad caller buffer fails before a process is created.
+    if let Err(status) =
+        user::check_range(&processes[current_idx].state.space, handle_ptr, 8, true)
+    {
+        return Outcome::Status(status);
+    }
+    if let Err(status) = user::check_range(
+        &processes[current_idx].state.space,
+        pid_ptr as u64,
+        4,
+        true,
+    ) {
+        return Outcome::Status(status);
+    }
     let thread_handle_ptr = match user::stack_arg(
         &processes[current_idx].state.space,
         frame,
@@ -48,9 +69,23 @@ pub fn create_process(
         Ok(v) => v,
         Err(status) => return Outcome::Status(status),
     };
+    if thread_handle_ptr != 0 {
+        if let Err(status) = user::check_range(
+            &processes[current_idx].state.space,
+            thread_handle_ptr,
+            8,
+            true,
+        ) {
+            return Outcome::Status(status);
+        }
+    }
 
     if creation_flags & !CREATE_PROCESS_SUSPENDED != 0 {
         return Outcome::Status(STATUS_NOT_SUPPORTED);
+    }
+
+    if processes.len() >= MAX_PROCESSES {
+        return Outcome::Status(STATUS_NO_MEMORY);
     }
 
     // Read initramfs image (drop the immutable borrow before mutable access).
@@ -99,16 +134,16 @@ pub fn create_process(
     let pid = {
         let mut next = NEXT_PID.lock();
         let p = *next;
-        *next += 1;
+        *next = next.saturating_add(1);
         p
     };
 
     // Allocate process handle in the current process's table.
-    let process_handle_value = {
-        let p = &mut processes[current_idx];
-        p.state.handles.push(None);
-        0x200 + p.state.handles.len() - 1
-    };
+    let process_handle_value =
+        match ht::allocate(&mut processes[current_idx].state.handles) {
+            Some(handle) => handle,
+            None => return Outcome::Status(STATUS_NO_MEMORY),
+        };
     processes[current_idx].state.handles[process_handle_value - 0x200] =
         Some(ht::Handle::Process(processes.len()));
 
@@ -135,7 +170,10 @@ pub fn create_process(
 
     // Allocate thread handle in new process's table.
     let mut new_handles: Vec<Option<ht::Handle>> = Vec::new();
-    let new_thread_handle = ht::allocate(&mut new_handles);
+    let new_thread_handle = match ht::allocate(&mut new_handles) {
+        Some(handle) => handle,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
 
     let mut main_thread = Thread::new(
         1,
@@ -179,25 +217,47 @@ pub fn create_process(
     };
     processes.push(new_process);
 
-    // Write outputs to caller's user memory.
+    // Write outputs to caller's user memory. The pointers were validated up
+    // front; a failure here can only happen under a concurrent mapping
+    // change. The new process is then made inert (its threads never run) and
+    // the caller's handle entry removed; the process object stays in the
+    // table until process cleanup lands (TASK-06).
     let cur_space = &processes[current_idx].state.space;
     if let Err(status) =
         user::write_u64(cur_space, handle_ptr, process_handle_value as u64)
     {
+        abandon_new_process(processes, current_idx, process_handle_value);
         return Outcome::Status(status);
     }
     if let Err(status) = user::write_u32(cur_space, pid_ptr as u64, pid) {
+        abandon_new_process(processes, current_idx, process_handle_value);
         return Outcome::Status(status);
     }
     if thread_handle_ptr != 0 {
         if let Err(status) =
             user::write_u64(cur_space, thread_handle_ptr, new_thread_handle as u64)
         {
+            abandon_new_process(processes, current_idx, process_handle_value);
             return Outcome::Status(status);
         }
     }
 
     Outcome::Status(STATUS_SUCCESS)
+}
+
+/// Make a freshly created process inert after a failed output write: its
+/// threads can never run again and the caller's handle entry is removed.
+/// The process object remains in the table (cleanup is TASK-06).
+fn abandon_new_process(
+    processes: &mut Vec<Process>,
+    current_idx: usize,
+    process_handle: usize,
+) {
+    let new_idx = processes.len() - 1;
+    for thread in &mut processes[new_idx].state.threads {
+        thread.state = ThreadState::Exited;
+    }
+    ht::remove(&mut processes[current_idx].state.handles, process_handle);
 }
 
 // ---------------------------------------------------------------------------
@@ -213,9 +273,19 @@ pub fn terminate_process_ex(
     let process_handle = frame.r10 as usize;
     let exit_status = frame.rdx as u32;
 
-    let target_idx = processes
-        .iter()
-        .position(|p| p.handle == process_handle);
+    // TASK-05: the target must be named through the caller's own handle
+    // table. Scanning all processes by handle value would let any `0x200+`
+    // value terminate any process.
+    let target_idx = {
+        let current = &processes[current_idx];
+        match ht::get(&current.state.handles, process_handle) {
+            Some(ht::Handle::Process(index)) => processes
+                .get(*index)
+                .filter(|p| p.handle == process_handle)
+                .map(|_| *index),
+            _ => None,
+        }
+    };
     let Some(target_idx) = target_idx else {
         return Outcome::Status(STATUS_INVALID_HANDLE);
     };
@@ -243,8 +313,8 @@ pub fn terminate_process_ex(
                 Outcome::Scheduled
             }
             None => {
-                crate::syscalls::process::exit_process(exit_status);
-                Outcome::Scheduled
+                // No other runnable process: this diverges (ends the run).
+                crate::syscalls::process::exit_process(exit_status)
             }
         }
     } else {

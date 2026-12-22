@@ -1,6 +1,7 @@
 [package]
 name = "shakilla-pe"
 version = "0.1.0"
+license = "MIT"
 edition = "2021"
 description = "Bounds-checked PE32/PE32+ header parser for no_std kernels"
 
