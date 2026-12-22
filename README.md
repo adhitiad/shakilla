@@ -95,6 +95,28 @@ Only a small subset of Windows is implemented so far. See
 surface and [docs/internal/roadmap.md](docs/internal/roadmap.md) for what is
 planned; nothing on the roadmap should be assumed to work yet.
 
+## Task Structure & Roadmap
+
+Shakilla's engineering backlog is tracked under `docs/internal/in-progress/`
+with **48 planning tasks** plus **6 WinRust sub-tasks** (TASK-22a through
+TASK-22f). Major capability clusters:
+
+| Cluster | Tasks | Focus |
+|---------|-------|-------|
+| Kernel Foundation | TASK-01 through TASK-17 | Boot, memory, scheduler, driver model |
+| Windows UI/UX | TASK-23 through TASK-39 | Desktop, shell, graphics, apps |
+| Linux Compatibility | TASK-40 through TASK-46 | Package repos, users, services, shell |
+| Default Apps | TASK-22 plus TASK-22a-22f | WinRust, RSCode, Craft apps, security |
+| Security Tools | TASK-48 | Hydra, Nmap, Nikto, Sqlmap (authorized testing only) |
+
+Default applications are registered in the [Application Compatibility
+Workload Register](docs/internal/application-compatibility-workloads.md) and
+are all **optional during OS installation** and **uninstallable after
+installation**. Current candidates include WinRust (shell), RSCode (code
+editor), ArtCraft Launcher, ArtCraft Crafting Suite (Word Craft, Grid Craft,
+PDF Craft, Deck Craft). Auto-update can be enabled or disabled by the user
+through System Preferences.
+
 ## Layout
 
 | Path | Purpose |

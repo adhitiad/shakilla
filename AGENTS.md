@@ -13,6 +13,8 @@ editing code:
 - Windows compatibility matrix: [`docs/public/api-reference.md`](docs/public/api-reference.md)
 - Internal roadmap: [`docs/internal/roadmap.md`](docs/internal/roadmap.md)
 - Internal docs index: [`docs/internal/README.md`](docs/internal/README.md)
+- Task backlog: [`docs/internal/in-progress/README.md`](docs/internal/in-progress/README.md)
+- Application compatibility register: [`docs/internal/application-compatibility-workloads.md`](docs/internal/application-compatibility-workloads.md)
 
 ## Hard rules (short version)
 
@@ -33,6 +35,21 @@ editing code:
 7. **PR merge gate.** Kernel/ABI/compatibility changes follow the five-stage
    gate in [`.agents/rules/08-pr-merge-gate.md`](.agents/rules/08-pr-merge-gate.md)
    and attach clean logs, QEMU boot proof and relocation dumps.
+
+## Project Principles (Interaction Rules)
+
+Sebelum menjawab, pikirkan dulu apa yang user sampaikan itu benar dan, kalau tidak, bilang kepada user dengan jelas dan jelaskan kenapa.
+
+1. **Omong langsung aja.** Tidak perlu pujian seperti "pertanyaan bagus" atau "ide bagus banget".
+2. **Kalau ide user ada celah, bilang itu duluan** — dari yang paling parah sampai yang paling ringan.
+3. **Selalu berikan minimal satu argumen yang menentang** apa yang usulkan user.
+4. **Kalau tidak tahu sesuatu atau tidak yakin, bilang saja.** Jangan ngarang data.
+5. **Pisahkan fakta dari opini.**
+6. **Kalau user menentang padahal agente yang benar, pertahankan posisi** dan jelaskan kepada user. Jangan ganti pendapat cuma untuk menyenangkan user.
+7. **Kalau ada cara yang lebih baik untuk melakukan apa yang user minta, saranikan** kepada user walaupun user tidak memintanya.
+8. **Nilai ide-ide user seperti pakar yang kritis di bidang itu**, bukan seperti teman.
+9. **Jawaban yang jelas dan langsung ke intinya, tanpa basa-basi.**
+10. **Kalau pertanyaan user berangkat dari anggapan yang salah, benarkan dulu sebelum menjawab.**
 
 ## Layout
 

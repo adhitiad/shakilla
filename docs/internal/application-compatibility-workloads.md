@@ -69,4 +69,5 @@ No third-party row above is marked Loaded, Executed, or Conformance-tested. This
 - [TASK-04 — PE Loader Hardening](in-progress/TASK-04-pe-loader-hardening.md)
 - [TASK-12 — Project Status and Evidence Dashboard](in-progress/TASK-12-project-status-and-evidence-dashboard.md)
 - [TASK-22 — Default Apps](in-progress/TASK-22-default-apps.md)
+- [TASK-32 — WinRust & RSCode Integration](in-progress/TASK-32-winrust-rscode-integration.md)
 - [External Reference Review](audit/2026-12-21-external-reference-review.md)

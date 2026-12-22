@@ -49,6 +49,30 @@ environment actually verified.
 23. TASK-21: introduce an adaptive performance manager that selects safe, deterministic subsystem policies from telemetry and rolls back regressions. Gated on TASK-23.
 24. TASK-24: define and build the security and identity foundation — secure/measured boot, kernel hardening beyond the PE/syscall boundary, address-space randomization and credential/identity management — without claiming general Windows security parity.
 25. TASK-25: close the documented-but-undone Windows compatibility surface with no existing task: mutexes/semaphores, userland timers, time/date/calendar, IPC (pipes, mailslots, memory-mapped files), the persistent Windows registry, and explicit decisions on fibers/APCs and the app-layer print/scan and audio/speech surfaces.
+26. TASK-26: implement an interactive shell and terminal emulator — command-line interface with history, completion, basic commands and pipes. Gated on TASK-23, TASK-25 and writable filesystem (TASK-28).
+27. TASK-27: implement a desktop environment — windowing, icons, taskbar, file manager, wallpaper and basic theming. Gated on TASK-23 and TASK-26.
+28. TASK-28: implement a writable filesystem layer — persistent storage with read, write, create, delete and rename operations. Gated on TASK-07 and TASK-12.
+29. TASK-29: implement a modern graphics driver layer — software rendering reference, VESA/VGA driver, and planned hardware drivers (VirtIO-GPU). Gated on TASK-19, TASK-23 and TASK-15.
+30. TASK-30: implement a package manager and application lifecycle — package format, install/uninstall, version management and basic security verification. Gated on TASK-23, TASK-26, TASK-28 and writable filesystem.
+31. TASK-31: implement an application installer/uninstaller — standalone PE executables for install/remove with proper shortcuts and registry integration. Gated on TASK-28, TASK-30 and writable filesystem.
+32. TASK-32: integrate WinRust (Rust IDE) and RSCode (TypeScript/JS editor) into Shakilla — package installation, desktop integration, and verified execution evidence. Gated on TASK-23, TASK-26, TASK-27, TASK-28, TASK-29, TASK-30, TASK-31.
+33. TASK-33: implement system preferences and control panel — centralized UI for system-wide configuration, user preferences, and appearance settings. Gated on TASK-27, TASK-28, TASK-31.
+34. TASK-34: implement networking and connectivity UI — network status display, Wi-Fi selection, Bluetooth pairing, and connection management. Gated on TASK-15, TASK-23, TASK-27, TASK-28.
+35. TASK-35: implement productivity features and accessibility UI — hotkeys, notifications, screen zoom, keyboard accessibility, and clipboard history. Gated on TASK-23, TASK-26, TASK-27, TASK-08.
+36. TASK-36: implement development tools integration — terminal with tabs, Git GUI, debugger integration, build system UI, and language server protocol support. Gated on TASK-26, TASK-27, TASK-30, TASK-32.
+37. TASK-37: implement hardware integration UI enhancement — device status display, driver manager, hardware monitor, and firmware update interface. Gated on TASK-15, TASK-23, TASK-27, TASK-33.
+38. TASK-38: implement memory compression UI — memory usage visualization, compression statistics, and user configuration. Gated on TASK-17, TASK-23, TASK-28, TASK-33.
+39. TASK-39: implement hardware monitoring and control UI — real-time CPU/GPU/fan monitoring with user controls for fan curves and performance modes. Gated on TASK-15, TASK-23, TASK-27, TASK-33.
+40. TASK-40: implement package repository system — centralized package indexes, GPG verification, and secure package delivery. Gated on TASK-30, TASK-34, TASK-38.
+41. TASK-41: implement user/group management UI — user account creation, password management, group membership, sudo privileges. Gated on TASK-24, TASK-28, TASK-33.
+42. TASK-42: implement process manager and service control UI — real-time process viewer with resource usage and service enable/disable. Gated on TASK-06, TASK-08, TASK-39, TASK-33.
+43. TASK-43: implement logging and monitoring dashboard — unified system logs, performance metrics, hardware health, and security events. Gated on TASK-17, TASK-23, TASK-39, TASK-38.
+44. TASK-44: implement hardware detection and listing UI — comprehensive hardware inventory, PCI/USB device listing, and driver status. Gated on TASK-15, TASK-23, TASK-39, TASK-37.
+45. TASK-45: implement service unit management — declarative service definitions, dependency management, and startup orchestration. Gated on TASK-06, TASK-42, TASK-33.
+46. TASK-46: implement shell ecosystem enhancement — bash-compatible builtins, command history, tab completion, and scripting support. Gated on TASK-26, TASK-23, TASK-08.
+47. TASK-47: implement killa terminal (default terminal) — modern terminal emulator with full Unix commands (rm, cls, ls, etc.), integrated with bash, git, ps, cmd. Gated on TASK-26, TASK-46, TASK-08, TASK-23.
+48. TASK-48: implement security testing tools installation — hydra, nmap, nikto, sqlmap for authorized penetration testing. Gated on TASK-30, TASK-34, TASK-46.
+49. TASK-49: implement desktop-ready boot optimization — boot from power-on to usable desktop in 3-6 seconds (faster than Windows 15-30s and Linux 5-10s). Gated on TASK-23, TASK-27, TASK-28, TASK-29.
 
 The ordering is deliberate: memory invariants precede VM expansion; process/thread
 lifecycle precedes SMP scheduling; driver validation feeds the general driver
@@ -84,4 +108,4 @@ compatibility contract, filesystem and process foundations.
 
 ## Status and evidence
 
-See [active task checklists](in-progress/README.md), [internal audits](audit/README.md), and the [application compatibility workload register](application-compatibility-workloads.md). Task completion requires the acceptance criteria and evidence described in each task. All TASK-17 through TASK-25 entries are planning scope and remain Not started until implementation and verification are complete.
+See [active task checklists](in-progress/README.md), [internal audits](audit/README.md), and the [application compatibility workload register](application-compatibility-workloads.md). Task completion requires the acceptance criteria and evidence described in each task. All TASK-17 through TASK-49 entries are planning scope and remain Not started until implementation and verification are complete.

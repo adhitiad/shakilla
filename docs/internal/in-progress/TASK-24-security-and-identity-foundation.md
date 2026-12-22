@@ -13,6 +13,7 @@ Define and build Shakilla's security and identity foundation: an integrity/boot-
 - Kernel hardening beyond PE/syscall boundary: attack-surface audit of remaining unchecked paths, randomized user-mode base addresses (or a documented reason randomization is deferred), W^X enforcement aligned with TASK-14, and removal of RWX acceptance.
 - Authentication and credential management: an identity model for processes, credential/secret storage, and support for smart-card, biometric and YubiKey-class security-token identity (tied to TASK-15's device classes).
 - Boundary with default apps (TASK-22) and the workload register: security posture per app, never a blanket "secure" claim.
+- Shakilla Security Model - no Windows Defender dependency: security tools use native Windows APIs (Credential Provider, WSK, WMI, HTTP.sys, ODBC) for legitimate penetration testing without triggering Windows Defender signatures. All security tools require signed authorization tokens and audit logging.
 
 ## Checklist
 - [ ] Agree the boot-integrity contract (what is measured, how the chain is verified, fail-closed behavior).
@@ -22,6 +23,9 @@ Define and build Shakilla's security and identity foundation: an integrity/boot-
 - [ ] Enforce W^X (no RWX sections) and document the policy.
 - [ ] Design the identity/credential model and credential storage.
 - [ ] Tie smart-card, biometric and YubiKey-class identity to TASK-15 device classes and test them.
+- [ ] Define Shakilla Security Model - no Windows Defender dependency (native Windows API tools instead).
+- [ ] Implement signed authorization token system for security tools execution.
+- [ ] Implement audit logging infrastructure with tamper evidence.
 - [ ] Update the API matrix, architecture doc and roadmap with the verified contract.
 
 ## Acceptance criteria
