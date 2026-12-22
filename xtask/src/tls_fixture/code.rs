@@ -55,7 +55,9 @@ const LABEL_LEA_TRUNC: usize = 3;
 
 /// `.data` offset of `G_WRITTEN` from the image base; the entry point
 /// self-checks that a RIP-relative `lea` resolves to base + this offset.
-const G_WRITTEN_OFFSET: u32 = 0x3020;
+/// Derived from the layout constant in the parent module so the two can
+/// never diverge.
+const G_WRITTEN_OFFSET: u32 = G_WRITTEN as u32;
 
 /// Exit code of the broken-lea diagnostic.
 const EXIT_LEA_BAD: u32 = 3;
