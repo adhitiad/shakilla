@@ -24,7 +24,7 @@ environment actually verified.
 4. TASK-05: audit syscall/user-memory boundaries.
 5. TASK-04: harden PE parsing and loading.
 6. TASK-10: validate memory-management invariants.
-7. TASK-06: define process, thread, and handle lifecycle semantics.
+7. TASK-06: process, thread, and handle lifecycle semantics (implemented and verified; awaiting PR review and merge).
 
 ## Next — capability contracts and subsystem validation
 

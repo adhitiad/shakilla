@@ -12,11 +12,13 @@ pub mod directory;
 pub mod events;
 pub mod exceptions;
 pub mod files;
+pub mod image;
 pub mod io;
 pub mod memory;
 pub mod process;
 pub mod processes;
 pub mod registry;
+pub mod reap;
 pub mod threads;
 pub mod tls;
 pub mod time;
@@ -28,8 +30,7 @@ use crate::fs::{Initramfs, writable::WritableFs};
 use crate::syscalls::registry::Registry;
 use crate::loader::LoadedModule;
 use crate::memory::paging::AddressSpace;
-use crate::sched::thread::Thread;
-use crate::win::handles::Handle;
+use crate::sched::thread::{Thread, ThreadState};
 
 pub use crate::win::handles;
 use alloc::vec::Vec;
@@ -81,11 +82,7 @@ pub struct ProcessState {
     pub threads: Vec<Thread>,
     pub current: usize,
     pub next_tid: u32,
-    pub handles: Vec<Option<Handle>>,
-    /// Next handle value to allocate. Tracked for completeness; not read
-    /// within the kernel crate (handles are allocated via `ht::allocate`).
-    #[allow(dead_code)]
-    pub next_handle: usize,
+    pub handles: Vec<handles::HandleSlot>,
     pub next_teb_index: u64,
     pub next_stack_index: u64,
     pub tls_slots: usize,
@@ -121,14 +118,35 @@ impl ProcessState {
     }
 }
 
-/// One process: a handle, PID, and its full state.
+/// One process: PID, exit state, and its full state.
 pub struct Process {
-    /// Kernel handle value for this process (from `0x200` upward).
-    pub handle: usize,
-    /// Process ID.
+    /// Process ID. Stable identity used by process and thread handles; the
+    /// table entry may move when earlier zombies are reaped.
     pub pid: u32,
+    /// Exit status recorded by the termination path.
+    pub exit_code: u32,
+    /// True once the address space and per-process objects were released.
+    pub resources_released: bool,
     /// Full process state (address space, threads, handles, ...).
     pub state: ProcessState,
+}
+
+impl Process {
+    /// True when every thread has exited (the process is a zombie until its
+    /// last handle and wait reference drops).
+    pub fn has_exited(&self) -> bool {
+        !self.state.threads.is_empty()
+            && self
+                .state
+                .threads
+                .iter()
+                .all(|t| t.state == ThreadState::Exited)
+    }
+}
+
+/// Look up a process index by its stable PID.
+pub fn find_process_index(processes: &[Process], pid: u32) -> Option<usize> {
+    processes.iter().position(|p| p.pid == pid)
 }
 
 /// Outcome of one syscall handler.
@@ -237,8 +255,9 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             time::query_performance_counter(state, frame)
         }
         SSN_NT_CREATE_THREAD => {
+            let pid = processes[current_idx].pid;
             let state = &mut processes[current_idx].state;
-            threads::create_thread(state, frame)
+            threads::create_thread(state, frame, pid)
         }
         SSN_NT_EXIT_THREAD => {
             threads::exit_thread(&mut processes, current_idx, frame)
@@ -267,20 +286,17 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             events::create_event(state, frame)
         }
         SSN_NT_SET_EVENT => {
-            let state = &mut processes[current_idx].state;
-            events::set_event(state, frame)
+            events::set_event(&mut processes, current_idx, frame)
         }
         SSN_NT_RESET_EVENT => {
             let state = &mut processes[current_idx].state;
             events::reset_event(state, frame)
         }
         SSN_NT_RESUME_THREAD => {
-            let state = &mut processes[current_idx].state;
-            threads::resume_thread(state, frame)
+            threads::resume_thread(&mut processes, current_idx, frame)
         }
         SSN_NT_WAIT_FOR_MULTIPLE_OBJECTS => {
-            let state = &mut processes[current_idx].state;
-            waits::wait_for_multiple_objects(state, frame)
+            waits::wait_for_multiple_objects(&mut processes, current_idx, frame)
         }
         SSN_NT_ADD_VECTORED_EXCEPTION_HANDLER => {
             let state = &mut processes[current_idx].state;
@@ -295,7 +311,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             exceptions::exception_complete(state, frame)
         }
         SSN_NT_CREATE_PROCESS => {
-            processes::create_process(&mut processes, frame)
+            processes::create_process(&mut processes, current_idx, frame)
         }
         SSN_NT_QUERY_DIRECTORY_FILE => {
             let state = &mut processes[current_idx].state;
@@ -355,13 +371,16 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         Outcome::Frame => {}
     }
 
+    // Release exited processes and drop unreferenced zombies. This runs after
+    // the scheduler wrote the next CR3, so an exited process's address space
+    // is never torn down while it is still loaded (TASK-06).
+    crate::syscalls::reap::finish_syscall(&mut processes, &mut current_idx);
+
     // schedule() selects the next running thread/process through the local
     // index; persist it so the next syscall entry runs against the same
     // process. Without this, a cross-process switch (K3) would leave the
     // global index stale and the following syscall would operate on the
     // wrong process state. The CR3 itself is written by the arms above when
     // schedule() reports a process change (Some(root)).
-    if *CURRENT_PROCESS_INDEX.lock() != current_idx {
-        *CURRENT_PROCESS_INDEX.lock() = current_idx;
-    }
+    *CURRENT_PROCESS_INDEX.lock() = current_idx;
 }

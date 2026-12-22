@@ -275,14 +275,33 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
 }
 
 /// `NtClose(Handle)` — closes table handles; standard handles are accepted.
+///
+/// Close-during-wait semantics (TASK-06): any thread of this process blocked
+/// on a wait whose target came from this handle is woken with
+/// `STATUS_INVALID_HANDLE` before the object is removed. A wait therefore
+/// never outlives the handle it was created from (no permanently blocked
+/// waiter, no dangling wait target).
 pub fn close_handle(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     let handle = frame.r10 as usize;
     if is_std_handle(handle as u64) {
         return Outcome::Status(STATUS_SUCCESS);
     }
-    if ht::remove(&mut state.handles, handle).is_some() {
-        Outcome::Status(STATUS_SUCCESS)
-    } else {
-        Outcome::Status(STATUS_INVALID_HANDLE)
+    if ht::remove(&mut state.handles, handle).is_none() {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
     }
+    for thread in &mut state.threads {
+        if thread.state != crate::sched::thread::ThreadState::Blocked {
+            continue;
+        }
+        let Some(wait) = thread.wait.as_ref() else {
+            continue;
+        };
+        let count = wait.target_count.min(64);
+        if wait.sources.iter().take(count).any(|source| *source == handle) {
+            thread.state = crate::sched::thread::ThreadState::Ready;
+            thread.wait = None;
+            thread.frame.rax = STATUS_INVALID_HANDLE as u32 as u64;
+        }
+    }
+    Outcome::Status(STATUS_SUCCESS)
 }

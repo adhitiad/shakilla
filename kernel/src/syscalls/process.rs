@@ -38,9 +38,10 @@ pub fn terminate_process(
     terminate_current_process(processes, current_idx, exit_status)
 }
 
-/// Terminate the current process: mark every thread Exited, wake the
-/// system-wide process-handle waiters, then switch to another runnable
-/// process or end the run with `status`. Shared by `NtTerminateProcess`,
+/// Terminate the current process: mark every thread Exited, record the exit
+/// status, wake every waiter (system-wide, including multi-object waits that
+/// include this process's handle), then switch to another runnable process or
+/// end the run with `status`. Shared by `NtTerminateProcess`,
 /// `NtTerminateProcessEx` (current target) and last-thread `NtExitThread`.
 pub fn terminate_current_process(
     processes: &mut Vec<Process>,
@@ -48,13 +49,14 @@ pub fn terminate_current_process(
     status: u32,
 ) -> Outcome {
     {
-        let state = &mut processes[current_idx].state;
-        for thread in &mut state.threads {
+        let process = &mut processes[current_idx];
+        process.exit_code = status;
+        for thread in &mut process.state.threads {
             thread.state = ThreadState::Exited;
             thread.wait = None;
         }
     }
-    crate::sched::wake_process(processes, current_idx);
+    crate::sched::wake::wake_waiters(processes);
     let other_ready = processes
         .iter()
         .enumerate()

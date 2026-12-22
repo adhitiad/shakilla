@@ -6,7 +6,7 @@
 use super::{user, Outcome, ProcessState};
 use crate::arch::interrupts::TICKS;
 use crate::arch::syscall::SyscallFrame;
-use crate::sched::thread::WaitObject;
+use crate::sched::thread::{WaitObject, WaitTarget};
 use core::sync::atomic::Ordering;
 use shakilla_abi::*;
 
@@ -72,11 +72,10 @@ pub fn delay_execution(state: &mut ProcessState, frame: &mut SyscallFrame) -> Ou
     crate::sched::block(
         state,
         WaitObject {
-            handle: None,
-            handles: None,
-            handle_count: 0,
+            targets: [WaitTarget::None; 64],
+            sources: [0; 64],
+            target_count: 0,
             wait_all: false,
-            process: None,
             deadline: Some(deadline),
             resume_status: STATUS_SUCCESS,
         },

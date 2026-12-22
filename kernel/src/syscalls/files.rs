@@ -158,15 +158,21 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                         Some(handle) => handle,
                         None => return Outcome::Status(STATUS_NO_MEMORY),
                     };
-                    state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
-                        backing: ht::FileBacking::Memory(index),
-                        offset: 0,
-                        // The handle honors exactly the requested access:
-                        // a write-only handle cannot be read (reads return
-                        // STATUS_ACCESS_DENIED from NtReadFile).
-                        readable: read_access,
-                        writable: write_access,
-                    }));
+                    if !ht::set(
+                        &mut state.handles,
+                        handle,
+                        ht::Handle::File(ht::FileObject {
+                            backing: ht::FileBacking::Memory(index),
+                            offset: 0,
+                            // The handle honors exactly the requested access:
+                            // a write-only handle cannot be read (reads return
+                            // STATUS_ACCESS_DENIED from NtReadFile).
+                            readable: read_access,
+                            writable: write_access,
+                        }),
+                    ) {
+                        return Outcome::Status(STATUS_NO_MEMORY);
+                    }
                     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
                         // The caller never received the handle; release the
                         // table entry so the failure leaves no orphan object
@@ -203,12 +209,18 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             Some(handle) => handle,
             None => return Outcome::Status(STATUS_NO_MEMORY),
         };
-        state.handles[handle - 0x200] = Some(ht::Handle::File(ht::FileObject {
-            backing: ht::FileBacking::Initramfs(file),
-            offset: 0,
-            readable: true,
-            writable: false,
-        }));
+        if !ht::set(
+            &mut state.handles,
+            handle,
+            ht::Handle::File(ht::FileObject {
+                backing: ht::FileBacking::Initramfs(file),
+                offset: 0,
+                readable: true,
+                writable: false,
+            }),
+        ) {
+            return Outcome::Status(STATUS_NO_MEMORY);
+        }
         if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
             // The caller never received the handle; release the table entry
             // (TASK-05 failure-path consistency).

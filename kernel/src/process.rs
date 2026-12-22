@@ -9,7 +9,7 @@ use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WR
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
 use crate::syscalls::{
-    exceptions::EXCEPTION_TRAMPOLINE_ADDR, handles as ht, install_first, Process, ProcessState,
+    exceptions::EXCEPTION_TRAMPOLINE_ADDR, install_first, Process, ProcessState,
 };
 use crate::win::environment;
 use alloc::{vec, vec::Vec};
@@ -142,11 +142,6 @@ pub fn start() -> ! {
     ).unwrap_or_else(|e| fatal(e));
     let entry_rsp = main_frame.user_rsp;
 
-    let mut handles: Vec<Option<ht::Handle>> = Vec::new();
-    let main_handle = match ht::allocate(&mut handles) {
-        Some(handle) => handle,
-        None => fatal("handle table full at boot"),
-    };
     let mut main_thread = Thread::new(
         TID as u32,
         main_frame,
@@ -155,8 +150,7 @@ pub fn start() -> ! {
         environment::STACK_TOP,
         ThreadState::Running,
     );
-    main_thread.handle = Some(main_handle);
-    handles[main_handle - 0x200] = Some(ht::Handle::Thread(0));
+    main_thread.tls = Vec::new();
 
     // Map the exception-return trampoline page: one user page containing
     // `syscall; ret` (machine code 0F 05 C3). VEH handlers return through this
@@ -188,8 +182,9 @@ pub fn start() -> ! {
 
     crate::kprintln!("KERNEL_OK");
     install_first(Process {
-        handle: 0x200,
         pid: PID as u32,
+        exit_code: 0,
+        resources_released: false,
         state: ProcessState {
             space,
             allocations: Vec::new(),
@@ -198,8 +193,7 @@ pub fn start() -> ! {
             threads: vec![main_thread],
             current: 0,
             next_tid: TID as u32 + 1,
-            handles,
-            next_handle: main_handle + 1,
+            handles: Vec::new(),
             next_teb_index: 0,
             next_stack_index: 0,
             tls_slots: 0,

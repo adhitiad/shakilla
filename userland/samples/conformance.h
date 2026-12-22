@@ -7,11 +7,10 @@
  *
  * Every check asserts the behavior documented in
  * docs/public/api-reference.md, including the deviations from real Windows
- * that the matrix flags. The former known-broken paths (blocking
- * multi-object waits, child-process spawn, timeout sign convention) are
- * covered by the K1/K2/K3 fix batch; remaining lifecycle gaps (cross-
- * process thread handles, suspended-child resume, zombie cleanup) stay
- * with TASK-06.
+ * that the matrix flags. K1/K2/K3 fixed the wait/lifecycle defects; TASK-06
+ * added cross-process thread handles, suspended-child resume, process-handle
+ * multi-object waits, close-during-wait and zombie reclamation (see
+ * conformance_proc.c).
  */
 #ifndef SHAKILLA_CONFORMANCE_H
 #define SHAKILLA_CONFORMANCE_H
@@ -52,9 +51,9 @@ __declspec(dllimport) int __stdcall ResetEvent(HANDLE);
 __declspec(dllimport) int __stdcall TerminateProcess(HANDLE, DWORD);
 
 /* Win32 PROCESS_INFORMATION layout (24 bytes on x64), filled by
-   CreateProcessA. hProcess is valid in the caller's table and waitable;
-   hThread names a thread in the child's table and is NOT usable from the
-   caller (documented limitation). */
+   CreateProcessA. Both hProcess and hThread are valid in the caller's own
+   handle table (TASK-06 cross-process thread handle) and are waitable and
+   resumable from the parent. */
 typedef struct {
     void *h_process;
     void *h_thread;

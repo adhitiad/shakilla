@@ -37,10 +37,11 @@ pub struct EventObject {
 
 /// Object referenced by a handle value.
 pub enum Handle {
-    /// Index into `ProcessState::threads`.
-    Thread(usize),
-    /// Index into `PROCESSES` table.
-    Process(usize),
+    /// A thread identified by its owning process ID and thread ID. A thread
+    /// handle for a child's main thread lives in the creator's table (TASK-06).
+    Thread { pid: u32, tid: u32 },
+    /// A process identified by PID (stable when the process table is reaped).
+    Process(u32),
     File(FileObject),
     Event(EventObject),
     /// Index into `ProcessState::registry`.
@@ -52,33 +53,107 @@ pub enum Handle {
 /// `NtCreateProcess` call consumes one entry, so the cap bounds kernel heap
 /// growth from a single misbehaving process (TASK-05 resource limit).
 pub const MAX_HANDLES: usize = 16 * 1024;
+/// First kernel handle value; values below are standard handles and pseudo
+/// handles.
+const HANDLE_BASE: usize = 0x200;
+/// Low 16 bits of a handle value hold the slot index (`0x200 + index`); the
+/// high bits hold the slot generation.
+const INDEX_MASK: usize = 0xFFFF;
 
-/// Grow the handle table and return the new handle value, or `None` when
-/// the table is full.
-pub fn allocate(table: &mut Vec<Option<Handle>>) -> Option<usize> {
-    if table.len() >= MAX_HANDLES {
-        return None;
-    }
-    table.push(None);
-    Some(0x200 + table.len() - 1)
+/// One slot of a process handle table.
+///
+/// The slot's generation is encoded in the handle value returned by
+/// `allocate`. `remove` increments the generation, so the next handle that
+/// reuses the slot has a different value and every stale value fails the
+/// generation check in `get`/`get_mut`/`remove` (stale-handle strategy:
+/// 16-bit generation per slot, wraps only after 65536 reuses of one slot).
+pub struct HandleSlot {
+    object: Option<Handle>,
+    generation: u16,
 }
 
-/// Remove the object behind `value`, returning it when present.
-pub fn remove(table: &mut [Option<Handle>], value: usize) -> Option<Handle> {
-    let index = value.checked_sub(0x200)?;
-    table.get_mut(index)?.take()
+fn decode(value: usize) -> Option<(usize, u16)> {
+    let index = (value & INDEX_MASK).checked_sub(HANDLE_BASE)?;
+    if index >= MAX_HANDLES {
+        return None;
+    }
+    Some((index, (value >> 16) as u16))
+}
+
+/// Reserve a free table slot (reusing closed slots) and return the new handle
+/// value, or `None` when the table is full. The caller installs the object
+/// with [`set`].
+pub fn allocate(table: &mut Vec<HandleSlot>) -> Option<usize> {
+    let index = match table.iter().position(|slot| slot.object.is_none()) {
+        Some(index) => index,
+        None => {
+            if table.len() >= MAX_HANDLES {
+                return None;
+            }
+            table.push(HandleSlot {
+                object: None,
+                generation: 0,
+            });
+            table.len() - 1
+        }
+    };
+    let generation = table[index].generation;
+    Some((HANDLE_BASE + index) | ((generation as usize) << 16))
+}
+
+/// Install `object` in the slot reserved by `value`.
+pub fn set(table: &mut [HandleSlot], value: usize, object: Handle) -> bool {
+    let Some((index, generation)) = decode(value) else {
+        return false;
+    };
+    let Some(slot) = table.get_mut(index) else {
+        return false;
+    };
+    if slot.object.is_some() || slot.generation != generation {
+        return false;
+    }
+    slot.object = Some(object);
+    true
+}
+
+/// Remove the object behind `value`, returning it when the slot is live and
+/// the generation matches. The slot generation advances so `value` can never
+/// resolve again.
+pub fn remove(table: &mut [HandleSlot], value: usize) -> Option<Handle> {
+    let (index, generation) = decode(value)?;
+    let slot = table.get_mut(index)?;
+    if slot.generation != generation {
+        return None;
+    }
+    let object = slot.object.take()?;
+    slot.generation = slot.generation.wrapping_add(1);
+    Some(object)
 }
 
 /// Borrow the object behind `value`.
-pub fn get(table: &[Option<Handle>], value: usize) -> Option<&Handle> {
-    let index = value.checked_sub(0x200)?;
-    table.get(index)?.as_ref()
+pub fn get(table: &[HandleSlot], value: usize) -> Option<&Handle> {
+    let (index, generation) = decode(value)?;
+    let slot = table.get(index)?;
+    if slot.generation != generation {
+        return None;
+    }
+    slot.object.as_ref()
 }
 
 /// Mutably borrow the object behind `value`.
-pub fn get_mut(table: &mut [Option<Handle>], value: usize) -> Option<&mut Handle> {
-    let index = value.checked_sub(0x200)?;
-    table.get_mut(index)?.as_mut()
+pub fn get_mut(table: &mut [HandleSlot], value: usize) -> Option<&mut Handle> {
+    let (index, generation) = decode(value)?;
+    let slot = table.get_mut(index)?;
+    if slot.generation != generation {
+        return None;
+    }
+    slot.object.as_mut()
+}
+
+/// Iterate over every live object in a handle table. Used by process
+/// reclamation to decide whether a zombie PID is still referenced.
+pub fn live(table: &[HandleSlot]) -> impl Iterator<Item = &Handle> {
+    table.iter().filter_map(|slot| slot.object.as_ref())
 }
 
 impl FileObject {

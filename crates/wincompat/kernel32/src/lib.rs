@@ -27,6 +27,7 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 #[link(name = "ntdll", kind = "raw-dylib")]
 extern "system" {
     fn NtTerminateProcess(process_handle: usize, exit_status: u32) -> i32;
+    fn NtTerminateProcessEx(process_handle: usize, exit_status: u32) -> i32;
     fn NtWriteFile(
         file_handle: usize,
         event: usize,
@@ -176,13 +177,29 @@ pub unsafe extern "system" fn ExitProcess(exit_code: u32) -> ! {
 }
 
 /// `BOOL TerminateProcess(HANDLE hProcess, UINT uExitCode)`
+///
+/// The `CURRENT_PROCESS` pseudo handle terminates the caller directly;
+/// any other value is resolved as a real process handle in the caller's own
+/// handle table through `NtTerminateProcessEx` (TASK-06). Invalid handles and
+/// non-process handles (thread, event, file, registry) fail with
+/// `ERROR_INVALID_HANDLE` (6).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn TerminateProcess(process: usize, exit_code: u32) -> i32 {
     if process == CURRENT_PROCESS {
         NtTerminateProcess(CURRENT_PROCESS, exit_code);
+        // NtTerminateProcess never returns to the calling thread.
+        loop {
+            core::hint::spin_loop();
+        }
     }
-    set_last_error_raw(5);
-    0
+    let status = NtTerminateProcessEx(process, exit_code);
+    if status >= 0 {
+        set_last_error_raw(ERROR_SUCCESS);
+        1
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0
+    }
 }
 
 /// `VOID Sleep(DWORD dwMilliseconds)`

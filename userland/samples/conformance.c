@@ -457,10 +457,10 @@ static void check_clock_and_termination(void) {
     expect_true("qpc_first", QueryPerformanceCounter(&a));
     expect_true("qpc_second", QueryPerformanceCounter(&b));
     if (b < a) fail("qpc_monotonic");
-    /* Only the current-process pseudo handle is accepted; the wrapper
-       rejects everything else with error 5 before any kernel call. */
+    /* A random non-handle value now goes to NtTerminateProcessEx, which
+       rejects it with STATUS_INVALID_HANDLE -> error 6. */
     expect_false("terminateprocess_invalid", TerminateProcess(BAD_HANDLE, 0),
-                 ERR_ACCESS_DENIED);
+                 ERR_INVALID_HANDLE);
 }
 
 /* Suite entry point called by hello.exe before the stdin scenario. */

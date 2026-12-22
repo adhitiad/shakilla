@@ -189,19 +189,19 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
 
 /// `BOOL CreateProcessA(...)`
 ///
-/// MVP: ignores most parameters, calls `NtCreateProcess` with
-/// `Apps/child.exe` hardcoded. Fills `PROCESS_INFORMATION` when provided:
-/// `hProcess` is valid in the caller's handle table and waitable; `hThread`
-/// names a thread in the CHILD's handle table and is not usable from the
-/// caller (cross-process thread handles are a TASK-06 follow-up).
+/// Calls `NtCreateProcess` with `CreationFlags` forwarded and `lpApplicationName`
+/// converted to UTF-16 when non-NULL (NULL selects the documented default
+/// `Apps/child.exe`). Fills `PROCESS_INFORMATION` when provided: `hProcess`
+/// and `hThread` both live in the caller's handle table (TASK-06) and are
+/// waitable/resumable from the parent.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessA(
-    _application_name: *const i8,
+    application_name: *const i8,
     _command_line: *mut i8,
     _process_attributes: usize,
     _thread_attributes: usize,
     _inherit_handles: i32,
-    _creation_flags: u32,
+    creation_flags: u32,
     _environment: usize,
     _current_directory: *const i8,
     _startup_info: usize,
@@ -216,15 +216,34 @@ pub unsafe extern "system" fn CreateProcessA(
         thread_id: u32,
     }
 
-    // MVP: always create child.exe. In a full implementation we would parse
-    // the application name/command line and pass it to NtCreateProcess.
+    // Convert the ANSI image path to the UTF-16 contract `NtCreateProcess`
+    // expects. The buffer is written up to and including the terminator, so
+    // it needs no zeroed initialization (no CRT `memset` dependency).
+    let mut image_buffer = core::mem::MaybeUninit::<[u16; 260]>::uninit();
+    let buffer = image_buffer.as_mut_ptr() as *mut u16;
+    let image_ptr: *const u16 = if application_name.is_null() {
+        core::ptr::null()
+    } else {
+        let mut length = 0usize;
+        while length + 1 < 260 {
+            let byte = *application_name.add(length) as u8;
+            if byte == 0 {
+                break;
+            }
+            *buffer.add(length) = byte as u16;
+            length += 1;
+        }
+        *buffer.add(length) = 0;
+        buffer as *const u16
+    };
+
     let mut process_handle = 0usize;
     let mut process_id = 0u32;
     let mut thread_handle = 0usize;
     let status = NtCreateProcess(
         &mut process_handle,
-        core::ptr::null(), // MVP: image path ignored, hardcoded child.exe
-        0,
+        image_ptr,
+        creation_flags,
         &mut process_id,
         &mut thread_handle,
     );

@@ -17,6 +17,32 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   `writefile_writable_unmapped_buffer` → Win32 error 998), positive
   cross-page/unaligned buffer reads, and `valloc_unaligned_base`/
   `valloc_occupied_base` (errors 87/487) in the conformance suite.
+- TASK-06 process, thread and handle lifecycle:
+  - generation-tagged handle tables (`win/handles.rs`): a 16-bit slot
+    generation in the high bits makes closed and stale handles permanently
+    invalid and reused slots return a different value; close-during-wait wakes
+    same-process waiters with `STATUS_INVALID_HANDLE` (deviation D10; no object
+    reference counting, D11).
+  - stable PID/TID wait targets and system-wide `sched::wake::wake_waiters`
+    covering single- and multi-object waits, mixed event/thread/process sets
+    and parent-owned child handles (K1 generalized, K3 completed);
+    `NtWaitForMultipleObjects` accepts process handles.
+  - validated image-path contract for `NtCreateProcess`
+    (`syscalls/image.rs`: UTF-16, optional `\??\`/`\\?\` and drive prefixes,
+    `SHAKILLA/`, ASCII `.exe`, no traversal components, existing initramfs
+    entry); NULL selects `Apps/child.exe`.
+  - parent-owned child process and main-thread handles in `NtCreateProcess`,
+    suspended-child resume via `NtResumeThread`/`ResumeThread`, cross-process
+    termination via `NtTerminateProcessEx`/`TerminateProcess`, rollback of
+    address spaces and handles on creation failure.
+  - zombie process reclamation (`syscalls/reap.rs`, `memory/teardown.rs`):
+    exited non-current processes release their address space, stacks, TEBs,
+    modules, allocations and handles after the CR3 switch; the table entry is
+    dropped once no handle or blocked wait still names its PID.
+  - `conformance_proc.c` lifecycle checks (`LIFECYCLE_OK`, required marker):
+    handle generations/stale/reuse, image paths, spawn/terminate, suspended
+    resume, multi-object process waits, close-during-wait and 65
+    spawn/wait/close cycles. New documented deviations D10 and D11.
 - TASK-03 Windows-compatibility conformance suite:
   `userland/samples/conformance.h`, `conformance.c` and `conformance_fs.c`
   are linked into `Apps/hello.exe` and assert the documented success and
@@ -43,9 +69,8 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   `CREATE_SUSPENDED` thread creation and multi-handle waits.
 - Process creation: `NtCreateProcess` and `kernel32!CreateProcessA`; multiple
   processes with separate address spaces; `NtTerminateProcessEx` for
-  cross-process termination. Implemented but not yet covered by the automated
-  test suite (no sample spawns `Apps/child.exe`); see
-  `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
+  cross-process termination; process/thread lifecycle verified by the TASK-06
+  `conformance_proc.c` checks (`LIFECYCLE_OK`, `CHILD_OK`).
 - Vectored exception handling: `NtAddVectoredExceptionHandler`,
   `NtRemoveVectoredExceptionHandler`, `NtExceptionComplete`; VEH dispatch on
   user-mode exceptions via trampoline page.

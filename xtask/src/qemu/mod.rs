@@ -32,6 +32,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "TLS_OK",
     "WAIT_MULTI_OK",
     "CONFORM_ALL_OK",
+    "LIFECYCLE_OK",
     "CHILD_OK",
     "USER_EXIT_OK",
     "UVC_SELFTEST_OK",
