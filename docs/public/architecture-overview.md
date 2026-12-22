@@ -346,19 +346,34 @@ including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
 - `loader/pe.rs` wraps `shakilla-pe` and enforces the kernel policy: PE32+
   x86_64 only (`0x8664`, optional magic `0x20B`), section alignment `0x1000`,
   file alignment 1..`0x10000`, `SizeOfImage` up to 256 MiB, at most 96
-  sections, and validates every raw section range and section end against the
-  file and `SizeOfImage`.
+  sections. Structural validation (section raw-data ranges inside the file,
+  virtual spans inside `SizeOfImage`, optional-header/directory consistency)
+  lives in `shakilla-pe`; the kernel adds the section-overlap check after its
+  96-section cap, rejects writable+executable (RWX) sections for W^X, and
+  rejects images advertising unsupported capability directories (see the
+  directory matrix below).
 - `mod.rs::load_image` chooses the preferred `ImageBase` when it is page
   aligned, inside the user range and free; otherwise it searches
   `0x1_0000_0000..0x3_0000_0000` at 64 KiB steps. Loading away from the
   preferred base requires a base-relocation directory.
-- `map.rs` reserves every image page, copies headers (up to `SizeOfHeaders`)
-  and raw section data into the new address space, then applies per-page
-  protections from section characteristics: `IMAGE_SCN_MEM_EXECUTE`
-  (`0x2000_0000`) controls executable, `IMAGE_SCN_MEM_WRITE` (`0x8000_0000`)
-  controls writable. Headers and pages not covered by a section default to
-  user read-only, non-executable. No W^X policy is enforced when a section is
-  both writable and executable.
+- `map.rs` reserves every image page (temporarily writable), copies headers
+  (up to `SizeOfHeaders`) and raw section data into the new address space,
+  then applies per-page protections from section characteristics:
+  `IMAGE_SCN_MEM_EXECUTE` (`0x2000_0000`) controls executable,
+  `IMAGE_SCN_MEM_WRITE` (`0x8000_0000`) controls writable. Headers and pages
+  not covered by a section default to user read-only, non-executable. W^X is
+  enforced at two levels (TASK-04): RWX sections are rejected at parse time,
+  and the final protection step fails the load if any page ends up both
+  writable and executable (covers cross-section page merges).
+- Data-directory support matrix (TASK-04): the loader implements export (0),
+  import (1), base-relocation (5) and TLS (9). Images advertising a non-empty
+  load-configuration (10), bound-import (11), delay-import (13) or .NET
+  CLI-header (14) directory are rejected before any mapping happens; the
+  remaining directories (resource, exception, certificate, debug,
+  architecture, global-ptr, IAT, reserved) are ignored. All four shipped
+  images carry zero entries for the rejected directories (llvm-readobj
+  evidence, TASK-03/04 relocation dumps). The threat model and invariant list
+  live in `docs/internal/processing/task-04-pe-loader-threat-model.md`.
 - `reloc.rs` supports `IMAGE_REL_BASED_ABSOLUTE`, `HIGHLOW` and `DIR64`. Other
   relocation types fail loading.
 - `exports.rs`/`imports.rs` resolve imports by hint/name or by ordinal (bit 63

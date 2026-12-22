@@ -56,6 +56,51 @@ Logs: `E:\opencode\tmp\task04\bios-phase1.log`, `uefi-phase1.log`.
 Remaining: phase 2 (kernel W^X + unsupported-directory rejection), phase 3
 (TLS fixture / K4), phase 4 (docs sync + final verification).
 
+## Progress note (2026-12-22, phase 2)
+
+Phase 2 implemented the kernel loader policy on top of phase 1:
+
+- **W^X enforcement (T14), two levels.** `kernel/src/loader/pe.rs` rejects
+  sections whose characteristics are both `IMAGE_SCN_MEM_EXECUTE` and
+  `IMAGE_SCN_MEM_WRITE` at parse time
+  (`pe: writable executable section violates W^X`). `kernel/src/loader/map.rs`
+  adds the authoritative page-level gate: the final protection step fails the
+  load with `loader: W^X violation: writable executable page` if any page ends
+  up both writable and executable, covering cross-section page merges from
+  adjacent unaligned sections. `FLAG_USER_RWX` remains only as the temporary
+  step-1 reservation flag (documented as such); no final page can be RWX.
+- **Unsupported-directory rejection.** `loader/pe.rs` rejects images
+  advertising a non-empty load-configuration (10), bound-import (11),
+  delay-import (13) or .NET CLI-header (14) directory before any mapping
+  happens (`pe: unsupported data directory`). The loader implements export
+  (0), import (1), base-relocation (5) and TLS (9); all other directories are
+  ignored. Evidence: all four shipped images carry zero entries for the
+  rejected directories (`llvm-readobj`, directories 10/11/13/14 + TLS all
+  `0x0`), so the boot path is unaffected.
+- **Directory matrix and bounds documentation.** The supported-feature matrix
+  in the threat model now marks every rejection as implemented, documents the
+  ignored directories, and records the bounds policy: supported-directory
+  RVA+size are not pre-validated against `SizeOfImage`; every consumer reads
+  through bounds-checked address-space helpers, so unmapped targets fail the
+  load and mapped-but-foreign targets can only affect the loading process's
+  own address space. A strict `RVA + size ≤ SizeOfImage` check is recorded as
+  a candidate follow-up hardening item.
+- **Failure-cleanup verification (T15).** Code review of
+  `syscalls/processes.rs` and `process.rs` confirms every post-`map_image`
+  failure path destroys the child address space (`teardown::destroy_space`) or
+  halts the boot via `init_failed`; `load_image` itself remains documented as
+  non-transactional.
+- **Docs synced:** `docs/public/architecture-overview.md` (PE loader section:
+  `loader/pe.rs` and `map.rs` bullets updated, new data-directory matrix
+  bullet, the stale "No W^X policy is enforced" sentence removed) and the
+  threat model (T14/T15 rows, I10, matrix, phase plan).
+
+Phase 2 verification: see the commit message and the QEMU logs under
+`E:\opencode\tmp\task04\` (BIOS + UEFI, exit code 33, all required markers).
+
+Remaining: phase 3 (TLS fixture / K4), phase 4 (api-reference sync + final
+verification + PR).
+
 ## Objective
 Make PE32+ x86_64 parsing and loading reject malformed input safely and apply documented memory protections.
 

@@ -41,8 +41,8 @@ parity are out of scope (TASK-04 scope statement).
 | T11 | Import directory | descriptor/thunk loops never terminating, overlong DLL/symbol names, unresolved imports | bounded loops (512 descriptors, 65 536 thunks), 256-byte name cap, missing DLL / unresolved symbol abort the load | `imports:` errors |
 | T12 | Export directory | forwarded exports (pointer inside the export directory), implausible name counts | forwarded exports rejected; name count capped at 65 536 | `exports:` errors |
 | T13 | Relocation directory | block loops without progress, blocks past the directory, relocation targets outside the image, unknown types | block-size validation, `MAX_BLOCKS` cap, in-image target check, only `ABSOLUTE`/`HIGHLOW`/`DIR64` accepted | `reloc:` errors |
-| T14 | Page protections | RWX sections weakening W^X | **decision (2026-12-22): reject executable+writable sections** — enforced in kernel loader policy (phase 2) | policy error (phase 2) |
-| T15 | Failure cleanup | partially mapped image left behind after a later failure | `NtCreateProcess` destroys the whole child address space (`teardown::destroy_space`) on any load failure; boot path halts via `init_failed`. `load_image` itself is documented as non-transactional | n/a |
+| T14 | Page protections | RWX sections weakening W^X | **implemented (phase 2):** RWX sections are rejected at parse time in `loader/pe.rs`, and the final protection step fails the load if any page ends up both writable and executable (`loader/map.rs` — the authoritative gate, because adjacent unaligned sections can merge onto one page without any single RWX section) | `pe: writable executable section violates W^X` / `loader: W^X violation: writable executable page` |
+| T15 | Failure cleanup | partially mapped image left behind after a later failure | `NtCreateProcess` destroys the whole child address space (`teardown::destroy_space`) on any load failure; boot path halts via `init_failed`. `load_image` itself is documented as non-transactional. **Verified (phase 2)** by code review of `syscalls/processes.rs` and `process.rs`: every post-`map_image` failure path destroys the space or halts the boot | n/a |
 | T16 | Arithmetic in the loader | `align_up`, entry/base RVA additions near `u64::MAX` | `checked_add` for entry computation; image size bounded by the 256 MiB cap before alignment | `loader:` errors |
 
 ## Invariants
@@ -73,9 +73,10 @@ parity are out of scope (TASK-04 scope statement).
   (`destroy_space` frees all private `PAGE_USER` PML4 subtrees, TASK-06).
 - **I9 — Bounded work.** All loader loops have hard caps (sections, blocks,
   descriptors, thunks, names); a hostile image cannot spin the kernel.
-- **I10 — W^X.** After phase 2, no mapped page is both writable and executable
-  unless a single section legitimately requires it — and such sections are
-  rejected, so in practice no RWX page exists in a loaded image.
+- **I10 — W^X.** Enforced (phase 2): no page of a loaded image is both
+  writable and executable. RWX sections are rejected at parse time and the
+  page-level gate in `map.rs` fails the load if any page would end up RWX
+  (covers cross-section page merges from unaligned neighbours).
 
 ## Error taxonomy
 
@@ -102,16 +103,30 @@ Kernel loader policy errors (`loader/pe.rs`, `map.rs`, `reloc.rs`,
 | --- | --- | --- |
 | PE32+ x86_64 images | Supported | parsed, mapped, relocated, imports resolved |
 | PE32 (`0x10B`) images | Parser-only | kernel rejects `machine != AMD64` before mapping |
-| Export directory (by name and ordinal) | Supported | forwarded exports rejected |
-| Import directory (by name and ordinal) | Supported | missing DLL / unresolved symbol fails the load |
-| Base relocation (`ABSOLUTE`, `HIGHLOW`, `DIR64`) | Supported | other types rejected; images loaded off-base require the table |
-| TLS directory | Supported (callback chain) | verification via fixture (K4, phase 3) |
-| Delay imports (directory 13) | **Rejected** (decision) | image containing them fails the load |
-| Bound imports (directory 11) | **Rejected** (decision) | image containing them fails the load |
-| Load configuration (directory 10) | **Rejected** (decision) | image containing them fails the load |
+| Export directory (0), by name and ordinal | Supported | forwarded exports rejected |
+| Import directory (1), by name and ordinal | Supported | missing DLL / unresolved symbol fails the load |
+| Base relocation (5): `ABSOLUTE`, `HIGHLOW`, `DIR64` | Supported | other types rejected; images loaded off-base require the table |
+| TLS directory (9) | Supported (callback chain) | verification via fixture (K4, phase 3) |
+| Resource (2), exception (3), certificate (4), debug (6), architecture (7), global-ptr (8), IAT (12), reserved (15) | Ignored | entries accepted, never acted on |
+| Load configuration (10) | **Rejected (implemented, phase 2)** | non-empty entry fails the load in `loader/pe.rs` |
+| Bound imports (11) | **Rejected (implemented, phase 2)** | non-empty entry fails the load in `loader/pe.rs` |
+| Delay imports (13) | **Rejected (implemented, phase 2)** | non-empty entry fails the load in `loader/pe.rs` |
+| `.NET` / CLI header (14) | **Rejected (implemented, phase 2)** | non-empty entry fails the load in `loader/pe.rs` |
 | Forwarded exports | Rejected | `exports: forwarded exports are not supported` |
-| RWX sections | **Rejected** (decision, phase 2) | W^X enforcement |
-| `.NET` / CLI header | Rejected | not AMD64-native; CLI directory presence rejected with the other unsupported directories |
+| RWX sections | **Rejected (implemented, phase 2)** | W^X: section-level at parse time, page-level gate in `map.rs` |
+
+All four shipped images were verified with `llvm-readobj` to carry zero
+entries for directories 10/11/13/14 (`TLSTableRVA`, `LoadConfigTableRVA`,
+`BoundImportRVA`, `DelayImportDescriptorRVA`, `CLRRuntimeHeaderRVA` all
+`0x0`), so the rejection does not affect the boot path.
+
+Directory bounds: supported-directory RVA+size are **not** pre-validated
+against `SizeOfImage`. Every consumer (`exports.rs`, `imports.rs`, `reloc.rs`,
+`tls.rs`) reads through bounds-checked address-space helpers, so an unmapped
+target fails the load with a structured error; a mapped-but-foreign target can
+only affect the loading process's own address space, never kernel memory.
+Adding a strict `RVA + size ≤ SizeOfImage` check for the four implemented
+directories is a candidate follow-up hardening item, not a phase-2 scope item.
 
 ## Test strategy
 
@@ -131,13 +146,16 @@ Kernel loader policy errors (`loader/pe.rs`, `map.rs`, `reloc.rs`,
 
 ## Phase plan
 
-1. **Phase 0** — this threat model and invariant list.
-2. **Phase 1** — parser hardening (T3–T8 gaps) + host-side fixture/corruption
-   tests in `crates/pe`.
-3. **Phase 2** — kernel loader policy: W^X rejection (T14), unsupported
-   directory rejection (delay/bound imports, load config, CLI), directory
-   bounds documentation, failure-cleanup verification (T15).
-4. **Phase 3** — TLS-directory fixture for K4 verification.
-5. **Phase 4** — docs sync (`api-reference.md` supported-directory matrix,
-   `architecture-overview.md` loader section, TASK-04 checklist/evidence) and
-   full verification (lint, clippy, BIOS + UEFI QEMU).
+1. **Phase 0 — done (2026-12-22).** This threat model and invariant list.
+2. **Phase 1 — done (2026-12-22).** Parser hardening (T3–T8 gaps) +
+   host-side fixture/corruption tests in `crates/pe` (22 tests, commit
+   `e46b069` on `task-04-pe-loader-hardening`).
+3. **Phase 2 — done (2026-12-22).** Kernel loader policy: W^X rejection (T14,
+   two-level: parse-time section check + page-level gate in `map.rs`),
+   unsupported-directory rejection (10/11/13/14 in `loader/pe.rs`), directory
+   matrix and bounds documentation (this document +
+   `architecture-overview.md`), failure-cleanup verification (T15).
+4. **Phase 3 — pending.** TLS-directory fixture for K4 verification.
+5. **Phase 4 — pending.** Docs sync (`api-reference.md` supported-directory
+   matrix, TASK-04 checklist/evidence) and full verification (lint, clippy,
+   BIOS + UEFI QEMU).

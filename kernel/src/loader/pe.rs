@@ -9,9 +9,30 @@ pub const IMAGE_DIRECTORY_ENTRY_EXPORT: usize = 0;
 pub const IMAGE_DIRECTORY_ENTRY_IMPORT: usize = 1;
 pub const IMAGE_DIRECTORY_ENTRY_BASERELOC: usize = 5;
 
+/// Data-directory indices the loader does not implement (TASK-04 threat
+/// model capability matrix): load configuration, bound imports, delay-import
+/// descriptors and the .NET CLI header.
+const IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG: usize = 10;
+const IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT: usize = 11;
+const IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT: usize = 13;
+const IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR: usize = 14;
+
 const IMAGE_FILE_DLL: u16 = 0x2000;
 const MAX_SECTIONS: u16 = 96;
 const MAX_IMAGE_SIZE: u32 = 0x1000_0000; // 256 MiB
+
+/// Section-characteristic bits marking a section executable/writable.
+const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+const SCN_MEM_WRITE: u32 = 0x8000_0000;
+
+/// Unsupported capability directories; an image advertising a non-empty
+/// entry for one of them is rejected before any mapping happens.
+const UNSUPPORTED_DIRECTORIES: [usize; 4] = [
+    IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG,
+    IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT,
+    IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT,
+    IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR,
+];
 
 /// One entry of the PE data-directory table.
 pub type DataDirectory = shakilla_pe::headers::DataDirectory;
@@ -54,6 +75,24 @@ impl<'a> Pe<'a> {
         let size_of_headers = image.size_of_headers().map_err(pe_error_message)?;
         if size_of_headers > size_of_image || size_of_headers as usize > data.len() {
             return Err("pe: invalid SizeOfHeaders");
+        }
+        // W^X (threat model T14): a section that is both executable and
+        // writable is rejected at parse time. `map.rs` enforces the same
+        // rule per page as the authoritative gate for cross-section merges.
+        for index in 0..image.section_count() {
+            let section = image.section(index).map_err(pe_error_message)?;
+            if is_writable_executable(section.characteristics) {
+                return Err("pe: writable executable section violates W^X");
+            }
+        }
+        // The loader implements the export, import, base-relocation and TLS
+        // directories only; any other capability directory advertised by the
+        // image is rejected (TASK-04 threat model capability matrix).
+        for directory in UNSUPPORTED_DIRECTORIES {
+            let entry = image.data_directory(directory).map_err(pe_error_message)?;
+            if entry.virtual_address != 0 || entry.size != 0 {
+                return Err("pe: unsupported data directory");
+            }
         }
         Ok(Self { image })
     }
@@ -122,6 +161,13 @@ impl<'a> Pe<'a> {
     pub fn tls_dir(&self) -> Result<DataDirectory, &'static str> {
         self.data_directory(shakilla_pe::loader::TLS_DIRECTORY_INDEX)
     }
+}
+
+/// True when a section-characteristics word marks the section both
+/// executable and writable (W^X violation, threat model T14).
+fn is_writable_executable(characteristics: u32) -> bool {
+    let both = SCN_MEM_EXECUTE | SCN_MEM_WRITE;
+    characteristics & both == both
 }
 
 fn pe_error_message(error: PeError) -> &'static str {
