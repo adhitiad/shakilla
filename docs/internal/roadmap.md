@@ -33,7 +33,7 @@ environment actually verified.
 10. TASK-09: validate USB controller and device-class behavior.
 11. TASK-11: establish a gated, traceable release process.
 12. TASK-12: maintain a project status and evidence dashboard.
-13. TASK-22: define the default-app contract and register default-app candidates (ArtCraft Launcher v0.21.0, ArtCraft Crafting Apps suite, RSCode v1.151.0.4, WinRust v0.8.8). **All default apps are optional during OS installation and uninstallable after installation.** WinRust provides taskbar, start menu, and file explorer integration (TASK-22a-22c). Security foundation includes BitLocker (TASK-22d), App Sandbox (TASK-22e), and HVCI (TASK-22f). The planning phase can start immediately; execution is gated on the windowing/GUI layer (TASK-23), the graphics pipeline (TASK-19), deterministic input (TASK-08), filesystem (TASK-07), the compat contract (TASK-03) and the workload-register evidence stages.
+13. TASK-22: define the default-app contract and register the four supplied third-party apps as default-app candidates (ArtCraft Launcher v0.21.0, the ArtCraft Crafting Apps suite, RSCode v1.151.0.4, WinRust v0.8.8). The planning phase can start immediately; execution is gated on the windowing/GUI layer (TASK-23), the graphics pipeline (TASK-19), deterministic input (TASK-08), filesystem (TASK-07), the compat contract (TASK-03) and the workload-register evidence stages.
 
 ## Later — scalable OS and hardware capabilities
 
@@ -72,12 +72,7 @@ environment actually verified.
 46. TASK-46: implement shell ecosystem enhancement — bash-compatible builtins, command history, tab completion, and scripting support. Gated on TASK-26, TASK-23, TASK-08.
 47. TASK-47: implement killa terminal (default terminal) — modern terminal emulator with full Unix commands (rm, cls, ls, etc.), integrated with bash, git, ps, cmd. Gated on TASK-26, TASK-46, TASK-08, TASK-23.
 48. TASK-48: implement security testing tools installation — hydra, nmap, nikto, sqlmap for authorized penetration testing. Gated on TASK-30, TASK-34, TASK-46.
-49. TASK-22a: integrate WinRust Taskbar — Win11-style centered icons taskbar with window list and system tray. Optional install, uninstallable. Gated on TASK-22, TASK-23, TASK-27.
-50. TASK-22b: integrate WinRust StartMenu — Live tiles and search start menu with app launching. Optional install, uninstallable. Gated on TASK-22, TASK-22a, TASK-23.
-51. TASK-22c: integrate WinRust File Explorer — Full-featured file manager with copy/move/delete/search. Optional install, uninstallable. Gated on TASK-22, TASK-22a, TASK-23, TASK-28.
-52. TASK-22d: design BitLocker Implementation — Full-disk encryption with AES-256-XTS, recovery keys, pre-boot authentication. Optional install, disableable. Gated on TASK-22, TASK-24, TASK-28.
-53. TASK-22e: design App Sandbox Architecture — MSIX/AppContainer equivalent with file/network/process isolation. Optional, per-app configurable. Gated on TASK-22, TASK-24, TASK-23.
-54. TASK-22f: design HVCI Implementation — Virtualization-based code integrity for kernel and drivers. Optional, disableable. Gated on TASK-22, TASK-24, TASK-13, TASK-14.
+49. TASK-49: implement desktop-ready boot optimization — boot from power-on to usable desktop in 3-6 seconds (faster than Windows 15-30s and Linux 5-10s). Gated on TASK-23, TASK-27, TASK-28, TASK-29.
 
 The ordering is deliberate: memory invariants precede VM expansion; process/thread
 lifecycle precedes SMP scheduling; driver validation feeds the general driver
@@ -113,4 +108,4 @@ compatibility contract, filesystem and process foundations.
 
 ## Status and evidence
 
-See [active task checklists](in-progress/README.md), [internal audits](audit/README.md), and the [application compatibility workload register](application-compatibility-workloads.md). Task completion requires the acceptance criteria and evidence described in each task. All TASK-17 through TASK-22f entries are planning scope and remain Not started until implementation and verification are complete.
+See [active task checklists](in-progress/README.md), [internal audits](audit/README.md), and the [application compatibility workload register](application-compatibility-workloads.md). Task completion requires the acceptance criteria and evidence described in each task. All TASK-17 through TASK-49 entries are planning scope and remain Not started until implementation and verification are complete.
