@@ -1,8 +1,11 @@
 # Changelog
 
 All notable changes to this project are documented here. The format follows
-Keep a Changelog and the project follows semantic versioning once releases
-start.
+Keep a Changelog. Shakilla uses Semantic Versioning with an optional pre-release
+tag (`alpha`, `beta`, `rc`, or none); the full naming convention is defined in
+[docs/internal/versioning.md](docs/internal/versioning.md). In-development work
+stays under `[Unreleased]`; each released version gets a `## [vX.Y.Z[-tag]] -
+YYYY-MM-DD` heading that matches its git tag exactly.
 
 ## [Unreleased]
 
