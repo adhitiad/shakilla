@@ -38,7 +38,8 @@ success trace. They are not, by themselves, proof that the latest CI run passed.
 2. The kernel initializes COM1 serial console, GDT/TSS, IDT, 8259 PIC, PIT,
    physical frame allocator, kernel heap, syscall MSRs and SSE.
 3. The embedded initramfs (`SHAKFS01`) provides `System32/ntdll.dll`,
-   `System32/kernel32.dll`, `Apps/hello.exe`, `Apps/child.exe` and
+   `System32/kernel32.dll`, `Apps/hello.exe`, `Apps/child.exe`,
+   `Apps/tls_fixture.exe` (the generated TLS-callback fixture) and
    `Data/sample.txt`.
 4. The PE loader maps the images, applies base relocations and resolves imports
    by name/ordinal.
@@ -69,6 +70,7 @@ WAIT_MULTI_OK
 CONFORM_ALL_OK
 LIFECYCLE_OK
 CHILD_OK
+TLS_CALLBACK_OK
 USER_EXIT_OK
 UVC_SELFTEST_OK
 UVC_NEGOTIATE_OK

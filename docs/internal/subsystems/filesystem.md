@@ -12,6 +12,7 @@
 | `System32/kernel32.dll` | Win32 DLL |
 | `Apps/hello.exe` | Test sample executable |
 | `Apps/child.exe` | Child-process sample (ships in the image; spawned by the `conform:spawn_*` K3 checks, prints `CHILD_OK`) |
+| `Apps/tls_fixture.exe` | Hand-built TLS-callback fixture (generated per build by `xtask/src/tls_fixture/`, self-validated with `shakilla-pe`; spawned by `conform:tls_fixture_*`, prints `TLS_CALLBACK_OK`) |
 | `Data/sample.txt` | Test data file (`SHAKILLA_FS_OK\r\n`, 16 bytes) |
 
 - The kernel parses the archive at boot and exposes read-only file objects.

@@ -421,6 +421,42 @@ static void check_spawn_cycle(void) {
     }
 }
 
+/* K4 (TASK-04 phase 3): Apps/tls_fixture.exe is a hand-built image with a
+   TLS directory (no toolchain in this repo emits one). The kernel runs its
+   two callbacks before the entry point; the fixture verifies the chain
+   order and the callback registers itself and prints TLS_CALLBACK_OK (or a
+   failure marker, which fails the run). The parent only observes spawn and
+   completion. */
+static void check_tls_fixture(void) {
+    PROCESS_INFORMATION pi;
+    pi.h_process = 0;
+    pi.h_thread = 0;
+    pi.process_id = 0;
+    pi.thread_id = 0;
+    if (!CreateProcessA("Apps/tls_fixture.exe", 0, 0, 0, 0, 0, 0, 0, 0, &pi)) {
+        fail("tls_fixture_create");
+        return;
+    }
+    if (pi.h_process == 0 || pi.h_thread == 0) {
+        fail("tls_fixture_handles");
+        return;
+    }
+    if (WaitForSingleObject(pi.h_process, INFINITE) != WAIT_OBJECT_0) {
+        fail("tls_fixture_wait");
+        CloseHandle(pi.h_process);
+        CloseHandle(pi.h_thread);
+        return;
+    }
+    if (pi.thread_id != 1) {
+        fail_err("tls_fixture_thread_id", pi.thread_id, 1);
+    }
+    if (pi.process_id < 2) {
+        fail("tls_fixture_process_id");
+    }
+    expect_true("tls_fixture_close_process", CloseHandle(pi.h_process));
+    expect_true("tls_fixture_close_thread", CloseHandle(pi.h_thread));
+}
+
 /* Suite entry point for the process surface (called by run_conformance). */
 void check_conformance_proc(void) {
     DWORD before = g_failures;
@@ -428,6 +464,7 @@ void check_conformance_proc(void) {
     check_handle_alias_bits();
     check_image_paths();
     check_spawn();
+    check_tls_fixture();
     check_suspended_child();
     check_terminate_child();
     check_process_waits();

@@ -1,17 +1,22 @@
 //! TLS callback invocation.
 //!
 //! Before entering a thread's entry point, all TLS callbacks from loaded
-//! modules are invoked via a return-address chain on the user stack:
+//! modules are invoked via a return-address chain on the user stack. For
+//! N callbacks the stack at RSP (low to high addresses) holds:
 //!
-//! Stack (high to low addresses):
-//!   [EntryPoint]   <- last callback returns here via RET
-//!   [Callback_N]   <- callback N-1 returns here
+//!   [Callback_2]   <- callback 1 returns here via RET
 //!   ...
-//!   [Callback_1]   <- callback 0 returns here
-//! RSP -> [Callback_0]   <- RIP starts here
+//!   [Callback_N]   <- callback N-1 returns here
+//!   [EntryPoint]   <- callback N returns here
 //!
-//! RCX = module base (DllHandle), RDX = reason, R8 = 0 (Reserved).
-//! Each callback returns via RET to the next address on the stack.
+//! RIP starts at Callback_1; with a single callback RSP holds EntryPoint.
+//!
+//! At callback entry RCX = module base (DllHandle), RDX = reason,
+//! R8 = 0 (Reserved). Each callback returns via RET to the next address on
+//! the stack. Because `SYSRET` clobbers RCX with the user RIP, the chain is
+//! entered through ntdll's `RtlTlsStartThunk`: the kernel passes DllHandle
+//! in R10 and the first callback in R9, and the thunk rebuilds the
+//! register contract from those SYSRET-surviving registers.
 
 use crate::arch::syscall::SyscallFrame;
 use crate::loader::LoadedModule;
@@ -37,7 +42,9 @@ fn collect_tls_callbacks(
             continue;
         }
         let tls_va = module.base + dir.virtual_address as u64;
-        let mut tls_bytes = [0u8; 48];
+        // IMAGE_TLS_DIRECTORY64 is 40 bytes (6 × 8-byte qwords plus two
+        // 4-byte fields); AddressOfCallBacks lives at offset 24.
+        let mut tls_bytes = [0u8; 40];
         space
             .read_bytes(tls_va, &mut tls_bytes)
             .map_err(|_| "tls: cannot read TLS directory")?;
@@ -69,10 +76,10 @@ fn collect_tls_callbacks(
 
 /// Set up `frame` to call TLS callbacks before the entry point.
 ///
-/// Returns the original entry-point RIP (unchanged). On success, `frame.rip`
-/// is set to the first callback and `frame.user_rsp` points to the callback
-/// chain on the user stack. When there are no callbacks, the frame is left
-/// untouched and the original entry RIP is returned.
+/// Returns the RIP to enter: the original entry point when there are no
+/// callbacks, otherwise ntdll's `RtlTlsStartThunk`. On success,
+/// `frame.user_rsp` points to the callback chain on the user stack. When
+/// there are no callbacks, the frame is left untouched.
 pub fn setup_tls_callbacks(
     space: &AddressSpace,
     frame: &mut SyscallFrame,
@@ -90,14 +97,15 @@ pub fn setup_tls_callbacks(
     user::check_range(space, new_rsp, TLS_CALLBACK_STACK_SIZE as usize, true)
         .map_err(|_| "tls: user stack not writable")?;
 
-    // Build return-address chain:
-    // [EntryPoint, Callback_N, ..., Callback_1]
-    // RSP will point to Callback_1; RIP = Callback_0.
+    // Build the return-address chain. RIP starts at the first callback;
+    // the stack holds the remaining callbacks in order followed by the
+    // entry point, so every callback's RET falls through to the next and
+    // the last callback returns to the entry point.
     let mut chain: Vec<u64> = Vec::new();
-    chain.push(frame.rip); // entry point as final return address
-    for (cb_addr, _) in callbacks.iter().rev() {
+    for (cb_addr, _) in callbacks.iter().skip(1) {
         chain.push(*cb_addr);
     }
+    chain.push(frame.rip); // entry point as the final return address
 
     // Write chain to user stack.
     for (i, addr) in chain.iter().enumerate() {
@@ -107,14 +115,21 @@ pub fn setup_tls_callbacks(
             .map_err(|_| "tls: cannot write chain entry")?;
     }
 
-    // Set up frame to call the first callback.
-    // callbacks is in load order; callbacks[0] is called first.
+    // Enter the chain through `RtlTlsStartThunk`: every scheduled thread
+    // (including a child's main thread) enters user mode via `SYSRET`,
+    // which clobbers RCX with the user RIP. The thunk rebuilds the Windows
+    // callback contract (RCX = DllHandle, RDX = reason, R8 = Reserved) from
+    // the SYSRET-surviving registers R10/R9; callbacks is in load order and
+    // callbacks[0] is called first.
+    let thunk = crate::loader::find_export(space, modules, "ntdll.dll", "RtlTlsStartThunk")
+        .map_err(|_| "tls: ntdll RtlTlsStartThunk export is missing")?;
     let (first_cb, first_module_base) = callbacks[0];
-    frame.rip = first_cb;
-    frame.user_rsp = new_rsp; // points to Callback_1 (or EntryPoint if only one)
-    frame.r8 = 0; // Reserved
+    frame.rip = thunk;
+    frame.user_rsp = new_rsp; // chain head: Callback_2, or EntryPoint alone
+    frame.r10 = first_module_base; // DllHandle (survives SYSRET)
+    frame.r9 = first_cb; // first callback (survives SYSRET)
+    frame.r8 = 0; // Reserved (the thunk zeroes it again)
     frame.rdx = reason as u64;
-    frame.rcx = first_module_base; // DllHandle
 
     Ok(frame.rip)
 }

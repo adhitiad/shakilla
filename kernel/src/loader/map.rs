@@ -9,6 +9,10 @@ use crate::memory::paging::{AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
 pub const FLAG_USER_RX: u64 = PAGE_USER;
 pub const FLAG_USER_RO: u64 = PAGE_USER | PAGE_NX;
 pub const FLAG_USER_RW: u64 = PAGE_USER | PAGE_WRITABLE | PAGE_NX;
+/// Temporary reservation flag for step 1 of `map_image`: every page is
+/// mapped writable so the kernel can copy image data through the direct
+/// map. The final protection step never leaves a page writable and
+/// executable (W^X gate, threat model T14).
 pub const FLAG_USER_RWX: u64 = PAGE_USER | PAGE_WRITABLE;
 
 /// Round `value` up to a multiple of `align` (must be a power of two).
@@ -79,11 +83,19 @@ pub fn map_image(space: &AddressSpace, pe: &Pe, base: u64) -> Result<(), &'stati
 
     // 3. Apply final protections (headers default to user read-only + NX).
     for index in 0..page_count {
-        let flags = match (executable[index], writable[index]) {
-            (true, true) => FLAG_USER_RWX,
-            (true, false) => FLAG_USER_RX,
-            (false, true) => FLAG_USER_RW,
-            (false, false) => FLAG_USER_RO,
+        // W^X gate (threat model T14): single RWX sections are rejected at
+        // parse time, but adjacent sections with unaligned virtual addresses
+        // could still merge onto one page. A page that ends up both writable
+        // and executable is a hard error.
+        if executable[index] && writable[index] {
+            return Err("loader: W^X violation: writable executable page");
+        }
+        let flags = if executable[index] {
+            FLAG_USER_RX
+        } else if writable[index] {
+            FLAG_USER_RW
+        } else {
+            FLAG_USER_RO
         };
         space
             .protect_page(base + index as u64 * PAGE_SIZE, flags)

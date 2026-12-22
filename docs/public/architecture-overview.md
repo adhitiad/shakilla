@@ -395,9 +395,10 @@ including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
   (TASK-04 phase 3, closes K4): `Apps/tls_fixture.exe` is a hand-built image
   (generated deterministically by `xtask/src/tls_fixture/`, self-validated
   with `shakilla-pe`) carrying a two-callback TLS directory; the fixture
-  checks the chain order and the callback registers itself and prints
-  `TLS_CALLBACK_OK` (or `TLS_CALLBACK_FAIL` / `TLS_CALLBACK_BAD_ORDER`), a
-  required serial marker. The compiler-built images still carry no TLS
+  checks the chain order, the callback registers and its own RIP-relative
+  addressing, and prints `TLS_CALLBACK_OK` (or a failure marker:
+  `TLS_CALLBACK_FAIL`, `TLS_CALLBACK_BAD_ORDER`, `TLS_CALLBACK_LEA_TRUNC`,
+  `TLS_CALLBACK_LEA_BAD`), a required serial marker. The compiler-built images still carry no TLS
   directory (MinGW `-nostdlib` emits none, `TLSTableRVA: 0x0`), which is why
   the fixture is hand-built.
 - Native `ntdll.dll` and `kernel32.dll` are built at their preferred bases

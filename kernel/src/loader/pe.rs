@@ -9,9 +9,30 @@ pub const IMAGE_DIRECTORY_ENTRY_EXPORT: usize = 0;
 pub const IMAGE_DIRECTORY_ENTRY_IMPORT: usize = 1;
 pub const IMAGE_DIRECTORY_ENTRY_BASERELOC: usize = 5;
 
+/// Data-directory indices the loader does not implement (TASK-04 threat
+/// model capability matrix): load configuration, bound imports, delay-import
+/// descriptors and the .NET CLI header.
+const IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG: usize = 10;
+const IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT: usize = 11;
+const IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT: usize = 13;
+const IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR: usize = 14;
+
 const IMAGE_FILE_DLL: u16 = 0x2000;
 const MAX_SECTIONS: u16 = 96;
 const MAX_IMAGE_SIZE: u32 = 0x1000_0000; // 256 MiB
+
+/// Section-characteristic bits marking a section executable/writable.
+const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+const SCN_MEM_WRITE: u32 = 0x8000_0000;
+
+/// Unsupported capability directories; an image advertising a non-empty
+/// entry for one of them is rejected before any mapping happens.
+const UNSUPPORTED_DIRECTORIES: [usize; 4] = [
+    IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG,
+    IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT,
+    IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT,
+    IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR,
+];
 
 /// One entry of the PE data-directory table.
 pub type DataDirectory = shakilla_pe::headers::DataDirectory;
@@ -41,6 +62,12 @@ impl<'a> Pe<'a> {
         if image.section_count() > MAX_SECTIONS {
             return Err("pe: invalid section count");
         }
+        // Section raw-data and virtual ranges are validated structurally by
+        // `PeImage::parse`; overlaps are checked here once the section count
+        // is bounded by the kernel cap (threat model T6-T8).
+        image
+            .validate_section_overlaps()
+            .map_err(pe_error_message)?;
         let size_of_image = image.size_of_image().map_err(pe_error_message)?;
         if size_of_image == 0 || size_of_image > MAX_IMAGE_SIZE {
             return Err("pe: unreasonable image size");
@@ -49,22 +76,22 @@ impl<'a> Pe<'a> {
         if size_of_headers > size_of_image || size_of_headers as usize > data.len() {
             return Err("pe: invalid SizeOfHeaders");
         }
-        // Validate every section header and its raw range against the file.
+        // W^X (threat model T14): a section that is both executable and
+        // writable is rejected at parse time. `map.rs` enforces the same
+        // rule per page as the authoritative gate for cross-section merges.
         for index in 0..image.section_count() {
             let section = image.section(index).map_err(pe_error_message)?;
-            if section.size_of_raw_data > 0 {
-                let end = (section.pointer_to_raw_data as usize)
-                    .checked_add(section.size_of_raw_data as usize)
-                    .ok_or("pe: section offset overflow")?;
-                if end > data.len() {
-                    return Err("pe: section raw data out of file");
-                }
+            if is_writable_executable(section.characteristics) {
+                return Err("pe: writable executable section violates W^X");
             }
-            let image_end = (section.virtual_address as u64)
-                .checked_add(section.size_of_raw_data.max(section.virtual_size) as u64)
-                .ok_or("pe: section address overflow")?;
-            if image_end > size_of_image as u64 {
-                return Err("pe: section exceeds SizeOfImage");
+        }
+        // The loader implements the export, import, base-relocation and TLS
+        // directories only; any other capability directory advertised by the
+        // image is rejected (TASK-04 threat model capability matrix).
+        for directory in UNSUPPORTED_DIRECTORIES {
+            let entry = image.data_directory(directory).map_err(pe_error_message)?;
+            if entry.virtual_address != 0 || entry.size != 0 {
+                return Err("pe: unsupported data directory");
             }
         }
         Ok(Self { image })
@@ -136,6 +163,13 @@ impl<'a> Pe<'a> {
     }
 }
 
+/// True when a section-characteristics word marks the section both
+/// executable and writable (W^X violation, threat model T14).
+fn is_writable_executable(characteristics: u32) -> bool {
+    let both = SCN_MEM_EXECUTE | SCN_MEM_WRITE;
+    characteristics & both == both
+}
+
 fn pe_error_message(error: PeError) -> &'static str {
     match error {
         PeError::BufferTooShort => "pe: truncated header",
@@ -144,5 +178,8 @@ fn pe_error_message(error: PeError) -> &'static str {
         PeError::UnsupportedMachine => "pe: unsupported machine",
         PeError::UnsupportedMagic => "pe: unsupported optional header",
         PeError::InvalidSectionTable => "pe: invalid section table",
+        PeError::InvalidOptionalHeader => "pe: invalid optional header",
+        PeError::SectionDataOutOfBounds => "pe: section data out of bounds",
+        PeError::OverlappingSections => "pe: overlapping sections",
     }
 }

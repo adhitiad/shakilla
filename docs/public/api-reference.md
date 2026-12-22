@@ -186,7 +186,7 @@ the matrix never presents them as Windows-compatible.
 | K1 | ~~Threads blocked in `NtWaitForMultipleObjects` are never woken~~ **Fixed (K-fix batch, generalized by TASK-06):** `sched::wake::evaluate` evaluates every waiter — single- and multi-object — immutably; `wake_waiters` collects the threads to wake system-wide (WaitAll: all satisfied; WaitAny: any satisfied, resume value `WAIT_OBJECT_0 + first index`) and then applies the state changes, covering events, thread exits and process exits across processes. | `kernel/src/sched/wake.rs` (`evaluate`, `wake_waiters`); TASK-02 audit V-02 symptom, TASK-03 RAX-convention root cause | done |
 | K2 | ~~Wait timeout sign convention (D2/D3)~~ **Fixed (K-fix batch):** negative = relative interval, zero = poll, positive = absolute ticks (NT convention); `kernel32` sends negative relative values. | `kernel32/src/threads.rs`, `kernel/src/syscalls/waits.rs` | done |
 | K3 | ~~`CreateProcessA`/`NtCreateProcess` dormant: child process lifecycle undefined~~ **Fixed (K-fix batch and TASK-06):** `NtTerminateProcess(CURRENT_PROCESS)` terminates only the calling process, process handles are waitable via `NtWaitForSingleObject` and `NtWaitForMultipleObjects`, `NtTerminateProcessEx` is exported and tested, `CreateProcessA` forwards flags and validates image paths, and the last-thread `NtExitThread` auto-terminates its process. TASK-06 resolved the remaining scope: cross-process child thread handles are installed in the parent's table (old D1 limitation gone), suspended children can be resumed from the parent, multi-object waits mix process/thread/event handles, and exited processes are reclaimed once unreferenced (`LIFECYCLE_OK`). | `kernel/src/syscalls/{process,processes,image,waits,reap}.rs`, `kernel/src/sched/wake.rs`, `kernel/src/win/handles.rs`, TASK-02 audit V-03 | done |
-| K4 | TLS-callback path implemented but unverified: no test image carries a PE TLS directory (MinGW `-nostdlib` emits none; `TLSTableRVA: 0x0` in all four shipped images). | `kernel/src/loader/tls.rs`, TASK-02 audit V-01, relocation evidence | TASK-04 |
+| K4 | ~~TLS-callback path implemented but unverified~~ **Resolved by TASK-04 phase 3:** `Apps/tls_fixture.exe` is a hand-built image (generated deterministically by `xtask/src/tls_fixture/`, self-validated with `shakilla-pe`) carrying a two-callback TLS directory. The chain now runs on both entry paths (boot `IRETQ` and `NtCreateProcess` `SYSRET` frame restore); because `SYSRET` clobbers RCX, the kernel enters through ntdll's `RtlTlsStartThunk` (RCX = DllHandle, RDX = reason, R8 = Reserved rebuilt from R10/R9). The fixture verifies chain order and registers itself and prints the required marker `TLS_CALLBACK_OK` (`TLS_CALLBACK_FAIL` / `TLS_CALLBACK_BAD_ORDER` fail the run). | `kernel/src/loader/tls.rs`, `crates/wincompat/ntdll/src/lib.rs`, `xtask/src/tls_fixture/`, `conform:tls_fixture_*`, TASK-02 audit V-01 | done |
 | K5 | Registry, directory enumeration and VEH syscalls have no Win32 wrappers and no automated coverage; testing them needs direct `ntdll` imports in samples (no `ntdll` import library is built yet). | `kernel/src/syscalls/{registry,directory,exceptions}.rs` | Follow-up coverage task (see roadmap) |
 
 ## Not implemented
@@ -201,11 +201,12 @@ Importing any of these fails PE loading with an unresolved-import error
   Only `ntdll.dll` and `kernel32.dll` exist; imports resolve against already
   loaded modules only (no on-demand DLL loading, no API sets, no KnownDLLs).
 - PE32 (32-bit), ARM64 and other machine types: rejected by the loader.
-- PE features: forwarded exports (rejected), delay-load imports, bound imports,
-  load configuration directory, resources, manifests, COM, .NET metadata, TLS
-  directory data (callbacks are chained but no shipped image carries a TLS
-  directory — K4), SEH frame-based exception handling and stack unwinding
-  (only vectored handlers exist), DLL load notifications.
+- PE features: forwarded exports (rejected), delay-load imports, bound
+  imports, load-configuration and .NET CLI-header directories (images
+  carrying them are rejected — TASK-04), resources, manifests, COM, TLS
+  directory data (callbacks are chained and verified end-to-end by
+  `Apps/tls_fixture.exe` — K4 resolved), SEH frame-based exception handling
+  and stack unwinding (only vectored handlers exist), DLL load notifications.
 - Unmodified Windows `ntdll.dll`/`kernel32.dll` binaries (see syscall
   numbering section above).
 - GUI, networking, audio, drivers, power management, SMP, fibers, APCs,
@@ -226,20 +227,21 @@ Importing any of these fails PE loading with an unresolved-import error
 | PE32 / ARM64 / other machines | Rejected |
 | Section alignment `0x1000`, file alignment 1..`0x10000` | Required |
 | ≤96 sections, `SizeOfImage` ≤256 MiB, `SizeOfHeaders` ≤ min(SizeOfImage, file size) | Enforced |
-| Section raw ranges and section ends validated against file and `SizeOfImage` | Enforced |
+| Section raw ranges and section ends validated against file and `SizeOfImage` | Enforced (parser, TASK-04) |
+| Section overlap, optional-header size and data-directory count consistency | Rejected (`OverlappingSections`, `InvalidOptionalHeader`, TASK-04) |
 | Headers and section raw data mapping | Supported |
 | BSS tails and zero-filled pages | Supported (zeroed frames) |
-| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` (≤4096 blocks, targets must lie inside the image) | Supported; other types fail |
+| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` (≤4096 blocks, targets must lie inside the image) | Supported; other types fail; DIR64 application verified end-to-end (fallback-base fixture load) |
 | Preferred base honored when page-aligned, in the user range (≥1 GiB) and free | Yes |
 | Fallback window when the preferred base is occupied | `0x1_0000_0000..0x3_0000_0000` (1..3 GiB), 64 KiB steps; requires a relocation directory |
-| Import resolution by name (hint/name table) and ordinal (thunk bit 63) | Supported against already loaded modules, case-insensitive base name; ≤512 descriptors, ≤65 536 thunks per descriptor, names ≤256 bytes |
+| Import resolution by name (hint/name table) and ordinal (thunk bit 63) | Supported against already loaded modules, case-insensitive base name; ≤512 descriptors, ≤65 536 thunks per descriptor, names ≤256 bytes; by-name verified end-to-end (fixture + child samples) |
 | Forwarded exports | Rejected (`exports: forwarded exports are not supported`) |
-| Delay-load imports, bound imports, load config | Ignored / unsupported |
-| TLS directory / callbacks | Parsed and chained before the entry point; unverified — no shipped image carries a TLS directory (K4) |
-| Section protections | Executable from `IMAGE_SCN_MEM_EXECUTE`, writable from `IMAGE_SCN_MEM_WRITE`, otherwise user read-only + NX; RWX sections allowed (no W^X policy) |
+| Delay-load imports (13), bound imports (11), load configuration (10), .NET CLI header (14) | Rejected — an image carrying a non-empty entry fails the load before mapping (TASK-04) |
+| TLS directory / callbacks | Chained before the entry point on both entry paths (boot `IRETQ` and child `SYSRET` frame restore) via ntdll's `RtlTlsStartThunk`; verified end-to-end by `Apps/tls_fixture.exe` (`TLS_CALLBACK_OK`) — K4 resolved |
+| Section protections | Executable from `IMAGE_SCN_MEM_EXECUTE`, writable from `IMAGE_SCN_MEM_WRITE`, otherwise user read-only + NX; RWX sections rejected (W^X at parse time plus a page-level gate in `map.rs`, TASK-04) |
 
-Relocation-table facts for the four shipped images (llvm-readobj evidence,
-TASK-03 verification):
+Image facts for the initramfs images (llvm-readobj evidence, TASK-03/04
+verification):
 
 | Image | ImageBase | Base relocation table | TLS directory |
 | --- | --- | --- | --- |
@@ -247,9 +249,13 @@ TASK-03 verification):
 | `kernel32.dll` | `0x180200000` | none — loadable only at its preferred base | none |
 | `Apps/hello.exe` | `0x140000000` | present (1 block) | none |
 | `Apps/child.exe` | `0x150000000` | none — loadable only at its preferred base | none |
+| `Apps/tls_fixture.exe` | `0x180000000` (deliberately collides with `ntdll.dll`) | present (1 block, `DIR64`) — always loaded through the fallback window with the relocation applied | present (2 callbacks, size `0x28`) |
 
-All four load at their preferred bases in the fixed boot order
-(`ntdll.dll` → `kernel32.dll` → `Apps/hello.exe`).
+The four compiler-built images load at their preferred bases in the fixed
+boot order (`ntdll.dll` → `kernel32.dll` → `Apps/hello.exe`). The TLS
+fixture is generated per build (not a compiler output) and is spawned by the
+conformance suite; its base collision makes every test run exercise the
+loader's fallback search and `apply_relocations` path.
 
 ## Environment and process contract
 
@@ -308,9 +314,12 @@ All four load at their preferred bases in the fixed boot order
   resume, termination, process handles in multi-object waits, close-during-wait
   and 65 spawn/wait/close cycles) and prints `LIFECYCLE_OK` when they pass.
   `Apps/child.exe` ships in the initramfs and is spawned by the process
-  lifecycle checks; the child prints `CHILD_OK` before exiting. The sample's
-  dormant TLS callback (`TLS_CALLBACK_OK`) does not run because the MinGW
-  build produces no PE TLS directory (K4).
+  lifecycle checks; the child prints `CHILD_OK` before exiting. The
+  `TLS_CALLBACK_OK` marker is printed by `Apps/tls_fixture.exe`, the
+  hand-built two-callback TLS fixture spawned by `conform:tls_fixture_*`
+  (TASK-04 phase 3, closes K4). hello.c's own `TlsCallback` (registered via
+  `.CRT$XLB`) remains dormant because the MinGW build produces no PE TLS
+  directory.
 
 ## Verification
 
@@ -320,15 +329,18 @@ All four load at their preferred bases in the fixed boot order
 ```
 KERNEL_OK, HELLO_PE_OK, CMDLINE_OK, VALLOC_OK, VFREE_OK, QPC_OK, IDS_OK,
 THREAD_OK, THREAD_WAIT_OK, FS_READ_OK, EVENT_OK, RESUME_THREAD_OK, TLS_OK,
-WAIT_MULTI_OK, CONFORM_ALL_OK, LIFECYCLE_OK, CHILD_OK, USER_EXIT_OK,
-UVC_SELFTEST_OK, UVC_NEGOTIATE_OK, UVC_CONSUMER_OK, UVC_MJPEG_OK
+WAIT_MULTI_OK, CONFORM_ALL_OK, LIFECYCLE_OK, CHILD_OK, TLS_CALLBACK_OK,
+USER_EXIT_OK, UVC_SELFTEST_OK, UVC_NEGOTIATE_OK, UVC_CONSUMER_OK,
+UVC_MJPEG_OK
 ```
 
 and rejects failure markers (`KERNEL PANIC`, `USER_EXCEPTION`,
 `USER_EXIT_FAILURE`, `STDIN_FAIL`, `RESUME_THREAD_FAIL`, `WAIT_MULTI_FAIL`,
-`CHILD_SPAWN_FAIL`, `CONFORM_FAIL`, ...), requiring QEMU exit code 33. The
-stdin scenario additionally prints `STDIN_READY` before the injected byte and
-`STDIN_OK` after it.
+`CHILD_SPAWN_FAIL`, `CHILD_FAIL`, `TLS_CALLBACK_FAIL`,
+`TLS_CALLBACK_BAD_ORDER`, `TLS_CALLBACK_LEA_BAD`, `TLS_CALLBACK_LEA_TRUNC`,
+`CONFORM_FAIL`), requiring QEMU exit code 33. The stdin scenario
+additionally prints `STDIN_READY` before the injected byte and `STDIN_OK`
+after it.
 
 The conformance suite prints one `CONFORM_ALL_OK` marker when every named
 check passes and one `CONFORM_FAIL <name> [err=<got> want=<want>]` line per
