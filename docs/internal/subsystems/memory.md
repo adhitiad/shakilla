@@ -61,11 +61,14 @@ rather than a panic. Clippy denies `unwrap_used`/`expect_used` for the kernel.
 
 ## Address-space teardown (`memory/teardown.rs`)
 
-`destroy_space(space)` frees a process's user address space: it walks the
-private PML4 slot-0 subtree (user mappings live below 512 GiB), frees every
-mapped user leaf frame together with the page-table frames that hold them,
-and releases the PML4 root page itself. Shared kernel slots (1..511) and the
-direct map are untouched. Preconditions: the space must not be loaded in CR3.
-The only callers are `syscalls/reap.rs::finish_syscall`, which runs after the
-scheduler has switched to the next process, and the rollback path of
-`NtCreateProcess` for a space that was never made current.
+`destroy_space(space)` frees a process's user address space: it walks PML4
+slots 0..511 and frees every present entry carrying `PAGE_USER` (a private
+user page table and all the user leaf frames beneath it), releasing each
+page-table frame bottom-up and then the PML4 root itself. Supervisor-only
+entries (kernel image, direct map) copied from the kernel PML4 at creation
+are shared and left untouched. Preconditions: the space must not be loaded in
+CR3. On `map_page` failure during `NtCreateThread`, any frames already
+mapped are released with `unmap_and_free` so a failed syscall leaves no
+partial mapping behind. The only callers are `syscalls/reap.rs::finish_syscall`,
+which runs after the scheduler has switched to the next process, and the
+rollback path of `NtCreateProcess` for a space that was never made current.

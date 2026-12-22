@@ -55,8 +55,9 @@ pub fn target_state(processes: &[Process], target: WaitTarget) -> TargetState {
                     TargetState::NotSignaled
                 }
             }
-            // The process object was already reaped; the wait is satisfied.
-            None => TargetState::Signaled,
+            // Wait references pin zombie entries in `reap`, so a missing
+            // process target means the target no longer resolves.
+            None => TargetState::Invalid,
         },
         WaitTarget::Thread { pid, tid } => match find_process_index(processes, pid) {
             Some(index) => {
@@ -66,10 +67,10 @@ pub fn target_state(processes: &[Process], target: WaitTarget) -> TargetState {
                         TargetState::Signaled
                     }
                     Some(_) => TargetState::NotSignaled,
-                    None => TargetState::Signaled,
+                    None => TargetState::Invalid,
                 }
             }
-            None => TargetState::Signaled,
+            None => TargetState::Invalid,
         },
         WaitTarget::Event { pid, handle } => match find_process_index(processes, pid) {
             Some(index) => match ht::get(&processes[index].state.handles, handle) {

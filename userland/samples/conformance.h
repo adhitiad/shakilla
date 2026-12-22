@@ -98,6 +98,7 @@ __declspec(dllimport) int __stdcall QueryPerformanceCounter(LARGE_INTEGER *);
 #define ERR_INVALID_NAME 123u
 #define ERR_INVALID_PARAMETER 87u
 #define ERR_MR_MID_NOT_FOUND 317u
+#define ERR_FILENAME_EXCED_RANGE 206u
 #define ERR_NOACCESS 998u
 #define ERR_INVALID_ADDRESS 487u
 

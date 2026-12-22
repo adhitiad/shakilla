@@ -57,11 +57,18 @@ pub fn terminate_current_process(
         }
     }
     crate::sched::wake::wake_waiters(processes);
-    let other_ready = processes
-        .iter()
-        .enumerate()
-        .any(|(i, p)| i != current_idx && p.state.threads.iter().any(|t| t.is_ready()));
-    if other_ready {
+    // A ready thread is runnable now; a blocked thread with a deadline is
+    // runnable later and must let the scheduler wait for its timer instead of
+    // ending the run early.
+    let other_runnable = processes.iter().enumerate().any(|(i, p)| {
+        i != current_idx
+            && p.state.threads.iter().any(|t| {
+                t.is_ready()
+                    || (t.state == ThreadState::Blocked
+                        && matches!(t.wait, Some(wait) if wait.deadline.is_some()))
+            })
+    });
+    if other_runnable {
         Outcome::Scheduled
     } else {
         exit_process(status)

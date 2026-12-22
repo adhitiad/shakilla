@@ -151,6 +151,12 @@ impl AddressSpace {
                 let idx = index(va, level);
                 let entry = read_entry(table, idx);
                 let next = if entry & PAGE_PRESENT != 0 {
+                    // Shared supervisor entries (kernel image, direct map)
+                    // are never writable as user page tables; refuse to walk
+                    // through them instead of corrupting a shared frame.
+                    if entry & PAGE_USER == 0 || entry & PAGE_HUGE != 0 {
+                        return Err(());
+                    }
                     entry & ADDR_MASK
                 } else {
                     let frame = frame::alloc_frame().ok_or(())?;
@@ -169,6 +175,11 @@ impl AddressSpace {
     pub fn map_new_page(&self, va: u64, flags: u64) -> Option<u64> {
         let pa = frame::alloc_frame()?;
         if self.map_page(va, pa, flags).is_err() {
+            // SAFETY: `pa` was freshly allocated above and `map_page` failed
+            // before writing a leaf entry, so the frame is unreachable.
+            unsafe {
+                frame::free_frame(pa);
+            }
             return None;
         }
         Some(pa)

@@ -73,6 +73,12 @@ pub struct HandleSlot {
 }
 
 fn decode(value: usize) -> Option<(usize, u16)> {
+    // Valid handles use at most 32 bits: low 16 for `0x200 + index`, bits
+    // 16..31 for the generation. Any upper bit set is an invalid alias, never
+    // a different view of an existing slot.
+    if value >> 32 != 0 {
+        return None;
+    }
     let index = (value & INDEX_MASK).checked_sub(HANDLE_BASE)?;
     if index >= MAX_HANDLES {
         return None;

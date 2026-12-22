@@ -39,6 +39,12 @@ extern "system" {
 use super::{set_last_error_raw, ERROR_SUCCESS};
 use super::ntstatus_to_win32;
 
+/// Maximum ANSI path length accepted by the UTF-16 path contract (Windows
+/// `MAX_PATH` minus the terminating NUL).
+const MAX_PATH_CHARS: usize = 259;
+/// Win32 Error Code for a filename or path exceeding the path limit.
+const ERROR_FILENAME_EXCED_RANGE: u32 = 206;
+
 /// `HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE,
 ///                      LPVOID, DWORD, LPDWORD)`
 #[unsafe(no_mangle)]
@@ -225,13 +231,19 @@ pub unsafe extern "system" fn CreateProcessA(
         core::ptr::null()
     } else {
         let mut length = 0usize;
-        while length + 1 < 260 {
+        while length < MAX_PATH_CHARS {
             let byte = *application_name.add(length) as u8;
             if byte == 0 {
                 break;
             }
             *buffer.add(length) = byte as u16;
             length += 1;
+        }
+        // Reject overlong paths instead of silently truncating them into a
+        // different image name.
+        if *application_name.add(length) != 0 {
+            set_last_error_raw(ERROR_FILENAME_EXCED_RANGE);
+            return 0;
         }
         *buffer.add(length) = 0;
         buffer as *const u16

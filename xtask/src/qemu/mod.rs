@@ -53,6 +53,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "RESUME_THREAD_FAIL",
     "WAIT_MULTI_FAIL",
     "CHILD_SPAWN_FAIL",
+    "CHILD_FAIL",
     "CONFORM_FAIL",
 ];
 

@@ -113,10 +113,12 @@ pub fn wait_for_single_object(
 }
 
 /// `NtWaitForMultipleObjects(HANDLE *Handles, ULONG Count, BOOLEAN WaitAll,
-///                            ULONG Milliseconds)` — waits on multiple handles.
-/// If `WaitAll` is true, returns when all are signaled; otherwise returns when
-/// any one is signaled. The return value is `WAIT_OBJECT_0 + index` of the
-/// first satisfied handle (for WaitAll=FALSE) or `WAIT_OBJECT_0` (WaitAll).
+///                            PLARGE_INTEGER Timeout)` — waits on multiple
+/// handles. If `WaitAll` is true, returns when all are signaled; otherwise
+/// returns when any one is signaled. The return value is `WAIT_OBJECT_0 +
+/// index` of the first satisfied handle (for WaitAll=FALSE) or `WAIT_OBJECT_0`
+/// (WaitAll). Timeout semantics follow the same K2 convention as
+/// `NtWaitForSingleObject`.
 ///
 /// Every handle must be waitable (thread, event or process); an invalid,
 /// stale or non-waitable handle fails the call with `STATUS_INVALID_HANDLE`

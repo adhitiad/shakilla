@@ -36,6 +36,9 @@ fn map_pages(space: &AddressSpace, base: u64, size: u64) -> Result<(), i32> {
             .map_new_page(base + offset, USER_RW_NOEXEC)
             .is_none()
         {
+            // Release pages mapped before the failure so a failed syscall
+            // leaves no partial stack/TEB region behind.
+            memory::unmap_and_free(space, base, offset);
             return Err(STATUS_NO_MEMORY);
         }
         offset += PAGE_SIZE;
@@ -122,6 +125,12 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
     if size > MAX_STACK_SIZE {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
+    // Reject TID space exhaustion before making any mapping changes; using
+    // the last TID would leave `next_tid` unable to advance without aliasing.
+    let next_tid = match state.next_tid.checked_add(1) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
 
     let exit_trampoline = match crate::loader::find_export(
         &state.space,
@@ -144,8 +153,18 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
 
     let stack_index = state.next_stack_index;
     let teb_index = state.next_teb_index;
-    let stack_top = match stack_index
-        .saturating_add(1)
+    // Each created thread consumes whole 1 MiB stack slots from
+    // THREAD_STACK_BASE, so a stack larger than 1 MiB (up to 16 MiB) gets
+    // enough contiguous slots instead of colliding with the previous one.
+    let stack_slots = match size.checked_add(THREAD_STACK_SIZE - 1) {
+        Some(rounded) => rounded / THREAD_STACK_SIZE,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let stack_end_index = match stack_index.checked_add(stack_slots) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let stack_top = match stack_end_index
         .checked_mul(THREAD_STACK_SIZE)
         .and_then(|end| THREAD_STACK_BASE.checked_add(end))
     {
@@ -191,7 +210,7 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
         return Outcome::Status(status);
     }
     let tid = state.next_tid;
-    if let Err(status) = write_teb(&state.space, teb, 1, tid as u64, stack_base, stack_top) {
+    if let Err(status) = write_teb(&state.space, teb, pid as u64, tid as u64, stack_base, stack_top) {
         memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
         memory::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
@@ -205,6 +224,17 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
             return Outcome::Status(STATUS_NO_MEMORY);
         }
     };
+    // Install the handle before publishing output values; if any user write
+    // fails below, the slot object and generation bump are rolled back.
+    if !ht::set(
+        &mut state.handles,
+        handle,
+        ht::Handle::Thread { pid, tid },
+    ) {
+        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        memory::unmap_and_free(&state.space, stack_base, size);
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
 
     // SAFETY: `SyscallFrame` is a plain register snapshot; zero is a valid
     // starting context for every general-purpose register.
@@ -254,17 +284,11 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
         return Outcome::Status(status);
     }
 
-    // Commit: the thread becomes visible to the scheduler.
-    state.next_tid = tid.saturating_add(1);
-    state.next_stack_index = stack_index.saturating_add(1);
+    // Commit: the thread becomes visible to the scheduler. The handle is
+    // already installed, and every fallible step above has completed.
+    state.next_tid = next_tid;
+    state.next_stack_index = stack_end_index;
     state.next_teb_index = teb_index.saturating_add(1);
-    if !ht::set(
-        &mut state.handles,
-        handle,
-        ht::Handle::Thread { pid, tid },
-    ) {
-        return Outcome::Status(STATUS_NO_MEMORY);
-    }
     state.threads.push(thread);
 
     Outcome::Status(STATUS_SUCCESS)

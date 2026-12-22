@@ -43,6 +43,21 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     handle generations/stale/reuse, image paths, spawn/terminate, suspended
     resume, multi-object process waits, close-during-wait and 65
     spawn/wait/close cycles. New documented deviations D10 and D11.
+  - Post-review hardening (committed with TASK-06): `win/handles.rs::decode`
+    rejects handle values with any bit 32..63 set as invalid aliases;
+    `syscalls/threads.rs` rolls back partial stack/TEB mappings on failure,
+    rejects TID overflow before mapping, allocates whole 1 MiB stack slots
+    (up to 16 MiB), writes the actual `pid` into the TEB and installs the
+    handle before user-visible writes with rollback; `memory/paging.rs` frees
+    an allocated frame when `map_page` fails and refuses to walk shared
+    supervisor/huge intermediate entries; `memory/teardown.rs::destroy_space`
+    frees all private `PAGE_USER` PML4 slots 0..511 (not just slot 0);
+    `syscalls/process.rs` counts blocked threads with a deadline as runnable
+    during termination; `sched/wake.rs` resolves missing process/thread
+    targets to `TargetState::Invalid`; `kernel32!CreateProcessA` rejects ANSI
+    paths longer than 259 chars with `ERROR_FILENAME_EXCED_RANGE` (206);
+    `child.c` verifies main PID >= 2, TID 1 and a worker TID 2 seeing the same
+    PID on a 2 MiB stack.
 - TASK-03 Windows-compatibility conformance suite:
   `userland/samples/conformance.h`, `conformance.c` and `conformance_fs.c`
   are linked into `Apps/hello.exe` and assert the documented success and

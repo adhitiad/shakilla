@@ -136,12 +136,31 @@ is the unrelated `NtWriteFile` stdin-console behavior.
 
 ## Verification
 
-- `cargo run -p xtask -- lint` — `[lint] checked 116 source files: OK`.
+- `cargo run -p xtask -- lint` — `[lint] checked 116 source files: OK`
+  (re-run after review fixes: `E:\opencode\tmp\task06\lint-fix.log`).
+- `cargo clippy -p shakilla-kernel` — clean (`E:\opencode\tmp\task06\clippy-fix.log`).
 - `cargo run -p xtask -- test` (BIOS) — serial contains `LIFECYCLE_OK`,
   `CONFORM_ALL_OK`, `CHILD_OK`, `USER_EXIT_OK`; `[xtask] QEMU exit code: 33`;
-  `[xtask] test passed: all markers present, exit code 33`.
+  `[xtask] test passed: all markers present, exit code 33`
+  (`E:\opencode\tmp\task06\bios-fix.log`).
 - `cargo run -p xtask -- test --firmware uefi` — same markers and QEMU exit
-  code 33.
+  code 33 (`E:\opencode\tmp\task06\uefi-fix.log`).
+- Review fixes applied (uncommitted at time of writing): upper-32-bit alias
+  rejection in `win/handles.rs::decode`; partial-mapping rollback, TID overflow
+  rejection, >1 MiB stack slots, actual `pid` in `write_teb`, handle install
+  before output writes with rollback in `syscalls/threads.rs`; frame free on
+  `map_page` failure and shared supervisor/huge-entry guard in
+  `memory/paging.rs`; free all private `PAGE_USER` PML4 slots 0..511 in
+  `memory/teardown.rs`; timed-wait threads counted as runnable during
+  termination in `syscalls/process.rs`; missing-process/thread targets resolve
+  to `TargetState::Invalid` in `sched/wake.rs`; `NtWaitForMultipleObjects`
+  timeout doc comment corrected in `syscalls/waits.rs`; `CreateProcessA`
+  rejects >259-char ANSI paths with `ERROR_FILENAME_EXCED_RANGE` (206) in
+  `crates/wincompat/kernel32/src/threads.rs`; `child.c` verifies main PID >= 2,
+  TID 1, worker TID 2 sees same PID on 2 MiB stack and prints `CHILD_OK` only
+  on success; `conformance_proc.c` adds high-bit aliased handle checks and
+  oversized image path check (435 lines); `CHILD_FAIL` added to
+  `FAILURE_MARKERS` in `xtask/src/qemu/mod.rs`.
 
 ## Objective
 

@@ -77,6 +77,33 @@ static void check_handle_lifecycle(void) {
     }
 }
 
+/* Bits 32..63 are outside the handle value: an upper-bit alias must be
+   rejected instead of resolving the same live slot/generation. */
+static void check_handle_alias_bits(void) {
+    HANDLE ev = CreateEventA(0, 1, 1, 0);
+    if (ev == 0) {
+        fail("lifecycle_alias_event_create");
+        return;
+    }
+    HANDLE aliased = (HANDLE)((unsigned long long)ev | 0x100000000ULL);
+    if (WaitForSingleObject(aliased, 0) != WAIT_FAILED) {
+        fail("lifecycle_alias_wait");
+    }
+    if (GetLastError() != ERR_INVALID_HANDLE) {
+        fail_err("lifecycle_alias_wait_error", GetLastError(),
+                 ERR_INVALID_HANDLE);
+    }
+    expect_false("lifecycle_alias_setevent", SetEvent(aliased),
+                 ERR_INVALID_HANDLE);
+    expect_false("lifecycle_alias_close", CloseHandle(aliased),
+                 ERR_INVALID_HANDLE);
+    /* The rejected alias operations must not close or alter the real slot. */
+    if (WaitForSingleObject(ev, 0) != WAIT_OBJECT_0) {
+        fail("lifecycle_alias_live");
+    }
+    expect_true("lifecycle_alias_orig_close", CloseHandle(ev));
+}
+
 /* Image-path contract: only initramfs .exe paths are accepted. */
 static void check_image_paths(void) {
     PROCESS_INFORMATION pi;
@@ -103,6 +130,18 @@ static void check_image_paths(void) {
                              &pi);
     expect_false("lifecycle_flags_invalid", created != 0,
                  ERR_NOT_SUPPORTED);
+    /* Volatile stores keep the compiler from emitting a CRT `memset` call,
+       which the no-CRT samples do not link. */
+    char long_path[264];
+    volatile char *cursor = long_path;
+    for (int i = 0; i < 263; i++) {
+        cursor[i] = 'A';
+    }
+    long_path[263] = 0;
+    created = CreateProcessA((const char *)long_path, 0, 0, 0, 0, 0, 0, 0,
+                             0, &pi);
+    expect_false("lifecycle_image_too_long", created != 0,
+                 ERR_FILENAME_EXCED_RANGE);
     if (pi.h_process != 0 || pi.h_thread != 0) {
         fail("lifecycle_image_failed_outputs");
     }
@@ -386,6 +425,7 @@ static void check_spawn_cycle(void) {
 void check_conformance_proc(void) {
     DWORD before = g_failures;
     check_handle_lifecycle();
+    check_handle_alias_bits();
     check_image_paths();
     check_spawn();
     check_suspended_child();

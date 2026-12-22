@@ -8,15 +8,14 @@
 
 //! Destroy a user address space and return every frame it owns.
 //!
-//! Only PML4 slot 0 is private to a process; slots 1..512 hold the shared
-//! kernel supervisor entries copied from the kernel PML4 at creation. All
-//! Shakilla user mappings are 4 KiB pages created by
-//! `AddressSpace::map_new_page`, so every present leaf frame and every
-//! page-table frame below slot 0 is owned by the address space and is freed
-//! bottom-up.
+//! Every user page table is private to the process and carries `PAGE_USER` on
+//! its PML4 entry; supervisor-only entries copied from the kernel PML4 at
+//! creation are shared and must be left untouched. All Shakilla user mappings
+//! are 4 KiB pages created by `AddressSpace::map_new_page`, so every present
+//! user leaf frame and every private page-table frame is freed bottom-up.
 
 use super::frame::{self, phys_to_virt};
-use super::paging::{ADDR_MASK, AddressSpace, PAGE_HUGE, PAGE_PRESENT};
+use super::paging::{ADDR_MASK, AddressSpace, PAGE_HUGE, PAGE_PRESENT, PAGE_USER};
 
 /// Free every user frame, page table and the PML4 frame of `space`.
 ///
@@ -30,11 +29,13 @@ pub fn destroy_space(space: &AddressSpace) {
     // caller guarantees the space is no longer reachable from any CPU.
     unsafe {
         let pml4 = phys_to_virt(root) as *const u64;
-        let entry = *pml4;
-        if entry & PAGE_PRESENT != 0 && entry & PAGE_HUGE == 0 {
-            let pdpt = entry & ADDR_MASK;
-            free_level(pdpt, 3);
-            frame::free_frame(pdpt);
+        for slot in 0..512 {
+            let entry = *pml4.add(slot);
+            if entry & PAGE_PRESENT != 0 && entry & PAGE_USER != 0 && entry & PAGE_HUGE == 0 {
+                let child = entry & ADDR_MASK;
+                free_level(child, 3);
+                frame::free_frame(child);
+            }
         }
         frame::free_frame(root);
     }

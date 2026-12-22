@@ -31,7 +31,10 @@
   `set_next_user_gs` prepares `GS_BASE`/`KERNEL_GS_BASE` so the epilogue
   `swapgs` installs the new thread's TEB.
 - When the current process has no runnable threads, the scheduler switches to
-  another process, swapping CR3 (PML4 root) to change address spaces.
+  another process, swapping CR3 (PML4 root) to change address spaces. During
+  process termination, another process counts as runnable if it has a `Ready`
+  thread or a `Blocked` thread with a deadline, so timed waits let the
+  scheduler wait instead of ending the run early (`syscalls/process.rs`).
 - `NtCreateProcess` gives the caller both a process handle and a thread handle
   for the child's main thread in the caller's own handle table. Suspended
   children (`CREATE_PROCESS_SUSPENDED`) stay unsignaled and are not scheduled
