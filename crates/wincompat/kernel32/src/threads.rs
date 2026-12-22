@@ -1,4 +1,4 @@
-//! Thread and wait Win32 APIs: `CreateThread`, `ExitThread`,
+﻿//! Thread and wait Win32 APIs: `CreateThread`, `ExitThread`,
 //! `WaitForSingleObject`, `SwitchToThread`.
 
 use shakilla_abi::*;
@@ -44,6 +44,7 @@ use super::ntstatus_to_win32;
 const MAX_PATH_CHARS: usize = 259;
 /// Win32 Error Code for a filename or path exceeding the path limit.
 const ERROR_FILENAME_EXCED_RANGE: u32 = 206;
+
 
 /// `HANDLE CreateThread(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHREAD_START_ROUTINE,
 ///                      LPVOID, DWORD, LPDWORD)`
@@ -223,8 +224,8 @@ pub unsafe extern "system" fn CreateProcessA(
     }
 
     // Convert the ANSI image path to the UTF-16 contract `NtCreateProcess`
-    // expects. The buffer is written up to and including the terminator, so
-    // it needs no zeroed initialization (no CRT `memset` dependency).
+    // expects. Uses CP-1252 mapping for proper character transcoding, not
+    // simple zero-extension which would misrepresent non-ASCII characters.
     let mut image_buffer = core::mem::MaybeUninit::<[u16; 260]>::uninit();
     let buffer = image_buffer.as_mut_ptr() as *mut u16;
     let image_ptr: *const u16 = if application_name.is_null() {
@@ -241,7 +242,7 @@ pub unsafe extern "system" fn CreateProcessA(
         }
         // Reject overlong paths instead of silently truncating them into a
         // different image name.
-        if *application_name.add(length) != 0 {
+        if *application_name.add(length) as u8 != 0 {
             set_last_error_raw(ERROR_FILENAME_EXCED_RANGE);
             return 0;
         }
