@@ -33,6 +33,9 @@ Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, d
 - USB: validate existing UHCI path through TASK-09; design xHCI as a separate modern-controller milestone. HID keyboard/mouse and storage devices require independent tests.
 - Display/graphics: establish a low-level framebuffer/display driver contract and select one virtual GPU (for example virtio-gpu) or a documented physical GPU target. TASK-15 owns discovery, device lifecycle, memory/IRQ/DMA integration and low-level command transport; TASK-19 owns surfaces, software composition, presentation policy and the graphics pipeline above the driver. Text VGA output is not accelerated graphics.
 - Audio, camera/video, and power/thermal management only after the driver model, interrupts, DMA and device lifecycle are stable.
+- Printers and scanners (USB class-2 image-capture scanners, class-7 printers, and any other selected print/scan device class) only after the driver model, DMA and device lifecycle are stable; camera/UVC (TASK-09) stays separate from print/scan classes.
+- Other selected peripherals — game controllers (USB HID / XInput-class), fingerprint and biometric readers, smart-card readers, YubiKey-class security tokens (HMAC/FIDO/OTP), serial/RS-232-style devices and other classic peripherals — only as independently scoped additions to the matrix, never as a lump "everything works" claim.
+- Speech/voice I/O (ASR/TTS) is application/software-layer, not a driver class: it rides on audio devices (microphones/speakers) and on app-level code, so it is not a standalone matrix row — it is evaluated as a software scope built on audio device support, not as a hardware device class.
 
 ### Quality and safety
 - Require per-driver probe/remove, timeout, reset, disconnect, malformed response and failure-path tests.
@@ -47,8 +50,12 @@ Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, d
 - [ ] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
 - [ ] Define interrupt registration, deferred work, timeout and cancellation primitives.
 - [ ] Add deterministic QEMU virtio-blk and virtio-net test devices as first new driver targets.
+- [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
 - [ ] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
-- [ ] Separate xHCI, AHCI/NVMe, graphics/GPU, audio and power-management milestones by hardware target.
+- [ ] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner and other-peripheral milestones by hardware target.
+- [ ] Add printers and scanners to the matrix and evaluate them as their own device class, not folded into camera/UVC or generic USB.
+- [ ] Add security tokens (YubiKey-class), fingerprint/biometric readers and smart-card readers to the matrix as their own device classes; evaluate game controllers, audio, thermal/power monitoring and other selected peripherals individually.
+- [ ] Record speech/voice I/O as software-layer scope layered on audio device support, not as a driver device class.
 - [ ] Add per-driver success, malformed-input, timeout, reset and removal tests.
 - [ ] Record physical-device tests separately from emulator tests.
 - [ ] Audit firmware, microcode and vendor code/assets for redistribution permission.

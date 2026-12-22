@@ -27,6 +27,10 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-19](TASK-19-graphics-pipeline-and-gpu-acceleration.md) | P2 | Not started | Software composition and staged GPU acceleration |
 | [TASK-20](TASK-20-parallel-compute-runtime.md) | P2 | Not started | Bounded CPU task graph and parallel execution |
 | [TASK-21](TASK-21-adaptive-performance-manager.md) | P2 | Not started | Telemetry-driven adaptive policy and safe fallback |
+| [TASK-22](TASK-22-default-apps.md) | P2 | Not started | Default-app contract and the four supplied app candidates |
+| [TASK-23](TASK-23-windowing-gui.md) | P2 | Not started | Windowing/GUI layer — primary gate for default apps |
+| [TASK-24](TASK-24-security-and-identity-foundation.md) | P1 | Not started | Secure/measured boot, kernel hardening, identity and credential management |
+| [TASK-25](TASK-25-windows-compatibility-surface-gaps.md) | P2 | Not started | IPC, sync, registry, time/timers and other Windows-compat surface gaps |
 
 ## Checklist for task maintenance
 
@@ -39,7 +43,7 @@ This directory contains the active engineering task backlog. A task is not compl
 
 ## Dependencies and execution order
 
-Start with TASK-01. TASK-08 depends on TASK-01. TASK-04 depends on TASK-05. TASK-06 depends on TASK-05 and TASK-10. TASK-03 depends on TASK-02. TASK-07 depends on TASK-05. TASK-11 depends on TASK-01 and TASK-02. TASK-12 depends on TASK-02 and TASK-03. TASK-13 depends on TASK-01, TASK-05, TASK-06 and TASK-10. TASK-14 depends on TASK-05 and TASK-10; multi-core mapping changes remain gated on the shootdown protocol from TASK-13. TASK-15 depends on TASK-01, TASK-05, TASK-09 and TASK-10. TASK-16 depends on TASK-10, TASK-13 and TASK-14. TASK-17 depends on TASK-01 and TASK-10 and can be developed alongside TASK-13 through TASK-16. TASK-18 depends on TASK-07, TASK-15 and TASK-17. TASK-19 depends on TASK-14, TASK-15 and TASK-17. TASK-20 depends on TASK-13, TASK-14, TASK-16 and TASK-17. TASK-21 depends on TASK-13 through TASK-20 because it must consume validated subsystem controls and telemetry rather than speculate about capabilities.
+Start with TASK-01. TASK-08 depends on TASK-01. TASK-04 depends on TASK-05. TASK-06 depends on TASK-05 and TASK-10. TASK-03 depends on TASK-02. TASK-07 depends on TASK-05. TASK-11 depends on TASK-01 and TASK-02. TASK-12 depends on TASK-02 and TASK-03. TASK-13 depends on TASK-01, TASK-05, TASK-06 and TASK-10. TASK-14 depends on TASK-05 and TASK-10; multi-core mapping changes remain gated on the shootdown protocol from TASK-13. TASK-15 depends on TASK-01, TASK-05, TASK-09 and TASK-10. TASK-16 depends on TASK-10, TASK-13 and TASK-14. TASK-17 depends on TASK-01 and TASK-10 and can be developed alongside TASK-13 through TASK-16. TASK-18 depends on TASK-07, TASK-15 and TASK-17. TASK-19 depends on TASK-14, TASK-15 and TASK-17. TASK-20 depends on TASK-13, TASK-14, TASK-16, TASK-17 and TASK-23. TASK-21 depends on TASK-13 through TASK-20 and TASK-23 because it must consume validated subsystem controls and telemetry rather than speculate about capabilities. TASK-22 depends on TASK-03 (Windows compatibility contract and workload register) and can start its planning phase now; it is execution-gated on TASK-23 (windowing/GUI), TASK-19, TASK-08 and TASK-07. TASK-23 depends on TASK-19 and TASK-15 and is execution-gated on TASK-08 (deterministic input). TASK-24 depends on TASK-05, TASK-06, TASK-10 and TASK-15; its planning phase can start now. TASK-25 depends on TASK-03, TASK-06 and TASK-07; it closes the Windows-compatibility gaps that no existing task currently covers.
 
 The practical sequence is to establish VM and SMP safety, validate the driver framework and CPU state, build the benchmark/telemetry foundation in parallel, then optimize storage, graphics and CPU-parallel execution. Implement the adaptive controller only after those subsystems expose tested controls.
 
