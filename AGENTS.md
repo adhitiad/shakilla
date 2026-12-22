@@ -13,6 +13,8 @@ editing code:
 - Windows compatibility matrix: [`docs/public/api-reference.md`](docs/public/api-reference.md)
 - Internal roadmap: [`docs/internal/roadmap.md`](docs/internal/roadmap.md)
 - Internal docs index: [`docs/internal/README.md`](docs/internal/README.md)
+- Task backlog: [`docs/internal/in-progress/README.md`](docs/internal/in-progress/README.md)
+- Application compatibility register: [`docs/internal/application-compatibility-workloads.md`](docs/internal/application-compatibility-workloads.md)
 
 ## Hard rules (short version)
 
