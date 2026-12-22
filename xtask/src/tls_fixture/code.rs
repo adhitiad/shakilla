@@ -27,8 +27,8 @@
 
 use super::{
     BAD_MSG_LEN, BAD_MSG_RVA, EXPECTED_BASE_RVA, FAIL_MSG_LEN, FAIL_MSG_RVA, G_FLAG, G_FLAG2,
-    G_R8, G_RDX, G_RDX2, G_RCX, G_WRITTEN, IAT_EXITPROCESS, IAT_WRITEFILE, OK_MSG_LEN, OK_MSG_RVA,
-    TEXT_VA,
+    G_R8, G_RDX, G_RDX2, G_RCX, G_WRITTEN, IAT_EXITPROCESS, IAT_WRITEFILE, LEA_BAD_MSG_LEN,
+    LEA_BAD_MSG_RVA, LEA_TRUNC_MSG_LEN, LEA_TRUNC_MSG_RVA, OK_MSG_LEN, OK_MSG_RVA, TEXT_VA,
 };
 
 /// RVA of TLS callback 1 inside `.text`.
@@ -50,6 +50,17 @@ const EXIT_BAD_ORDER: u32 = 2;
 /// Forward-jump label ids.
 const LABEL_FAIL: usize = 0;
 const LABEL_BAD_ORDER: usize = 1;
+const LABEL_LEA_BAD: usize = 2;
+const LABEL_LEA_TRUNC: usize = 3;
+
+/// `.data` offset of `G_WRITTEN` from the image base; the entry point
+/// self-checks that a RIP-relative `lea` resolves to base + this offset.
+const G_WRITTEN_OFFSET: u32 = 0x3020;
+
+/// Exit code of the broken-lea diagnostic.
+const EXIT_LEA_BAD: u32 = 3;
+/// Exit code of the truncated-lea diagnostic.
+const EXIT_LEA_TRUNC: u32 = 4;
 
 /// A fixup target: an absolute VA or a labelled instruction.
 #[derive(Clone, Copy)]
@@ -71,7 +82,7 @@ struct Fixup {
 struct TextBuilder {
     bytes: Vec<u8>,
     fixups: Vec<Fixup>,
-    labels: [u64; 2],
+    labels: [u64; 4],
 }
 
 impl TextBuilder {
@@ -79,7 +90,7 @@ impl TextBuilder {
         Self {
             bytes: Vec::new(),
             fixups: Vec::new(),
-            labels: [0; 2],
+            labels: [0; 4],
         }
     }
 
@@ -146,7 +157,10 @@ fn emit_write_call(tb: &mut TextBuilder, msg_rva: u64, msg_len: u32) {
     tb.emit_rip(&[0x48, 0x8D, 0x15], msg_rva, 0); // lea rdx, [rip+msg]
     tb.emit(&[0x41, 0xB8]);
     tb.emit(&msg_len.to_le_bytes()); // mov r8d, len
-    tb.emit_rip(&[0x44, 0x8D, 0x0D], G_WRITTEN, 0); // lea r9, [rip+g_written]
+    // REX.W + REX.R (0x4C): `lea r9` must be the 64-bit form. The 32-bit
+    // encoding (REX.R only, 0x44) truncates the RIP-relative EA to 32 bits,
+    // which silently corrupts the pointer once the image base exceeds 4 GiB.
+    tb.emit_rip(&[0x4C, 0x8D, 0x0D], G_WRITTEN, 0); // lea r9, [rip+g_written]
     tb.emit_rip(&[0xFF, 0x15], IAT_WRITEFILE, 0); // call [rip+iat_writefile]
 }
 
@@ -220,6 +234,18 @@ pub fn build_text() -> anyhow::Result<Vec<u8>> {
     tb.emit(&[0x48, 0x39, 0xC1]); // cmp rcx, rax
     tb.emit_jump(&[0x0F, 0x85], LABEL_FAIL); // jne fail
 
+    // RIP-relative self-check: the raw lea result must either equal the
+    // bare offset (truncated 32-bit EA -> lea_trunc) or base + offset
+    // (correct 64-bit EA -> continue). RAX holds the image base.
+    tb.emit_rip(&[0x4C, 0x8D, 0x15], G_WRITTEN, 0); // lea r10, [rip+g_written]
+    tb.emit(&[0x49, 0x81, 0xFA]); // cmp r10, G_WRITTEN_OFFSET
+    tb.emit(&G_WRITTEN_OFFSET.to_le_bytes());
+    tb.emit_jump(&[0x0F, 0x84], LABEL_LEA_TRUNC); // je lea_trunc
+    tb.emit(&[0x49, 0x29, 0xC2]); // sub r10, rax
+    tb.emit(&[0x49, 0x81, 0xFA]); // cmp r10, G_WRITTEN_OFFSET
+    tb.emit(&G_WRITTEN_OFFSET.to_le_bytes());
+    tb.emit_jump(&[0x0F, 0x85], LABEL_LEA_BAD); // jne lea_bad
+
     // Both callbacks received reason == DLL_PROCESS_ATTACH.
     tb.emit_rip(&[0x83, 0x3D], G_RDX, 1); // cmp dword [rip+g_rdx], imm8
     tb.emit(&[REASON_PROCESS_ATTACH as u8]);
@@ -243,6 +269,23 @@ pub fn build_text() -> anyhow::Result<Vec<u8>> {
     emit_write_call(&mut tb, FAIL_MSG_RVA, FAIL_MSG_LEN);
     tb.emit(&[0xB9]);
     tb.emit(&EXIT_FAILURE.to_le_bytes()); // mov ecx, EXIT_FAILURE
+    tb.emit_rip(&[0xFF, 0x15], IAT_EXITPROCESS, 0); // call [rip+iat_exitprocess]
+    tb.emit(&[0xF4]); // hlt
+
+    // Broken-RIP diagnostic: the lea resolved to neither the bare offset
+    // nor base + offset.
+    tb.mark_label(LABEL_LEA_BAD);
+    emit_write_call(&mut tb, LEA_BAD_MSG_RVA, LEA_BAD_MSG_LEN);
+    tb.emit(&[0xB9]);
+    tb.emit(&EXIT_LEA_BAD.to_le_bytes()); // mov ecx, EXIT_LEA_BAD
+    tb.emit_rip(&[0xFF, 0x15], IAT_EXITPROCESS, 0); // call [rip+iat_exitprocess]
+    tb.emit(&[0xF4]); // hlt
+
+    // Truncated-EA diagnostic: the lea resolved to the bare 32-bit offset.
+    tb.mark_label(LABEL_LEA_TRUNC);
+    emit_write_call(&mut tb, LEA_TRUNC_MSG_RVA, LEA_TRUNC_MSG_LEN);
+    tb.emit(&[0xB9]);
+    tb.emit(&EXIT_LEA_TRUNC.to_le_bytes()); // mov ecx, EXIT_LEA_TRUNC
     tb.emit_rip(&[0xFF, 0x15], IAT_EXITPROCESS, 0); // call [rip+iat_exitprocess]
     tb.emit(&[0xF4]); // hlt
 

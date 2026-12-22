@@ -406,9 +406,11 @@ including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
   base-relocation table and are loadable only at their preferred bases;
   `Apps/hello.exe` (`0x140000000`) carries a one-block table. All four images
   load at their preferred bases in the fixed boot order; none carries a TLS
-  directory (the TLS fixture, preferred base `0x160000000` with a one-block
-  `DIR64` table, is generated per build and spawned by the conformance
-  suite).
+  directory. The TLS fixture (`Apps/tls_fixture.exe`, generated per build)
+  uses the preferred base `0x180000000` that deliberately collides with
+  `ntdll.dll`, forcing the loader's fallback search window and the DIR64
+  base-relocation application on every test run; the conformance suite
+  spawns it.
 
 ## Windows process environment (`win/environment.rs`)
 

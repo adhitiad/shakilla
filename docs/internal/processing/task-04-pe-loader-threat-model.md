@@ -161,6 +161,10 @@ directories is a candidate follow-up hardening item, not a phase-2 scope item.
    child path, the multi-callback chain-order fix and ntdll's
    `RtlTlsStartThunk` (SYSRET clobbers RCX). `TLS_CALLBACK_OK` is a required
    marker; `TLS_CALLBACK_FAIL` / `TLS_CALLBACK_BAD_ORDER` fail the run.
-5. **Phase 4 — pending.** Docs sync (`api-reference.md` supported-directory
-   matrix, TASK-04 checklist/evidence) and full verification (lint, clippy,
-   BIOS + UEFI QEMU).
+5. **Phase 4 — done (2026-12-22).** Docs sync (`api-reference.md` loader
+   table/image facts/failure markers, `architecture-overview.md`, CHANGELOG,
+   TASK-04 checklist reconciliation) and full verification. The fixture's
+   preferred base now deliberately collides with `ntdll.dll` so every run
+   exercises the fallback window and `apply_relocations` (DIR64 e2e); this
+   exposed and drove the fix of a 32-bit `lea r9d` encoding bug in the
+   fixture generator (REX.W restored).

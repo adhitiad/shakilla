@@ -58,6 +58,36 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     paths longer than 259 chars with `ERROR_FILENAME_EXCED_RANGE` (206);
     `child.c` verifies main PID >= 2, TID 1 and a worker TID 2 seeing the same
     PID on a 2 MiB stack.
+- TASK-04 PE loader hardening (closes K4):
+  - Threat model and invariant list
+    (`docs/internal/processing/task-04-pe-loader-threat-model.md`): threats
+    T1–T16, invariants I1–I10, error taxonomy and the supported-feature
+    matrix.
+  - Parser hardening (`crates/pe`): optional-header/data-directory area
+    consistency, section raw-data ranges validated against the file and
+    virtual spans against `SizeOfImage`, section-overlap detection
+    (`validate_section_overlaps`), new `PeError` variants
+    (`InvalidOptionalHeader`, `SectionDataOutOfBounds`,
+    `OverlappingSections`); 22 host-side tests (byte-built PE32+/PE32
+    fixtures, every-proper-prefix truncation loop, deterministic
+    byte-corruption sweep, targeted rejections).
+  - Kernel loader policy: W^X enforcement (RWX sections rejected at parse
+    time plus a page-level gate in `loader/map.rs` that fails the load when
+    any page ends up writable+executable) and rejection of images carrying
+    non-empty load-configuration (10), bound-import (11), delay-import (13)
+    or .NET CLI-header (14) directories.
+  - TLS-callback verification: `Apps/tls_fixture.exe` — a hand-built PE with
+    two TLS callbacks, generated per build by `xtask/src/tls_fixture/` and
+    self-validated with `shakilla-pe` before packing; `NtCreateProcess` now
+    runs the child's TLS callbacks (`DLL_PROCESS_ATTACH`) like the boot path;
+    ntdll exports `RtlTlsStartThunk` because `SYSRET` clobbers RCX. New
+    required marker `TLS_CALLBACK_OK`; failure markers `TLS_CALLBACK_FAIL`,
+    `TLS_CALLBACK_BAD_ORDER`, `TLS_CALLBACK_LEA_BAD`,
+    `TLS_CALLBACK_LEA_TRUNC`.
+  - The fixture's preferred base deliberately collides with `ntdll.dll`, so
+    every test run exercises the loader's fallback search window and DIR64
+    base-relocation application (`apply_relocations` previously had no
+    runtime coverage).
 - TASK-03 Windows-compatibility conformance suite:
   `userland/samples/conformance.h`, `conformance.c` and `conformance_fs.c`
   are linked into `Apps/hello.exe` and assert the documented success and
@@ -127,6 +157,14 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 
 ### Fixed
 
+- TASK-04 `loader/tls.rs` return-address chain: the old
+  `[EntryPoint, Callback_N..Callback_1]` layout made the first callback's
+  `RET` land on the entry point and skip callbacks 2..N — the chain only
+  worked for single-callback images. The stack now holds the remaining
+  callbacks in order followed by the entry point. Found while verifying K4
+  with the two-callback fixture; the fixture's `lea r9` REX.W encoding bug
+  (32-bit `lea r9d` truncating the RIP-relative EA) was found and fixed the
+  same way — the relocation-coverage change is what exposed it.
 - TASK-05 32-bit stack-argument decoding: `stack_arg` read full 64-bit slots
   for parameters the stub signatures declare as `ULONG`/`DWORD`
   (`NtWriteFile`/`NtReadFile` `Length`, registry lengths). The x64 convention

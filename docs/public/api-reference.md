@@ -201,11 +201,12 @@ Importing any of these fails PE loading with an unresolved-import error
   Only `ntdll.dll` and `kernel32.dll` exist; imports resolve against already
   loaded modules only (no on-demand DLL loading, no API sets, no KnownDLLs).
 - PE32 (32-bit), ARM64 and other machine types: rejected by the loader.
-- PE features: forwarded exports (rejected), delay-load imports, bound imports,
-  load configuration directory, resources, manifests, COM, .NET metadata, TLS
-  directory data (callbacks are chained but no shipped image carries a TLS
-  directory — K4), SEH frame-based exception handling and stack unwinding
-  (only vectored handlers exist), DLL load notifications.
+- PE features: forwarded exports (rejected), delay-load imports, bound
+  imports, load-configuration and .NET CLI-header directories (images
+  carrying them are rejected — TASK-04), resources, manifests, COM, TLS
+  directory data (callbacks are chained and verified end-to-end by
+  `Apps/tls_fixture.exe` — K4 resolved), SEH frame-based exception handling
+  and stack unwinding (only vectored handlers exist), DLL load notifications.
 - Unmodified Windows `ntdll.dll`/`kernel32.dll` binaries (see syscall
   numbering section above).
 - GUI, networking, audio, drivers, power management, SMP, fibers, APCs,
@@ -226,20 +227,21 @@ Importing any of these fails PE loading with an unresolved-import error
 | PE32 / ARM64 / other machines | Rejected |
 | Section alignment `0x1000`, file alignment 1..`0x10000` | Required |
 | ≤96 sections, `SizeOfImage` ≤256 MiB, `SizeOfHeaders` ≤ min(SizeOfImage, file size) | Enforced |
-| Section raw ranges and section ends validated against file and `SizeOfImage` | Enforced |
+| Section raw ranges and section ends validated against file and `SizeOfImage` | Enforced (parser, TASK-04) |
+| Section overlap, optional-header size and data-directory count consistency | Rejected (`OverlappingSections`, `InvalidOptionalHeader`, TASK-04) |
 | Headers and section raw data mapping | Supported |
 | BSS tails and zero-filled pages | Supported (zeroed frames) |
-| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` (≤4096 blocks, targets must lie inside the image) | Supported; other types fail |
+| Base relocations `ABSOLUTE`, `HIGHLOW`, `DIR64` (≤4096 blocks, targets must lie inside the image) | Supported; other types fail; DIR64 application verified end-to-end (fallback-base fixture load) |
 | Preferred base honored when page-aligned, in the user range (≥1 GiB) and free | Yes |
 | Fallback window when the preferred base is occupied | `0x1_0000_0000..0x3_0000_0000` (1..3 GiB), 64 KiB steps; requires a relocation directory |
-| Import resolution by name (hint/name table) and ordinal (thunk bit 63) | Supported against already loaded modules, case-insensitive base name; ≤512 descriptors, ≤65 536 thunks per descriptor, names ≤256 bytes |
+| Import resolution by name (hint/name table) and ordinal (thunk bit 63) | Supported against already loaded modules, case-insensitive base name; ≤512 descriptors, ≤65 536 thunks per descriptor, names ≤256 bytes; by-name verified end-to-end (fixture + child samples) |
 | Forwarded exports | Rejected (`exports: forwarded exports are not supported`) |
-| Delay-load imports, bound imports, load config | Ignored / unsupported |
-| TLS directory / callbacks | Parsed and chained before the entry point; unverified — no shipped image carries a TLS directory (K4) |
-| Section protections | Executable from `IMAGE_SCN_MEM_EXECUTE`, writable from `IMAGE_SCN_MEM_WRITE`, otherwise user read-only + NX; RWX sections allowed (no W^X policy) |
+| Delay-load imports (13), bound imports (11), load configuration (10), .NET CLI header (14) | Rejected — an image carrying a non-empty entry fails the load before mapping (TASK-04) |
+| TLS directory / callbacks | Chained before the entry point on both entry paths (boot `IRETQ` and child `SYSRET` frame restore) via ntdll's `RtlTlsStartThunk`; verified end-to-end by `Apps/tls_fixture.exe` (`TLS_CALLBACK_OK`) — K4 resolved |
+| Section protections | Executable from `IMAGE_SCN_MEM_EXECUTE`, writable from `IMAGE_SCN_MEM_WRITE`, otherwise user read-only + NX; RWX sections rejected (W^X at parse time plus a page-level gate in `map.rs`, TASK-04) |
 
-Relocation-table facts for the four shipped images (llvm-readobj evidence,
-TASK-03 verification):
+Image facts for the initramfs images (llvm-readobj evidence, TASK-03/04
+verification):
 
 | Image | ImageBase | Base relocation table | TLS directory |
 | --- | --- | --- | --- |
@@ -247,9 +249,13 @@ TASK-03 verification):
 | `kernel32.dll` | `0x180200000` | none — loadable only at its preferred base | none |
 | `Apps/hello.exe` | `0x140000000` | present (1 block) | none |
 | `Apps/child.exe` | `0x150000000` | none — loadable only at its preferred base | none |
+| `Apps/tls_fixture.exe` | `0x180000000` (deliberately collides with `ntdll.dll`) | present (1 block, `DIR64`) — always loaded through the fallback window with the relocation applied | present (2 callbacks, size `0x28`) |
 
-All four load at their preferred bases in the fixed boot order
-(`ntdll.dll` → `kernel32.dll` → `Apps/hello.exe`).
+The four compiler-built images load at their preferred bases in the fixed
+boot order (`ntdll.dll` → `kernel32.dll` → `Apps/hello.exe`). The TLS
+fixture is generated per build (not a compiler output) and is spawned by the
+conformance suite; its base collision makes every test run exercise the
+loader's fallback search and `apply_relocations` path.
 
 ## Environment and process contract
 
@@ -330,9 +336,11 @@ UVC_MJPEG_OK
 
 and rejects failure markers (`KERNEL PANIC`, `USER_EXCEPTION`,
 `USER_EXIT_FAILURE`, `STDIN_FAIL`, `RESUME_THREAD_FAIL`, `WAIT_MULTI_FAIL`,
-`CHILD_SPAWN_FAIL`, `CONFORM_FAIL`, ...), requiring QEMU exit code 33. The
-stdin scenario additionally prints `STDIN_READY` before the injected byte and
-`STDIN_OK` after it.
+`CHILD_SPAWN_FAIL`, `CHILD_FAIL`, `TLS_CALLBACK_FAIL`,
+`TLS_CALLBACK_BAD_ORDER`, `TLS_CALLBACK_LEA_BAD`, `TLS_CALLBACK_LEA_TRUNC`,
+`CONFORM_FAIL`), requiring QEMU exit code 33. The stdin scenario
+additionally prints `STDIN_READY` before the injected byte and `STDIN_OK`
+after it.
 
 The conformance suite prints one `CONFORM_ALL_OK` marker when every named
 check passes and one `CONFORM_FAIL <name> [err=<got> want=<want>]` line per

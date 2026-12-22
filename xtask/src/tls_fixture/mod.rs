@@ -37,8 +37,12 @@ use anyhow::{anyhow, bail, Context, Result};
 /// initramfs path of the generated fixture.
 pub const FIXTURE_PATH: &str = "Apps/tls_fixture.exe";
 
-/// Preferred image base; free in every fresh child address space.
-const IMAGE_BASE: u64 = 0x1_6000_0000;
+/// Preferred image base: intentionally identical to `ntdll.dll`'s base,
+/// which is always occupied in a fresh child address space. The loader then
+/// must use its fallback search window (1..3 GiB) and apply the DIR64 base
+/// relocation, so every test run exercises the relocation path end to end
+/// (the entry point verifies DllHandle against the relocation-patched slot).
+const IMAGE_BASE: u64 = 0x1_8000_0000;
 const SECTION_ALIGNMENT: u32 = 0x1000;
 const FILE_ALIGNMENT: u32 = 0x200;
 const SIZE_OF_IMAGE: u32 = 0x4000;
@@ -88,6 +92,12 @@ const BAD_MSG: &[u8] = b"TLS_CALLBACK_BAD_ORDER\r\n";
 const OK_MSG_LEN: u32 = 16;
 const FAIL_MSG_LEN: u32 = 16;
 const BAD_MSG_LEN: u32 = 24;
+const LEA_BAD_MSG_RVA: u64 = 0x2110;
+const LEA_BAD_MSG: &[u8] = b"TLS_CALLBACK_LEA_BAD\r\n";
+const LEA_BAD_MSG_LEN: u32 = 23;
+const LEA_TRUNC_MSG_RVA: u64 = 0x2130;
+const LEA_TRUNC_MSG: &[u8] = b"TLS_CALLBACK_LEA_TRUNC\r\n";
+const LEA_TRUNC_MSG_LEN: u32 = 24;
 
 // `.data` symbols (RVAs). All start zeroed; the loader patches the IAT.
 const G_FLAG: u64 = 0x3000; // u32: callback 1 ran
@@ -226,6 +236,8 @@ fn write_rdata(image: &mut [u8]) {
     put_rdata(image, OK_MSG_RVA, OK_MSG);
     put_rdata(image, FAIL_MSG_RVA, FAIL_MSG);
     put_rdata(image, BAD_MSG_RVA, BAD_MSG);
+    put_rdata(image, LEA_BAD_MSG_RVA, LEA_BAD_MSG);
+    put_rdata(image, LEA_TRUNC_MSG_RVA, LEA_TRUNC_MSG);
     // Relocation-patched when the image loads away from its preferred base.
     put_u64(image, RDATA_RAW + (EXPECTED_BASE_RVA - RDATA_VA) as usize, IMAGE_BASE);
 
