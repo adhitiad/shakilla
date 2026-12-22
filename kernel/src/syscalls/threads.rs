@@ -1,15 +1,15 @@
-//! Thread and wait syscalls: NtCreateThread, NtExitThread,
-//! NtWaitForSingleObject and NtYieldExecution.
+//! Thread lifecycle syscalls: NtCreateThread, NtExitThread, NtResumeThread
+//! and NtYieldExecution. The wait syscalls (NtWaitForSingleObject /
+//! NtWaitForMultipleObjects) live in `waits.rs`.
 
 use super::memory;
-use super::{handles as ht, user, Outcome, ProcessState};
-use crate::arch::interrupts::TICKS;
+use super::{handles as ht, user, Outcome, Process, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::{AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
-use crate::sched::thread::{Thread, ThreadState, WaitObject};
+use crate::sched::thread::{Thread, ThreadState};
 use crate::win::environment::PEB_ADDR;
-use core::sync::atomic::Ordering;
+use alloc::vec::Vec;
 use shakilla_abi::*;
 
 /// User stacks for created threads grow downward from this region.
@@ -18,7 +18,6 @@ const THREAD_STACK_SIZE: u64 = 0x0010_0000; // 1 MiB
 /// Per-thread TEB pages live above the main TEB/PEB region.
 const TEB_POOL_BASE: u64 = 0x0000_0000_6100_0000;
 const MAX_STACK_SIZE: u64 = 16 * 1024 * 1024;
-const QPC_UNITS_PER_TICK: u64 = 100_000;
 
 const USER_RW_NOEXEC: u64 = PAGE_USER | PAGE_WRITABLE | PAGE_NX;
 
@@ -268,82 +267,34 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
 }
 
 /// `NtExitThread(ExitStatus)` — ends the calling thread and schedules another.
-pub fn exit_thread(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let exit_code = frame.r10 as u32;
-    let current = state.current;
-    state.threads[current].state = ThreadState::Exited;
-    state.threads[current].exit_code = exit_code;
-    state.threads[current].wait = None;
-    if let Some(handle) = state.threads[current].handle {
-        crate::sched::wake_handle(state, handle);
-    }
-    Outcome::Scheduled
-}
-
-fn wait_deadline(state: &ProcessState, timeout_ptr: u64) -> Result<Option<u64>, i32> {
-    if timeout_ptr == 0 {
-        return Ok(None);
-    }
-    user::check_range(&state.space, timeout_ptr, 8, false)?;
-    let interval = user::read_u64(&state.space, timeout_ptr).map_err(|_| STATUS_ACCESS_VIOLATION)? as i64;
-    let now = TICKS.load(Ordering::Relaxed);
-    if interval < 0 {
-        let ticks = interval
-            .unsigned_abs()
-            .saturating_add(QPC_UNITS_PER_TICK - 1)
-            / QPC_UNITS_PER_TICK;
-        Ok(Some(now.saturating_add(ticks.max(1))))
-    } else if interval == 0 {
-        Ok(None)
-    } else {
-        let absolute = (interval as u64) / QPC_UNITS_PER_TICK;
-        Ok(Some(absolute))
-    }
-}
-
-/// `NtWaitForSingleObject(HANDLE, BOOLEAN Alertable, PLARGE_INTEGER Timeout)`
 ///
-/// Thread and event handles are waitable. Waiting on an exited thread or a
-/// signaled event returns immediately.
-pub fn wait_for_single_object(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let handle = frame.r10 as usize;
-    let timeout_ptr = frame.r8;
-    let deadline = match wait_deadline(state, timeout_ptr) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
-    };
-
-    match ht::get(&state.handles, handle) {
-        Some(ht::Handle::Thread(index)) => {
-            if state.threads.get(*index).map(|thread| thread.state) == Some(ThreadState::Exited) {
-                return Outcome::Status(STATUS_SUCCESS);
-            }
-        }
-        Some(ht::Handle::Event(event)) => {
-            if event.signaled {
-                return Outcome::Status(STATUS_SUCCESS);
-            }
-        }
-        _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+/// When the exiting thread was the last live thread of its process, the
+/// process terminates with this thread's exit code (Windows semantics, K3):
+/// cross-process waiters on the process handle are woken and the run either
+/// continues in another process or ends with this status.
+pub fn exit_thread(
+    processes: &mut Vec<Process>,
+    current_idx: usize,
+    frame: &SyscallFrame,
+) -> Outcome {
+    let exit_code = frame.r10 as u32;
+    let current = processes[current_idx].state.current;
+    processes[current_idx].state.threads[current].state = ThreadState::Exited;
+    processes[current_idx].state.threads[current].exit_code = exit_code;
+    processes[current_idx].state.threads[current].wait = None;
+    if let Some(handle) = processes[current_idx].state.threads[current].handle {
+        crate::sched::wake_handle(&mut processes[current_idx].state, handle);
     }
-
-    let resume_status = if deadline.is_some() {
-        STATUS_TIMEOUT
-    } else {
-        STATUS_SUCCESS
-    };
-    crate::sched::block(
-        state,
-        frame,
-        WaitObject {
-            handle: Some(handle),
-            handles: None,
-            handle_count: 0,
-            wait_all: false,
-            deadline,
-            resume_status,
-        },
-    );
+    let last_live = !processes[current_idx]
+        .state
+        .threads
+        .iter()
+        .any(|t| t.state != ThreadState::Exited);
+    if last_live {
+        return crate::syscalls::process::terminate_current_process(
+            processes, current_idx, exit_code,
+        );
+    }
     Outcome::Scheduled
 }
 
@@ -376,88 +327,4 @@ pub fn resume_thread(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome 
     Outcome::Status(previous as i32)
 }
 
-/// Returns `true` when `handle` is already satisfied: an exited thread or a
-/// signaled event.
-pub(crate) fn is_handle_signaled(state: &ProcessState, handle: usize) -> bool {
-    match ht::get(&state.handles, handle) {
-        Some(ht::Handle::Thread(index)) => {
-            state.threads[*index].state == ThreadState::Exited
-        }
-        Some(ht::Handle::Event(event)) => event.signaled,
-        _ => false,
-    }
-}
 
-/// `NtWaitForMultipleObjects(HANDLE *Handles, ULONG Count, BOOLEAN WaitAll,
-///                            ULONG Milliseconds)` — waits on multiple handles.
-/// If `WaitAll` is true, returns when all are signaled; otherwise returns when
-/// any one is signaled. The return value is WAIT_OBJECT_0 + index of the first
-/// satisfied handle (for WaitAll=FALSE) or WAIT_OBJECT_0 (for WaitAll=TRUE).
-pub fn wait_for_multiple_objects(
-    state: &mut ProcessState,
-    frame: &mut SyscallFrame,
-) -> Outcome {
-    let handles_ptr = frame.r10 as *const usize;
-    let count = frame.rdx as usize;
-    let wait_all = frame.r8 != 0;
-    let timeout_ptr = frame.r9;
-
-    if count == 0 || count > 64 {
-        return Outcome::Status(STATUS_INVALID_PARAMETER);
-    }
-    if let Err(status) = user::check_range(
-        &state.space,
-        handles_ptr as u64,
-        count * 8,
-        false,
-    ) {
-        return Outcome::Status(status);
-    }
-
-    let mut handles: [usize; 64] = [0; 64];
-    for (i, slot) in handles.iter_mut().take(count).enumerate() {
-        *slot = unsafe {
-            match user::read_u64(&state.space, handles_ptr.add(i) as u64) {
-                Ok(v) => v as usize,
-                Err(status) => return Outcome::Status(status),
-            }
-        };
-    }
-
-    // Check for immediate satisfaction.
-    if wait_all {
-        if handles.iter().take(count).all(|h| is_handle_signaled(state, *h)) {
-            return Outcome::Status(WAIT_OBJECT_0 as i32);
-        }
-    } else {
-        for (i, h) in handles.iter().take(count).enumerate() {
-            if is_handle_signaled(state, *h) {
-                return Outcome::Status((WAIT_OBJECT_0 as i32) + (i as i32));
-            }
-        }
-    }
-
-    let deadline = match wait_deadline(state, timeout_ptr) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
-    };
-
-    let resume_status = if deadline.is_some() {
-        STATUS_TIMEOUT
-    } else {
-        STATUS_SUCCESS
-    };
-    crate::sched::block(
-        state,
-        frame,
-        WaitObject {
-            handle: None,
-            handles: Some(handles),
-            handle_count: count,
-            wait_all,
-            deadline,
-            resume_status,
-        },
-    );
-    Outcome::Scheduled
-}

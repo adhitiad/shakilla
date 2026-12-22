@@ -92,7 +92,12 @@ pub unsafe extern "system" fn ExitThread(exit_code: u32) -> ! {
 /// `DWORD WaitForSingleObject(HANDLE, DWORD)`
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WaitForSingleObject(handle: usize, milliseconds: u32) -> u32 {
-    let mut timeout = (milliseconds as i64).wrapping_mul(10_000);
+    // Relative timeout in 100 ns units, negative per the NT convention: the
+    // kernel reads a positive interval as absolute PIT ticks (K2). Zero
+    // polls (the kernel times out immediately); INFINITE passes NULL.
+    let mut timeout = (milliseconds as i64)
+        .wrapping_mul(10_000)
+        .wrapping_neg();
     let timeout_ptr: *mut i64 = if milliseconds == INFINITE {
         core::ptr::null_mut()
     } else {
@@ -153,7 +158,11 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
     wait_all: i32,
     milliseconds: u32,
 ) -> u32 {
-    let mut timeout = (milliseconds as i64).wrapping_mul(10_000);
+    // Negative relative timeout per the NT convention (K2); see
+    // WaitForSingleObject for the full contract.
+    let mut timeout = (milliseconds as i64)
+        .wrapping_mul(10_000)
+        .wrapping_neg();
     let timeout_ptr: *mut i64 = if milliseconds == INFINITE {
         core::ptr::null_mut()
     } else {
@@ -181,7 +190,10 @@ pub unsafe extern "system" fn WaitForMultipleObjects(
 /// `BOOL CreateProcessA(...)`
 ///
 /// MVP: ignores most parameters, calls `NtCreateProcess` with
-/// `Apps/child.exe` hardcoded.
+/// `Apps/child.exe` hardcoded. Fills `PROCESS_INFORMATION` when provided:
+/// `hProcess` is valid in the caller's handle table and waitable; `hThread`
+/// names a thread in the CHILD's handle table and is not usable from the
+/// caller (cross-process thread handles are a TASK-06 follow-up).
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn CreateProcessA(
     _application_name: *const i8,
@@ -193,8 +205,17 @@ pub unsafe extern "system" fn CreateProcessA(
     _environment: usize,
     _current_directory: *const i8,
     _startup_info: usize,
-    _process_information: usize,
+    process_information: usize,
 ) -> i32 {
+    /// Win32 `PROCESS_INFORMATION` layout (24 bytes on x64).
+    #[repr(C)]
+    struct ProcessInformation {
+        h_process: usize,
+        h_thread: usize,
+        process_id: u32,
+        thread_id: u32,
+    }
+
     // MVP: always create child.exe. In a full implementation we would parse
     // the application name/command line and pass it to NtCreateProcess.
     let mut process_handle = 0usize;
@@ -208,6 +229,16 @@ pub unsafe extern "system" fn CreateProcessA(
         &mut thread_handle,
     );
     if status >= 0 {
+        if process_information != 0 {
+            // SAFETY: the caller passed a valid pointer to a writable
+            // 24-byte PROCESS_INFORMATION buffer per the Win32 contract; the
+            // fields are plain integers with no provenance requirements.
+            let out = process_information as *mut ProcessInformation;
+            (*out).h_process = process_handle;
+            (*out).h_thread = thread_handle;
+            (*out).process_id = process_id;
+            (*out).thread_id = 1; // the child's main thread is TID 1
+        }
         set_last_error_raw(ERROR_SUCCESS);
         1
     } else {

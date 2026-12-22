@@ -1,7 +1,9 @@
 //! Process termination syscalls.
 
-use super::{Outcome, ProcessState};
+use super::{Outcome, Process};
 use crate::arch::syscall::SyscallFrame;
+use crate::sched::thread::ThreadState;
+use alloc::vec::Vec;
 use shakilla_abi::*;
 
 /// End the whole run. Status 0 prints `USER_EXIT_OK` and asks QEMU for exit
@@ -17,13 +19,49 @@ pub fn exit_process(exit_status: u32) -> ! {
 
 /// `NtTerminateProcess(ProcessHandle, ExitStatus)`
 ///
-/// Only the current process pseudo handle is supported. This ends every thread
-/// and the QEMU run immediately.
-pub fn terminate_process(_state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
+/// Only the current-process pseudo handle is supported. Terminating the
+/// current process ends *that process*, not the run (K3): every thread of
+/// the process is marked Exited, cross-process waiters on its handle are
+/// woken, the scheduler switches to another runnable process when one
+/// exists, and the run ends with `exit_status` only when no runnable
+/// process remains.
+pub fn terminate_process(
+    processes: &mut Vec<Process>,
+    current_idx: usize,
+    frame: &SyscallFrame,
+) -> Outcome {
     let process = frame.r10;
     let exit_status = frame.rdx as u32;
     if process != CURRENT_PROCESS as u64 {
         return Outcome::Status(STATUS_INVALID_HANDLE);
     }
-    exit_process(exit_status)
+    terminate_current_process(processes, current_idx, exit_status)
+}
+
+/// Terminate the current process: mark every thread Exited, wake the
+/// system-wide process-handle waiters, then switch to another runnable
+/// process or end the run with `status`. Shared by `NtTerminateProcess`,
+/// `NtTerminateProcessEx` (current target) and last-thread `NtExitThread`.
+pub fn terminate_current_process(
+    processes: &mut Vec<Process>,
+    current_idx: usize,
+    status: u32,
+) -> Outcome {
+    {
+        let state = &mut processes[current_idx].state;
+        for thread in &mut state.threads {
+            thread.state = ThreadState::Exited;
+            thread.wait = None;
+        }
+    }
+    crate::sched::wake_process(processes, current_idx);
+    let other_ready = processes
+        .iter()
+        .enumerate()
+        .any(|(i, p)| i != current_idx && p.state.threads.iter().any(|t| t.is_ready()));
+    if other_ready {
+        Outcome::Scheduled
+    } else {
+        exit_process(status)
+    }
 }

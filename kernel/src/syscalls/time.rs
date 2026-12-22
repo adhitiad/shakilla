@@ -71,12 +71,12 @@ pub fn delay_execution(state: &mut ProcessState, frame: &mut SyscallFrame) -> Ou
 
     crate::sched::block(
         state,
-        frame,
         WaitObject {
             handle: None,
             handles: None,
             handle_count: 0,
             wait_all: false,
+            process: None,
             deadline: Some(deadline),
             resume_status: STATUS_SUCCESS,
         },

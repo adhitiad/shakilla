@@ -290,34 +290,25 @@ pub fn terminate_process_ex(
         return Outcome::Status(STATUS_INVALID_HANDLE);
     };
 
-    // Mark all threads in target process as Exited.
+    // Terminating the current process: the shared termination path wakes
+    // process-handle waiters, switches to another runnable process and ends
+    // the run with `exit_status` only when none remains (K3).
+    if target_idx == current_idx {
+        return crate::syscalls::process::terminate_current_process(
+            processes, current_idx, exit_status,
+        );
+    }
+
+    // Terminating another process: mark its threads Exited and wake any
+    // process-handle waiters system-wide. The process object itself stays
+    // in the table until cleanup lands (TASK-06).
     {
         let target = &mut processes[target_idx];
         for thread in &mut target.state.threads {
             thread.state = ThreadState::Exited;
+            thread.wait = None;
         }
     }
-
-    // If terminating current process, switch to another runnable process.
-    if target_idx == current_idx {
-        let next_idx = processes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != current_idx)
-            .find(|(_, p)| p.state.threads.iter().any(|t| t.is_ready()))
-            .map(|(i, _)| i);
-
-        match next_idx {
-            Some(idx) => {
-                *CURRENT_PROCESS_INDEX.lock() = idx;
-                Outcome::Scheduled
-            }
-            None => {
-                // No other runnable process: this diverges (ends the run).
-                crate::syscalls::process::exit_process(exit_status)
-            }
-        }
-    } else {
-        Outcome::Status(STATUS_SUCCESS)
-    }
+    crate::sched::wake_process(processes, target_idx);
+    Outcome::Status(STATUS_SUCCESS)
 }

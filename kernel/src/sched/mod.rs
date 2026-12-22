@@ -12,8 +12,9 @@
 use crate::arch::syscall::{set_next_user_gs, SyscallFrame};
 use crate::sched::thread::{ThreadState, WaitObject};
 use crate::syscalls::{Process, ProcessState};
+use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
-use shakilla_abi::STATUS_SUCCESS;
+use shakilla_abi::{STATUS_SUCCESS, WAIT_OBJECT_0};
 
 pub mod thread;
 
@@ -177,68 +178,27 @@ fn wait_until(deadline: u64) {
     }
 }
 
-/// Block the current thread until `wait` is satisfied, then schedule within
-/// the same process.
-pub fn block(state: &mut ProcessState, frame: &mut SyscallFrame, wait: WaitObject) {
+/// Mark the current thread Blocked on `wait`. The handler returns
+/// `Outcome::Scheduled` and dispatch then calls [`schedule`], which picks
+/// the next runnable thread — in this process **or in another one** (a
+/// cross-process switch must never end the run while another process has
+/// work). Waking paths (`wake_handle`, `wake_process`, deadline wakes) set
+/// the resumed thread's status in its saved frame; `schedule` overwrites
+/// the saved frame with the live one, so no status write is needed here.
+pub fn block(state: &mut ProcessState, wait: WaitObject) {
     let current = state.current;
     state.threads[current].state = ThreadState::Blocked;
     state.threads[current].wait = Some(wait);
-    state.threads[current].frame.rax = wait.resume_status as u32 as u64;
-    schedule_inner(state, frame);
 }
 
-/// Inner schedule that stays within one process (used by `block`).
-fn schedule_inner(state: &mut ProcessState, frame: &mut SyscallFrame) {
-    let current = state.current;
-    state.threads[current].frame = *frame;
-    if state.threads[current].state == ThreadState::Running {
-        state.threads[current].state = ThreadState::Ready;
-    }
-
-    loop {
-        if let Some(index) = find_ready_in_state(state, state.current) {
-            load_thread(state, index, frame);
-            return;
-        }
-
-        let now = ticks();
-        let mut woke = false;
-        for thread in &mut state.threads {
-            if let ThreadState::Blocked = thread.state {
-                if let Some(wait) = thread.wait {
-                    if let Some(deadline) = wait.deadline {
-                        if deadline <= now {
-                            thread.state = ThreadState::Ready;
-                            thread.frame.rax = wait.resume_status as u32 as u64;
-                            thread.wait = None;
-                            woke = true;
-                        }
-                    }
-                }
-            }
-        }
-        if woke {
-            continue;
-        }
-
-        if let Some(deadline) = state
-            .threads
-            .iter()
-            .filter_map(|thread| match thread.state {
-                ThreadState::Blocked => thread.wait?.deadline,
-                _ => None,
-            })
-            .min()
-        {
-            wait_until(deadline);
-            continue;
-        }
-
-        crate::syscalls::process::exit_process(0);
-    }
-}
-
-/// Wake every thread blocked on `handle` with `STATUS_SUCCESS`.
+/// Wake every thread blocked on `handle`.
+///
+/// Single-object waiters match the handle directly and resume with
+/// `STATUS_SUCCESS` (= `WAIT_OBJECT_0`). Multi-object waiters from
+/// `NtWaitForMultipleObjects` are re-evaluated against their whole set
+/// (K1): a `WaitAll` waiter wakes with `WAIT_OBJECT_0` once every handle is
+/// satisfied; a wait-any waiter wakes with `WAIT_OBJECT_0 + index` of the
+/// first satisfied handle.
 pub fn wake_handle(state: &mut ProcessState, handle: usize) {
     // Auto-reset events are consumed by the first waiter.
     if let Some(crate::win::handles::Handle::Event(event)) =
@@ -252,15 +212,54 @@ pub fn wake_handle(state: &mut ProcessState, handle: usize) {
             }
         }
     }
-    for thread in state.threads.iter_mut() {
+    // Evaluate the waiters first (immutable borrow), then apply (mutable).
+    let mut wakes: Vec<(usize, u64)> = Vec::new();
+    for (index, thread) in state.threads.iter().enumerate() {
         if thread.state != ThreadState::Blocked {
             continue;
         }
-        if let Some(wait) = thread.wait {
-            if wait.handle == Some(handle) {
-                thread.state = ThreadState::Ready;
-                thread.wait = None;
-                thread.frame.rax = STATUS_SUCCESS as u32 as u64;
+        let Some(wait) = thread.wait else {
+            continue;
+        };
+        if wait.handle == Some(handle) {
+            wakes.push((index, STATUS_SUCCESS as u32 as u64));
+        } else if let Some(handles) = wait.handles {
+            let signaled = |i: usize| {
+                crate::syscalls::waits::is_handle_signaled(state, handles[i])
+            };
+            if wait.wait_all {
+                if (0..wait.handle_count).all(signaled) {
+                    wakes.push((index, WAIT_OBJECT_0 as u32 as u64));
+                }
+            } else if let Some(first) = (0..wait.handle_count).position(signaled) {
+                wakes.push((index, (WAIT_OBJECT_0 + first as u32) as u64));
+            }
+        }
+    }
+    for (index, status) in wakes {
+        let thread = &mut state.threads[index];
+        thread.state = ThreadState::Ready;
+        thread.wait = None;
+        thread.frame.rax = status;
+    }
+}
+
+/// Wake every thread — in any process — blocked on the given process index
+/// with `STATUS_SUCCESS`. Called when a process terminates so that parents
+/// waiting on the `NtCreateProcess` process handle resume; a per-process
+/// handle table cannot express this wake, hence the system-wide scan (K3).
+pub fn wake_process(processes: &mut [Process], terminated_idx: usize) {
+    for process in processes.iter_mut() {
+        for thread in &mut process.state.threads {
+            if thread.state != ThreadState::Blocked {
+                continue;
+            }
+            if let Some(wait) = thread.wait {
+                if wait.process == Some(terminated_idx) {
+                    thread.state = ThreadState::Ready;
+                    thread.wait = None;
+                    thread.frame.rax = STATUS_SUCCESS as u32 as u64;
+                }
             }
         }
     }

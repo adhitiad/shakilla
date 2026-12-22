@@ -7,9 +7,11 @@
  *
  * Every check asserts the behavior documented in
  * docs/public/api-reference.md, including the deviations from real Windows
- * that the matrix flags. Known-broken paths (blocking multi-object waits,
- * child-process spawn) are deliberately not tested; see the matrix and
- * TASK-06.
+ * that the matrix flags. The former known-broken paths (blocking
+ * multi-object waits, child-process spawn, timeout sign convention) are
+ * covered by the K1/K2/K3 fix batch; remaining lifecycle gaps (cross-
+ * process thread handles, suspended-child resume, zombie cleanup) stay
+ * with TASK-06.
  */
 #ifndef SHAKILLA_CONFORMANCE_H
 #define SHAKILLA_CONFORMANCE_H
@@ -48,6 +50,21 @@ __declspec(dllimport) HANDLE __stdcall CreateEventW(void *, int, int, const WCHA
 __declspec(dllimport) int __stdcall SetEvent(HANDLE);
 __declspec(dllimport) int __stdcall ResetEvent(HANDLE);
 __declspec(dllimport) int __stdcall TerminateProcess(HANDLE, DWORD);
+
+/* Win32 PROCESS_INFORMATION layout (24 bytes on x64), filled by
+   CreateProcessA. hProcess is valid in the caller's table and waitable;
+   hThread names a thread in the child's table and is NOT usable from the
+   caller (documented limitation). */
+typedef struct {
+    void *h_process;
+    void *h_thread;
+    unsigned int process_id;
+    unsigned int thread_id;
+} PROCESS_INFORMATION;
+
+__declspec(dllimport) int __stdcall CreateProcessA(const char *, char *, void *, void *,
+                                                   int, DWORD, void *, const char *,
+                                                   void *, PROCESS_INFORMATION *);
 __declspec(dllimport) HANDLE __stdcall GetCurrentProcess(void);
 __declspec(dllimport) HANDLE __stdcall GetCurrentThread(void);
 __declspec(dllimport) DWORD __stdcall TlsAlloc(void);
@@ -99,5 +116,6 @@ void expect_alloc_fail(const char *name, LPVOID got, DWORD err, DWORD want_error
 /* Suite entry points. */
 void run_conformance(HANDLE stdout_handle);
 void check_conformance_files(void);
+void check_conformance_proc(void);
 
 #endif /* SHAKILLA_CONFORMANCE_H */

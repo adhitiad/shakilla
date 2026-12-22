@@ -56,6 +56,7 @@ syscall_stub!(NtResetEvent, shakilla_abi::SSN_NT_RESET_EVENT);
 syscall_stub!(NtResumeThread, shakilla_abi::SSN_NT_RESUME_THREAD);
 syscall_stub!(NtWaitForMultipleObjects, shakilla_abi::SSN_NT_WAIT_FOR_MULTIPLE_OBJECTS);
 syscall_stub!(NtCreateProcess, shakilla_abi::SSN_NT_CREATE_PROCESS);
+syscall_stub!(NtTerminateProcessEx, shakilla_abi::SSN_NT_TERMINATE_PROCESS_EX);
 syscall_stub!(NtAddVectoredExceptionHandler, shakilla_abi::SSN_NT_ADD_VECTORED_EXCEPTION_HANDLER);
 syscall_stub!(NtRemoveVectoredExceptionHandler, shakilla_abi::SSN_NT_REMOVE_VECTORED_EXCEPTION_HANDLER);
 syscall_stub!(NtExceptionComplete, shakilla_abi::SSN_NT_EXCEPTION_COMPLETE);
