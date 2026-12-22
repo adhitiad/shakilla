@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Shakilla contributors
+//
+// Open-source use is governed by the MIT License (LICENSE-MIT-LEGACY).
+// Commercial use of a Shakilla derivative requires a separate Shakilla
+// Commercial License (COMMERCIAL_LICENSE.md, currently a draft). The Shakilla
+// Community Source License (LICENSE) is a draft and is not yet effective.
+
 //! Positive-path conformance tests for the `shakilla-pe` parser (TASK-04):
 //! valid minimal fixtures parse, accessors return the written values, and
 //! out-of-range reads fail structurally.

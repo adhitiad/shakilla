@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Shakilla contributors
+//
+// Open-source use is governed by the MIT License (LICENSE-MIT-LEGACY).
+// Commercial use of a Shakilla derivative requires a separate Shakilla
+// Commercial License (COMMERCIAL_LICENSE.md, currently a draft). The Shakilla
+// Community Source License (LICENSE) is a draft and is not yet effective.
+
 //! Shared fixture builder for the `shakilla-pe` integration tests.
 //!
 //! Builds minimal, valid PE32+ and PE32 images byte by byte so hostile-input
