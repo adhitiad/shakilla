@@ -17,6 +17,12 @@ pub enum PeError {
     UnsupportedMagic,
     /// The section table is malformed or extends past the image.
     InvalidSectionTable,
+    /// The optional header size or data-directory count is inconsistent.
+    InvalidOptionalHeader,
+    /// A section's raw-data or virtual range extends outside the image.
+    SectionDataOutOfBounds,
+    /// Two sections claim overlapping virtual-address ranges.
+    OverlappingSections,
 }
 
 impl fmt::Display for PeError {
@@ -28,6 +34,9 @@ impl fmt::Display for PeError {
             PeError::UnsupportedMachine => "unsupported COFF machine",
             PeError::UnsupportedMagic => "unsupported optional header magic",
             PeError::InvalidSectionTable => "invalid section table",
+            PeError::InvalidOptionalHeader => "invalid optional header",
+            PeError::SectionDataOutOfBounds => "section data out of bounds",
+            PeError::OverlappingSections => "sections overlap in virtual address space",
         };
         formatter.write_str(message)
     }

@@ -13,6 +13,13 @@ pub const MACHINE_I386: u16 = 0x014C;
 /// TLS data directory index (IMAGE_DIRECTORY_ENTRY_TLS).
 pub const TLS_DIRECTORY_INDEX: usize = 9;
 
+/// Data-directory table base inside a PE32 optional header (fixed fields
+/// occupy bytes 0..96).
+const DIRECTORY_BASE_PE32: u16 = 96;
+/// Data-directory table base inside a PE32+ optional header (fixed fields
+/// occupy bytes 0..112; `ImageBase` is 8 bytes wide).
+const DIRECTORY_BASE_PE32_PLUS: u16 = 112;
+
 /// Parsed PE image headers without copying the section table.
 #[derive(Debug, Clone, Copy)]
 pub struct PeImage<'a> {
@@ -48,11 +55,26 @@ impl<'a> PeImage<'a> {
         if magic != 0x10B && magic != 0x20B {
             return Err(PeError::UnsupportedMagic);
         }
-        if magic == 0x10B {
-            OptionalHeader32::parse(data, optional_offset)?;
+        // The advertised data-directory area must fit inside
+        // SizeOfOptionalHeader, otherwise directory reads would run past the
+        // header into the section table (threat model T4/T5).
+        let size_of_image = if magic == 0x10B {
+            let header = OptionalHeader32::parse(data, optional_offset)?;
+            validate_directory_area(
+                header.number_of_rva_and_sizes,
+                coff.size_of_optional_header,
+                DIRECTORY_BASE_PE32,
+            )?;
+            header.size_of_image
         } else {
-            OptionalHeader64::parse(data, optional_offset)?;
-        }
+            let header = OptionalHeader64::parse(data, optional_offset)?;
+            validate_directory_area(
+                header.number_of_rva_and_sizes,
+                coff.size_of_optional_header,
+                DIRECTORY_BASE_PE32_PLUS,
+            )?;
+            header.size_of_image
+        };
         let section_offset = optional_offset
             .checked_add(coff.size_of_optional_header as usize)
             .ok_or(PeError::BufferTooShort)?;
@@ -65,6 +87,20 @@ impl<'a> PeImage<'a> {
             .ok_or(PeError::BufferTooShort)?;
         if section_end > data.len() {
             return Err(PeError::InvalidSectionTable);
+        }
+        // The section table fits in the buffer, so every header read below is
+        // in bounds. Validate raw-data and virtual ranges before the image is
+        // ever mapped (threat model T6/T7).
+        for index in 0..coff.number_of_sections {
+            let offset = section_offset
+                .checked_add(
+                    (index as usize)
+                        .checked_mul(SectionHeader::SIZE)
+                        .ok_or(PeError::BufferTooShort)?,
+                )
+                .ok_or(PeError::BufferTooShort)?;
+            let section = SectionHeader::parse(data, offset)?;
+            validate_section_ranges(&section, data.len(), size_of_image)?;
         }
 
         Ok(Self {
@@ -103,9 +139,40 @@ impl<'a> PeImage<'a> {
         }
         let offset = self
             .section_offset
-            .checked_add(index as usize * SectionHeader::SIZE)
+            .checked_add(
+                (index as usize)
+                    .checked_mul(SectionHeader::SIZE)
+                    .ok_or(PeError::BufferTooShort)?,
+            )
             .ok_or(PeError::BufferTooShort)?;
         SectionHeader::parse(self.data, offset)
+    }
+
+    /// Check that no two sections overlap in virtual address space (threat
+    /// model T8). Pairwise O(n²) over section-header reads: callers must
+    /// bound the section count first — the kernel loader caps images at 96
+    /// sections before calling this.
+    pub fn validate_section_overlaps(&self) -> Result<(), PeError> {
+        let count = self.coff.number_of_sections;
+        for outer in 0..count {
+            let first = self.section(outer)?;
+            let (first_start, first_end) = section_span(&first)?;
+            if first_start == first_end {
+                // An empty section cannot overlap anything.
+                continue;
+            }
+            for inner in (outer + 1)..count {
+                let second = self.section(inner)?;
+                let (second_start, second_end) = section_span(&second)?;
+                if second_start == second_end {
+                    continue;
+                }
+                if first_start < second_end && second_start < first_end {
+                    return Err(PeError::OverlappingSections);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Optional-header magic (`0x10B` or `0x20B`).
@@ -172,9 +239,11 @@ impl<'a> PeImage<'a> {
             return Ok(DataDirectory::default());
         }
         let base = match self.optional_magic()? {
-            0x10B => optional_offset + 96,
-            _ => optional_offset + 112,
-        };
+            0x10B => DIRECTORY_BASE_PE32 as usize,
+            _ => DIRECTORY_BASE_PE32_PLUS as usize,
+        }
+        .checked_add(optional_offset)
+        .ok_or(PeError::BufferTooShort)?;
         let offset = base
             .checked_add(index.checked_mul(8).ok_or(PeError::BufferTooShort)?)
             .ok_or(PeError::BufferTooShort)?;
@@ -188,4 +257,60 @@ impl<'a> PeImage<'a> {
     pub fn tls_directory(&self) -> Result<DataDirectory, PeError> {
         self.data_directory(crate::loader::TLS_DIRECTORY_INDEX)
     }
+}
+
+/// The advertised data-directory area must fit inside `SizeOfOptionalHeader`
+/// (threat model T4/T5); otherwise directory reads would run past the header
+/// into the section table.
+fn validate_directory_area(
+    count: u32,
+    size_of_optional_header: u16,
+    directory_base: u16,
+) -> Result<(), PeError> {
+    let header_size = u64::from(size_of_optional_header);
+    let base = u64::from(directory_base);
+    if header_size < base {
+        return Err(PeError::InvalidOptionalHeader);
+    }
+    // `count` is a u32, so `count * 8` cannot overflow u64.
+    if u64::from(count) * 8 > header_size - base {
+        return Err(PeError::InvalidOptionalHeader);
+    }
+    Ok(())
+}
+
+/// Validate one section's raw-data and virtual ranges (threat model T6/T7):
+/// raw data must lie inside the file buffer and the virtual span inside
+/// `SizeOfImage`.
+fn validate_section_ranges(
+    section: &SectionHeader,
+    data_len: usize,
+    size_of_image: u32,
+) -> Result<(), PeError> {
+    if section.size_of_raw_data > 0 {
+        let end = (section.pointer_to_raw_data as usize)
+            .checked_add(section.size_of_raw_data as usize)
+            .ok_or(PeError::SectionDataOutOfBounds)?;
+        if end > data_len {
+            return Err(PeError::SectionDataOutOfBounds);
+        }
+    }
+    let span = section.virtual_size.max(section.size_of_raw_data) as u64;
+    let image_end = (section.virtual_address as u64)
+        .checked_add(span)
+        .ok_or(PeError::SectionDataOutOfBounds)?;
+    if image_end > u64::from(size_of_image) {
+        return Err(PeError::SectionDataOutOfBounds);
+    }
+    Ok(())
+}
+
+/// Virtual-address span of one section: start inclusive, end exclusive.
+fn section_span(section: &SectionHeader) -> Result<(u64, u64), PeError> {
+    let start = u64::from(section.virtual_address);
+    let span = u64::from(section.virtual_size.max(section.size_of_raw_data));
+    let end = start
+        .checked_add(span)
+        .ok_or(PeError::OverlappingSections)?;
+    Ok((start, end))
 }

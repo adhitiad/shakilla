@@ -41,6 +41,12 @@ impl<'a> Pe<'a> {
         if image.section_count() > MAX_SECTIONS {
             return Err("pe: invalid section count");
         }
+        // Section raw-data and virtual ranges are validated structurally by
+        // `PeImage::parse`; overlaps are checked here once the section count
+        // is bounded by the kernel cap (threat model T6-T8).
+        image
+            .validate_section_overlaps()
+            .map_err(pe_error_message)?;
         let size_of_image = image.size_of_image().map_err(pe_error_message)?;
         if size_of_image == 0 || size_of_image > MAX_IMAGE_SIZE {
             return Err("pe: unreasonable image size");
@@ -48,24 +54,6 @@ impl<'a> Pe<'a> {
         let size_of_headers = image.size_of_headers().map_err(pe_error_message)?;
         if size_of_headers > size_of_image || size_of_headers as usize > data.len() {
             return Err("pe: invalid SizeOfHeaders");
-        }
-        // Validate every section header and its raw range against the file.
-        for index in 0..image.section_count() {
-            let section = image.section(index).map_err(pe_error_message)?;
-            if section.size_of_raw_data > 0 {
-                let end = (section.pointer_to_raw_data as usize)
-                    .checked_add(section.size_of_raw_data as usize)
-                    .ok_or("pe: section offset overflow")?;
-                if end > data.len() {
-                    return Err("pe: section raw data out of file");
-                }
-            }
-            let image_end = (section.virtual_address as u64)
-                .checked_add(section.size_of_raw_data.max(section.virtual_size) as u64)
-                .ok_or("pe: section address overflow")?;
-            if image_end > size_of_image as u64 {
-                return Err("pe: section exceeds SizeOfImage");
-            }
         }
         Ok(Self { image })
     }
@@ -144,5 +132,8 @@ fn pe_error_message(error: PeError) -> &'static str {
         PeError::UnsupportedMachine => "pe: unsupported machine",
         PeError::UnsupportedMagic => "pe: unsupported optional header",
         PeError::InvalidSectionTable => "pe: invalid section table",
+        PeError::InvalidOptionalHeader => "pe: invalid optional header",
+        PeError::SectionDataOutOfBounds => "pe: section data out of bounds",
+        PeError::OverlappingSections => "pe: overlapping sections",
     }
 }
