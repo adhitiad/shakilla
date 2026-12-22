@@ -28,24 +28,26 @@
 - When the thread function returns, the saved return address is
   `ntdll!RtlUserThreadStart`, which forwards `EAX` to `NtExitThread`.
 - `NtExitThread` marks the thread Exited, wakes waiters on its handle and
-  reschedules; when no thread remains in the current process, another process
-  is selected. When no process has runnable threads, the run ends.
+  reschedules. When the calling thread was the process's last live thread, the
+  process itself terminates with the thread's exit code (K3): same-process
+  process-handle waiters wake and, if no other process has a runnable thread,
+  the run ends.
 
 ## Syscalls
 
 | SSN | Name | Notes |
 | --- | --- | --- |
 | `0x08` | `NtCreateThread` | Maps a 1 MiB user stack (or requested page-aligned size up to 16 MiB) and a TEB, queues Ready or Suspended (`CREATE_SUSPENDED`). |
-| `0x09` | `NtExitThread` | Terminates calling thread, wakes waiters, reschedules. |
-| `0x0A` | `NtWaitForSingleObject` | Waits on a thread or event handle; timeout in 100 ns units (negative relative, positive absolute, null/zero infinite). |
+| `0x09` | `NtExitThread` | Terminates calling thread, wakes waiters, reschedules; last live thread terminates the process (K3). |
+| `0x0A` | `NtWaitForSingleObject` | Waits on a thread, event or process handle; timeout in 100 ns units (NT convention, K2: negative relative, zero poll, positive absolute PIT ticks, null infinite). |
 | `0x0D` | `NtYieldExecution` | Gives another Ready thread the CPU. |
 | `0x0F` | `NtCreateEvent` | Manual- or auto-reset event. |
 | `0x10` | `NtSetEvent` | Signals event, wakes blocked threads; auto-reset consumed by first waiter. |
 | `0x11` | `NtResetEvent` | Clears event state. |
 | `0x12` | `NtResumeThread` | Moves a `Suspended` thread to `Ready`; returns previous suspend count (0 or 1). |
-| `0x13` | `NtWaitForMultipleObjects` | Waits on up to 64 handles; `WaitAll` waits for all, otherwise any one. Timeouts use PIT ticks. |
-| `0x17` | `NtCreateProcess` | Creates a new process with its own address space; loads a PE from initramfs; creates main thread in Ready or Suspended state. |
-| `0x18` | `NtTerminateProcessEx` | Terminates a process by handle; if current process, switches to another runnable process. |
+| `0x13` | `NtWaitForMultipleObjects` | Waits on up to 64 thread/event handles; `WaitAll` waits for all, otherwise any one. Timeout semantics follow K2. Process handles are rejected with `STATUS_NOT_SUPPORTED`. |
+| `0x17` | `NtCreateProcess` | Creates a new process with its own address space; loads a PE from initramfs; creates main thread in Ready or Suspended state. K3: the process handle is waitable by the caller. |
+| `0x18` | `NtTerminateProcessEx` | Terminates a process by handle; if current process, switches to another runnable process. Reachable from user mode since the K-fix batch (ntdll stub). |
 
 ## User-mode wrappers
 
@@ -59,29 +61,34 @@ this area: the syscall epilogue returned the SSN instead of the NTSTATUS in
 `kernel32` matched `STATUS_TIMEOUT` (success severity, `0x102`) only after
 the `>= 0` arm, so timed waits reported `WAIT_OBJECT_0`.
 
-Remaining known defects (compatibility matrix K1–K3, owned by TASK-06):
+The K-fix batch resolved the former K1–K3 defects:
 
-- A thread that actually **blocks** in `NtWaitForMultipleObjects` is never
-  woken: `wake_handle` only matches `WaitObject.handle` (single-object
-  waits) and ignores the `handles` array.
-- `kernel32` passes wait timeouts as positive 100 ns values, which the
-  kernel interprets as absolute PIT ticks; Windows uses negative relative
-  values. `WaitForSingleObject(h, 0)` waits infinitely instead of polling.
-- `CreateProcessA` is dormant and never spawns a child; a child's
-  `ExitProcess` would end the whole run because per-process termination
-  (SSN `0x18`) has no `ntdll.dll` stub.
+- **K1 (fixed):** `wake_handle` now evaluates every blocked waiter —
+  single- and multi-object — in two passes: an immutable evaluation decides
+  which waiters are satisfied (`WaitAll`: all handles signaled; `WaitAny`:
+  any one, resume value `WAIT_OBJECT_0 + first index`), then a mutation pass
+  flips them to Ready and stores the resume status in their saved frames.
+- **K2 (fixed):** `kernel32` wait wrappers send negative relative timeouts
+  (`ms × 10000`, negated); the kernel decodes negative = relative ticks from
+  now, zero = poll, positive = absolute PIT ticks (NT convention), null =
+  infinite.
+- **K3 (fixed):** `NtTerminateProcess(CURRENT_PROCESS)` terminates only the
+  calling process; `NtWaitForSingleObject` accepts process handles (satisfied
+  when all the target's threads exited) and cross-process wakes go through
+  `sched::wake_process`; the dispatcher persists `current_idx` back to
+  `CURRENT_PROCESS_INDEX` after `schedule()`, so cross-process switches no
+  longer leave it stale; the last-thread `NtExitThread` auto-terminates its
+  process; `NtTerminateProcessEx` has an `ntdll` stub; `CreateProcessA` fills
+  `PROCESS_INFORMATION` (`hProcess` waitable, `hThread` is a child-table value
+  — deviation D1).
 
 ## Known limits
 
 - No priority scheduling, no CPU affinity.
-- `block()` schedules via `schedule_inner`, and dispatch then calls
-  `schedule()` again for the handler's `Outcome::Scheduled` — a redundant
-  double scheduling. It is harmless today (the loaded thread is briefly
-  marked Ready and reloaded, or another Ready thread runs first) but should
-  be cleaned up when wait-lifecycle work lands (TASK-06, TASK-05 audit).
 - Per-thread FPU/SSE and TLS callbacks are not fully covered; TLS slots use
   the custom `NtTls` syscall (`0x0E`).
 - The PIT tick checks only run at syscall boundaries, so pure user compute
   loops are not preempted until the next syscall.
-- `child.exe` created by `CreateProcess` may not get CPU time before the
-  parent calls `ExitProcess`, which terminates all processes.
+- TASK-06 remainder: cross-process thread handles (D1), suspended-child
+  resume, zombie process cleanup, multi-object waits that include process
+  handles (currently rejected with `STATUS_NOT_SUPPORTED`).

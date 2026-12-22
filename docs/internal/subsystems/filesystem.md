@@ -11,7 +11,7 @@
 | `System32/ntdll.dll` | Native syscall layer DLL |
 | `System32/kernel32.dll` | Win32 DLL |
 | `Apps/hello.exe` | Test sample executable |
-| `Apps/child.exe` | Child-process sample (ships in the image; the current test sample does not spawn it) |
+| `Apps/child.exe` | Child-process sample (ships in the image; spawned by the `conform:spawn_*` K3 checks, prints `CHILD_OK`) |
 | `Data/sample.txt` | Test data file (`SHAKILLA_FS_OK\r\n`, 16 bytes) |
 
 - The kernel parses the archive at boot and exposes read-only file objects.
