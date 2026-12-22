@@ -733,6 +733,7 @@ dependencies = [
  "anyhow",
  "bootloader",
  "clap",
+ "shakilla-pe",
 ]
 
 [[package]]

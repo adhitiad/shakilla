@@ -106,3 +106,22 @@ pub unsafe extern "system" fn RtlUserThreadStartThunk() -> ! {
         "jmp r8",
     )
 }
+
+/// Entry trampoline for the TLS callback chain.
+///
+/// Like `RtlUserThreadStartThunk`, `SYSCALL`/`SYSRET` clobbers `RCX` with the
+/// user RIP, so the callback contract (RCX = DllHandle, RDX = reason,
+/// R8 = Reserved) cannot be set up in `RCX` directly. The kernel passes the
+/// DllHandle in `R10` and the first callback address in `R9`; `RDX` already
+/// arrives in its register. This thunk moves the DllHandle into `RCX`,
+/// zeroes `R8` (Reserved) and jumps to the first callback. No interrupts or
+/// GS-base assumptions; naked leaf trampoline, clobbers only RCX/R8.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RtlTlsStartThunk() -> ! {
+    naked_asm!(
+        "mov rcx, r10",
+        "xor r8d, r8d",
+        "jmp r9",
+    )
+}

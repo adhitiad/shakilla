@@ -1,6 +1,7 @@
 mod build;
 mod lint;
 mod qemu;
+mod tls_fixture;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

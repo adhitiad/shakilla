@@ -1,7 +1,7 @@
 # TASK-04 — PE Loader Hardening
 
 - Priority: P1
-- Status: In progress (phase 0-1 complete on `task-04-pe-loader-hardening`)
+- Status: In progress (phases 0-3 complete on `task-04-pe-loader-hardening`)
 - Audit: A-04
 - Depends on: TASK-05
 
@@ -98,8 +98,74 @@ Phase 2 implemented the kernel loader policy on top of phase 1:
 Phase 2 verification: see the commit message and the QEMU logs under
 `E:\opencode\tmp\task04\` (BIOS + UEFI, exit code 33, all required markers).
 
-Remaining: phase 3 (TLS fixture / K4), phase 4 (api-reference sync + final
-verification + PR).
+## Progress note (2026-12-22, phase 3 — closes K4)
+
+Phase 3 verifies the TLS-callback path end-to-end with a real TLS directory:
+
+- **Fixture.** `Apps/tls_fixture.exe` is a hand-built minimal PE32+ (preferred
+  base `0x160000000`, console subsystem) with two TLS callbacks, an import
+  directory resolving `WriteFile`/`ExitProcess` from `kernel32.dll`, one DIR64
+  base relocation for the expected-base slot, no RWX sections and no
+  unsupported directories. It is generated deterministically by the new
+  `xtask/src/tls_fixture/` module (hand-assembled machine code with disp32 and
+  jump fixups) and **self-validated before packing** with `shakilla-pe` plus
+  the kernel-policy rules (structural parse, overlaps, TLS/import/relocation
+  directories present, no RWX, rejected directories empty, descriptor-content
+  checks). An inspection copy lands in `target/userland/samples/`.
+- **Runtime verification.** Callback 1 records RCX (DllHandle), RDX (reason)
+  and R8 (Reserved); callback 2 verifies callback 1 ran first (chain order)
+  and records its reason; the entry point verifies everything — DllHandle
+  equals the relocation-patched image base, both reasons equal
+  `DLL_PROCESS_ATTACH`, Reserved is 0 — and prints `TLS_CALLBACK_OK`,
+  `TLS_CALLBACK_FAIL` or `TLS_CALLBACK_BAD_ORDER`. Marker wiring:
+  `TLS_CALLBACK_OK` is a required marker; the failure strings are failure
+  markers.
+- **Kernel: TLS in the child path.** `NtCreateProcess` now runs
+  `loader::tls::setup_tls_callbacks` (reason `DLL_PROCESS_ATTACH`) on the
+  child's main-thread frame before the thread is published; a failure destroys
+  the child address space and returns `STATUS_INVALID_PARAMETER` with a serial
+  diagnostic. Images without a TLS directory keep their original frame; the
+  boot path is unchanged in behavior.
+- **Kernel: chain-order fix.** `setup_tls_callbacks` built the
+  return-address chain as `[EntryPoint, Callback_N..Callback_1]`, so the first
+  callback's RET landed on the entry point and skipped callbacks 2..N (the
+  old layout only worked for a single callback). The stack now holds the
+  remaining callbacks in order followed by the entry point, RIP starts at
+  callback 1, and the module documentation matches.
+- **ntdll: `RtlTlsStartThunk`.** Every scheduled thread (including a child's
+  main thread) enters user mode via `SYSRET`, which clobbers RCX with the user
+  RIP — the same hazard `RtlUserThreadStartThunk` documents. The kernel now
+  passes DllHandle in R10 and the first callback in R9; the thunk rebuilds
+  the Windows callback contract (RCX = DllHandle, RDX = reason,
+  R8 = Reserved = 0). The boot path (`IRETQ`) uses the same thunk.
+- **Defects found and fixed while verifying** (each caught by the QEMU
+  conformance run, fixed at the root cause, never by weakening the test):
+  1. The import descriptor initially overlapped the relocation-block region —
+     the loader walks descriptors until a 20-byte zero terminator, so the
+     fixture keeps a real terminator and the reloc block moves after it
+     (`.rdata` VSize 0x180).
+  2. The generator wrote u64 constants with `to_le_bytes()` where the PE
+     format requires 4-byte fields (descriptor, reloc block) — explicit
+     `as u32` casts plus validator content checks now pin the widths.
+  3. The disp32 fixup computed displacements from the field end instead of the
+     instruction end — fixups now carry the trailing-immediate size.
+  4. The TLS directory Size field was 48; real Windows x64 DLLs report 40
+     (`IMAGE_TLS_DIRECTORY64`, verified with `llvm-readobj` on system DLLs) —
+     the fixture and the kernel's 48-byte read buffer both use 40 now.
+- **Conformance.** `conform:tls_fixture_*` checks in `conformance_proc.c`
+  spawn the fixture, wait on the process handle and check the child identity;
+  the fixture's own markers carry the callback/register correctness.
+- **Evidence.** BIOS + UEFI QEMU tests pass with `TLS_CALLBACK_OK` and all
+  prior markers, exit code 33 (`E:\opencode\tmp\task04\bios-phase3f.log`,
+  `uefi-phase3b.log`). `llvm-readobj` on the fixture: `TLSTableRVA 0x2070`
+  size `0x28`, import `0x20D0`/`0x14`, reloc `0x20F8`/`0xA` with one `DIR64`
+  at `0x2068`, sections `.text` RX / `.rdata` R / `.data` RW (no RWX),
+  rejected directories zero (`phase3-binary-evidence.txt`). The ntdll export
+  table now includes `RtlTlsStartThunk`. `cargo deny check` passes with the
+  new `xtask → shakilla-pe` path dependency (internal, MIT, dependency-free).
+
+Remaining: phase 4 (checklist reconciliation, CHANGELOG, final verification
+gate, PR).
 
 ## Objective
 Make PE32+ x86_64 parsing and loading reject malformed input safely and apply documented memory protections.

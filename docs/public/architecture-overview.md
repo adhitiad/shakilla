@@ -13,9 +13,9 @@ the current status.
 | Layer | Modules | Status |
 | --- | --- | --- |
 | 1. Standalone `no_std` kernel | `kernel/` (arch, memory, scheduler, syscalls) | Implemented: paging, frame allocator, kernel heap, cooperative/syscall-bound scheduler, spinlocks. Synchronization covers events and thread/process waits; mutexes and richer object semantics are missing. |
-| 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal, TLS-callback invocation (`loader/tls.rs`, unverified — see the PE loader section). Forwarded exports, delay-load imports, bound imports and API sets are not implemented. |
+| 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal, TLS-callback invocation (`loader/tls.rs`, verified end-to-end by the hand-built `Apps/tls_fixture.exe` — see the PE loader section). Forwarded exports, delay-load imports, bound imports and API sets are not implemented (images advertising them are rejected). |
 | 3. NT/Win32 compatibility | `crates/wincompat/ntdll`, `crates/wincompat/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x1C`, console/files/thread/memory/TLS/event/VEH/process APIs, generation-tagged handle tables and process/thread lifecycle (TASK-06). `kernelbase`, APCs, object reference counting and most Win32 surface are missing. |
-| 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind and full PEB coverage are missing; TLS-callback invocation exists but no current test image carries a TLS directory, so it is unverified. |
+| 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind and full PEB coverage are missing; TLS-callback invocation is verified end-to-end (TASK-04 fixture image, `TLS_CALLBACK_OK` marker). |
 
 ## Boot flow
 
@@ -385,18 +385,30 @@ including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
   `Apps/hello.exe`. There is no on-demand DLL loading, no API sets, no KnownDLLs,
   no SEH/unwind registration, no resources or manifests.
 - TLS callbacks: `loader/tls.rs` collects the callback arrays from the TLS
-  directories of all loaded modules and chains them before the entry point
-  (invoked from `process.rs`). None of the current test images carries a TLS
-  directory — MinGW does not emit one for `-nostdlib` executables, verified
-  with `llvm-readobj` (`TLSTableRVA: 0x0` in `hello.exe`) — so this path is
-  implemented but not verified end-to-end.
+  directories of all loaded modules and chains them before the entry point.
+  The chain runs on both entry paths: the boot path (`process.rs`, `IRETQ`)
+  and the `NtCreateProcess` child path (`processes.rs`, frame restore via
+  `SYSRET`). Because `SYSRET` clobbers `RCX` with the user RIP, the kernel
+  enters the chain through ntdll's `RtlTlsStartThunk`, which rebuilds the
+  Windows callback contract (RCX = DllHandle, RDX = reason, R8 = Reserved)
+  from the SYSRET-surviving registers R10/R9. Verified end-to-end
+  (TASK-04 phase 3, closes K4): `Apps/tls_fixture.exe` is a hand-built image
+  (generated deterministically by `xtask/src/tls_fixture/`, self-validated
+  with `shakilla-pe`) carrying a two-callback TLS directory; the fixture
+  checks the chain order and the callback registers itself and prints
+  `TLS_CALLBACK_OK` (or `TLS_CALLBACK_FAIL` / `TLS_CALLBACK_BAD_ORDER`), a
+  required serial marker. The compiler-built images still carry no TLS
+  directory (MinGW `-nostdlib` emits none, `TLSTableRVA: 0x0`), which is why
+  the fixture is hand-built.
 - Native `ntdll.dll` and `kernel32.dll` are built at their preferred bases
   (`0x180000000`, `0x180200000`). Verified relocation directories (llvm-readobj,
   TASK-03 evidence): `ntdll.dll`, `kernel32.dll` and `Apps/child.exe` carry no
   base-relocation table and are loadable only at their preferred bases;
   `Apps/hello.exe` (`0x140000000`) carries a one-block table. All four images
   load at their preferred bases in the fixed boot order; none carries a TLS
-  directory.
+  directory (the TLS fixture, preferred base `0x160000000` with a one-block
+  `DIR64` table, is generated per build and spawned by the conformance
+  suite).
 
 ## Windows process environment (`win/environment.rs`)
 
@@ -454,9 +466,10 @@ while preemptive and multi-core scheduling are tracked in
    The conformance sources form the TASK-03 compatibility test suite
    (`CONFORM_ALL_OK` / `CONFORM_FAIL <name>` markers); `conformance_proc.c`
    adds the TASK-06 lifecycle checks and prints `LIFECYCLE_OK` on success.
-3. `xtask` writes `target/initramfs.img` with `SHAKFS01` and five entries:
+3. `xtask` writes `target/initramfs.img` with `SHAKFS01` and six entries:
    `System32/ntdll.dll`, `System32/kernel32.dll`, `Apps/hello.exe`,
-   `Apps/child.exe` and `Data/sample.txt`.
+   `Apps/child.exe`, `Apps/tls_fixture.exe` (generated by
+   `xtask/src/tls_fixture/`, not compiled by gcc) and `Data/sample.txt`.
 4. `cargo build -p shakilla-kernel --target x86_64-unknown-none` embeds the
    archive via `kernel/build.rs`.
 5. `bootloader` creates `target/images/debug/shakilla-bios.img` and

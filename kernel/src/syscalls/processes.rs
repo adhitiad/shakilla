@@ -168,6 +168,22 @@ pub fn create_process(
     main_thread_frame.user_rsp = env.initial_rsp;
     drop(env);
 
+    // Run the child's TLS callbacks (DLL_PROCESS_ATTACH) before its entry
+    // point, like the boot path: `setup_tls_callbacks` rewrites the saved
+    // frame so the main thread enters the callback chain first and the
+    // last callback returns to the entry point. Images without a TLS
+    // directory keep their original entry frame.
+    if let Err(error) = loader::tls::setup_tls_callbacks(
+        &space,
+        &mut main_thread_frame,
+        &modules,
+        DLL_PROCESS_ATTACH,
+    ) {
+        crate::kprintln!("[loader] TLS callback setup failed: {}", error);
+        teardown::destroy_space(&space);
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+
     let initial_thread_state = if creation_flags & CREATE_PROCESS_SUSPENDED != 0 {
         ThreadState::Suspended
     } else {

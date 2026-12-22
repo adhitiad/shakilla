@@ -186,7 +186,7 @@ the matrix never presents them as Windows-compatible.
 | K1 | ~~Threads blocked in `NtWaitForMultipleObjects` are never woken~~ **Fixed (K-fix batch, generalized by TASK-06):** `sched::wake::evaluate` evaluates every waiter — single- and multi-object — immutably; `wake_waiters` collects the threads to wake system-wide (WaitAll: all satisfied; WaitAny: any satisfied, resume value `WAIT_OBJECT_0 + first index`) and then applies the state changes, covering events, thread exits and process exits across processes. | `kernel/src/sched/wake.rs` (`evaluate`, `wake_waiters`); TASK-02 audit V-02 symptom, TASK-03 RAX-convention root cause | done |
 | K2 | ~~Wait timeout sign convention (D2/D3)~~ **Fixed (K-fix batch):** negative = relative interval, zero = poll, positive = absolute ticks (NT convention); `kernel32` sends negative relative values. | `kernel32/src/threads.rs`, `kernel/src/syscalls/waits.rs` | done |
 | K3 | ~~`CreateProcessA`/`NtCreateProcess` dormant: child process lifecycle undefined~~ **Fixed (K-fix batch and TASK-06):** `NtTerminateProcess(CURRENT_PROCESS)` terminates only the calling process, process handles are waitable via `NtWaitForSingleObject` and `NtWaitForMultipleObjects`, `NtTerminateProcessEx` is exported and tested, `CreateProcessA` forwards flags and validates image paths, and the last-thread `NtExitThread` auto-terminates its process. TASK-06 resolved the remaining scope: cross-process child thread handles are installed in the parent's table (old D1 limitation gone), suspended children can be resumed from the parent, multi-object waits mix process/thread/event handles, and exited processes are reclaimed once unreferenced (`LIFECYCLE_OK`). | `kernel/src/syscalls/{process,processes,image,waits,reap}.rs`, `kernel/src/sched/wake.rs`, `kernel/src/win/handles.rs`, TASK-02 audit V-03 | done |
-| K4 | TLS-callback path implemented but unverified: no test image carries a PE TLS directory (MinGW `-nostdlib` emits none; `TLSTableRVA: 0x0` in all four shipped images). | `kernel/src/loader/tls.rs`, TASK-02 audit V-01, relocation evidence | TASK-04 |
+| K4 | ~~TLS-callback path implemented but unverified~~ **Resolved by TASK-04 phase 3:** `Apps/tls_fixture.exe` is a hand-built image (generated deterministically by `xtask/src/tls_fixture/`, self-validated with `shakilla-pe`) carrying a two-callback TLS directory. The chain now runs on both entry paths (boot `IRETQ` and `NtCreateProcess` `SYSRET` frame restore); because `SYSRET` clobbers RCX, the kernel enters through ntdll's `RtlTlsStartThunk` (RCX = DllHandle, RDX = reason, R8 = Reserved rebuilt from R10/R9). The fixture verifies chain order and registers itself and prints the required marker `TLS_CALLBACK_OK` (`TLS_CALLBACK_FAIL` / `TLS_CALLBACK_BAD_ORDER` fail the run). | `kernel/src/loader/tls.rs`, `crates/wincompat/ntdll/src/lib.rs`, `xtask/src/tls_fixture/`, `conform:tls_fixture_*`, TASK-02 audit V-01 | done |
 | K5 | Registry, directory enumeration and VEH syscalls have no Win32 wrappers and no automated coverage; testing them needs direct `ntdll` imports in samples (no `ntdll` import library is built yet). | `kernel/src/syscalls/{registry,directory,exceptions}.rs` | Follow-up coverage task (see roadmap) |
 
 ## Not implemented
@@ -308,9 +308,12 @@ All four load at their preferred bases in the fixed boot order
   resume, termination, process handles in multi-object waits, close-during-wait
   and 65 spawn/wait/close cycles) and prints `LIFECYCLE_OK` when they pass.
   `Apps/child.exe` ships in the initramfs and is spawned by the process
-  lifecycle checks; the child prints `CHILD_OK` before exiting. The sample's
-  dormant TLS callback (`TLS_CALLBACK_OK`) does not run because the MinGW
-  build produces no PE TLS directory (K4).
+  lifecycle checks; the child prints `CHILD_OK` before exiting. The
+  `TLS_CALLBACK_OK` marker is printed by `Apps/tls_fixture.exe`, the
+  hand-built two-callback TLS fixture spawned by `conform:tls_fixture_*`
+  (TASK-04 phase 3, closes K4). hello.c's own `TlsCallback` (registered via
+  `.CRT$XLB`) remains dormant because the MinGW build produces no PE TLS
+  directory.
 
 ## Verification
 
@@ -320,8 +323,9 @@ All four load at their preferred bases in the fixed boot order
 ```
 KERNEL_OK, HELLO_PE_OK, CMDLINE_OK, VALLOC_OK, VFREE_OK, QPC_OK, IDS_OK,
 THREAD_OK, THREAD_WAIT_OK, FS_READ_OK, EVENT_OK, RESUME_THREAD_OK, TLS_OK,
-WAIT_MULTI_OK, CONFORM_ALL_OK, LIFECYCLE_OK, CHILD_OK, USER_EXIT_OK,
-UVC_SELFTEST_OK, UVC_NEGOTIATE_OK, UVC_CONSUMER_OK, UVC_MJPEG_OK
+WAIT_MULTI_OK, CONFORM_ALL_OK, LIFECYCLE_OK, CHILD_OK, TLS_CALLBACK_OK,
+USER_EXIT_OK, UVC_SELFTEST_OK, UVC_NEGOTIATE_OK, UVC_CONSUMER_OK,
+UVC_MJPEG_OK
 ```
 
 and rejects failure markers (`KERNEL PANIC`, `USER_EXCEPTION`,

@@ -162,11 +162,19 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     run_command(&mut cmd, "gcc (sample child.exe)")?;
     let child_exe_data = std::fs::read(&child_exe)?;
 
-    let entries: [(&str, &[u8]); 5] = [
+    // Build the TLS callback fixture (TASK-04 phase 3, closes K4): a
+    // hand-built PE with a TLS directory that no toolchain in this repo can
+    // emit. The generator self-validates the bytes with shakilla-pe.
+    let tls_fixture = crate::tls_fixture::build().context("TLS fixture build failed")?;
+    std::fs::write(samples_dir.join("tls_fixture.exe"), &tls_fixture)
+        .context("failed to write the tls_fixture.exe inspection artifact")?;
+
+    let entries: [(&str, &[u8]); 6] = [
         ("System32/ntdll.dll", &ntdll_data),
         ("System32/kernel32.dll", &kernel32_data),
         ("Apps/hello.exe", &exe_data),
         ("Apps/child.exe", &child_exe_data),
+        (crate::tls_fixture::FIXTURE_PATH, &tls_fixture),
         ("Data/sample.txt", sample_text),
     ];
     let mut archive = Vec::new();
