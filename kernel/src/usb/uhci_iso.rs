@@ -17,8 +17,7 @@
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
 
-use crate::memory::frame::alloc_frame;
-use crate::usb::uhci::{uhci_controller, UhciController};
+use crate::usb::uhci::{alloc_dma_frame, uhci_controller, UhciController};
 
 // Link pointer flags (same format as QH/qTD).
 const LINK_TERMINATE: u32 = 0x0001;
@@ -133,8 +132,8 @@ impl UhciIsoInStream {
         }
         let interval = if interval == 0 { 1 } else { interval };
 
-        let td_frame = alloc_frame().ok_or("UHCI ISO: out of memory for iTD")?;
-        let buf_frame = alloc_frame().ok_or("UHCI ISO: out of memory for ISO buffer")?;
+        let td_frame = alloc_dma_frame().ok_or("UHCI ISO: out of memory for iTD")?;
+        let buf_frame = alloc_dma_frame().ok_or("UHCI ISO: out of memory for ISO buffer")?;
         let td_virt = td_frame as *mut UhciIsoTd;
         let buf_virt = buf_frame as *mut u8;
 

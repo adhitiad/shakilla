@@ -51,6 +51,12 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     faults and never masks protection, reserved-bit or kernel faults; syscall
     buffers are prefaulted; structured `[pf]` diagnostics and the new
     `DEMAND_ZERO_OK` marker.
+  - TASK-14 Phase C allocator evidence and policy: boot-time `[bench]`
+    micro-benchmarks (frame alloc/free/exhaustion, contiguous reservation,
+    heap size classes and heap fragmentation), usable RAM bank enumeration
+    from the firmware memory map, a DMA32 frame limit (`alloc_frame_below`)
+    for UHCI, and a documented decision to keep the bitmap allocator and the
+    fixed 32 MiB heap with explicit capacity policy and revisit triggers.
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,

@@ -10,8 +10,8 @@
 //! All descriptors are 16-byte aligned and live in DMA-accessible physical
 //! memory allocated from the kernel frame allocator.
 
-use crate::memory::frame::{alloc_frame, phys_to_virt};
-use crate::usb::uhci::{FRAME_LIST_SIZE, UhciController, uhci_controller};
+use crate::memory::frame::phys_to_virt;
+use crate::usb::uhci::{alloc_dma_frame, uhci_controller, FRAME_LIST_SIZE, UhciController};
 use core::ptr::{read_volatile, write_volatile};
 
 // ---------------------------------------------------------------------------
@@ -168,8 +168,11 @@ pub(crate) fn td_token(
 }
 
 /// Allocate one 4 KiB frame and return (physical, virtual) address.
-fn alloc_dma_frame() -> Result<(u64, *mut u8), &'static str> {
-    let phys = alloc_frame().ok_or("USB: out of memory for transfer descriptor")?;
+///
+/// The physical address must stay below 4 GiB because UHCI performs 32-bit
+/// DMA; the frame allocator's DMA zone helper enforces that.
+fn alloc_transfer_frame() -> Result<(u64, *mut u8), &'static str> {
+    let phys = alloc_dma_frame().ok_or("USB: out of memory for transfer descriptor")?;
     let virt = phys_to_virt(phys) as *mut u8;
     Ok((phys, virt))
 }
@@ -181,15 +184,15 @@ fn allocate_transfer_memory(data_len: usize) -> Result<TransferMemory, &'static 
     }
 
     // QH + 3 qTDs fit in one 4 KiB frame.
-    let (desc_phys, desc_virt) = alloc_dma_frame()?;
+    let (desc_phys, desc_virt) = alloc_transfer_frame()?;
 
     // Dedicated page for the SETUP packet: it must stay intact while the
     // optional DATA stage uses its own buffer.
-    let (setup_phys, setup_virt) = alloc_dma_frame()?;
+    let (setup_phys, setup_virt) = alloc_transfer_frame()?;
 
     // Data buffer page, only needed when the transfer has a data stage.
     let (data_phys, data_virt) = if data_len > 0 {
-        alloc_dma_frame()?
+        alloc_transfer_frame()?
     } else {
         (0, core::ptr::null_mut())
     };

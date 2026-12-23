@@ -84,6 +84,20 @@ pub fn basic_checks() -> Result<(), &'static str> {
     if after_invalid.free_frames != before.free_frames {
         return Err("frames: rejected frees changed free count");
     }
+    // DMA zone limit: no usable frame exists below the low-memory reservation,
+    // and every frame of this target is inside the 32-bit DMA window.
+    if frame::alloc_frame_below(PAGE_SIZE).is_some() {
+        return Err("frames: allocated below the low-memory reservation");
+    }
+    let dma = frame::alloc_frame_below(0x1_0000_0000)
+        .ok_or("frames: DMA32 allocation failed")?;
+    if dma >= 0x1_0000_0000 {
+        return Err("frames: DMA32 allocation above the limit");
+    }
+    // SAFETY: `dma` was allocated here and is not mapped anywhere.
+    unsafe {
+        frame::free_frame(dma).map_err(|_| "frames: DMA32 free rejected")?;
+    }
     Ok(())
 }
 

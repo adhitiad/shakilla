@@ -47,6 +47,8 @@ pub enum FreeError {
 pub struct FrameStats {
     /// Frames released as usable by `init`.
     pub total_frames: usize,
+    /// Number of distinct usable RAM banks reported by the firmware map.
+    pub usable_banks: usize,
     /// Frames currently free.
     pub free_frames: usize,
     /// Frames currently owned by the heap or by allocations.
@@ -78,6 +80,9 @@ struct Bitmap {
     next_word: usize,
     /// Number of words covering the highest usable frame.
     scan_words: usize,
+    /// Number of distinct usable RAM banks released by `init` (firmware may
+    /// report several non-contiguous ranges; they are never assumed to be one).
+    bank_count: usize,
     total: usize,
     free: usize,
     peak_used: usize,
@@ -103,6 +108,7 @@ impl Bitmap {
             usable: [0u64; WORDS],
             next_word: 0,
             scan_words: 0,
+            bank_count: 0,
             total: 0,
             free: 0,
             peak_used: 0,
@@ -154,6 +160,7 @@ pub fn init(regions: &[MemoryRegion]) {
     bm.usable.fill(0);
     bm.next_word = 0;
     bm.scan_words = 0;
+    bm.bank_count = 0;
     bm.total = 0;
     bm.free = 0;
     bm.peak_used = 0;
@@ -177,6 +184,14 @@ pub fn init(regions: &[MemoryRegion]) {
             continue;
         }
         highest = highest.max(last);
+        crate::kprintln!(
+            "[mem] usable bank {}: {:#x}..{:#x} ({} frames)",
+            bm.bank_count,
+            start,
+            end,
+            last - first
+        );
+        bm.bank_count += 1;
         for frame in first..last {
             let mask = 1u64 << (frame % 64);
             let word = frame / 64;
@@ -203,9 +218,9 @@ fn mark_used(bm: &mut Bitmap, frame: usize) {
     }
 }
 
-/// Find the first free frame in the round-robin scan window.
-fn find_free(bm: &mut Bitmap) -> Option<usize> {
-    let words = bm.scan_words;
+/// Find the first free frame below `max_frame` in the round-robin scan window.
+fn find_free(bm: &mut Bitmap, max_frame: usize) -> Option<usize> {
+    let words = bm.scan_words.min(max_frame.div_ceil(64));
     if words == 0 {
         return None;
     }
@@ -215,17 +230,37 @@ fn find_free(bm: &mut Bitmap) -> Option<usize> {
         let free_mask = bm.usable[word_index] & !bm.bits[word_index];
         if free_mask != 0 {
             let bit = free_mask.trailing_zeros() as usize;
+            let frame = word_index * 64 + bit;
+            // Only the last scanned word can contain a free bit past the
+            // limit; earlier words are fully inside it.
+            if frame >= max_frame {
+                return None;
+            }
             bm.next_word = (word_index + 1) % words;
-            return Some(word_index * 64 + bit);
+            return Some(frame);
         }
     }
     None
 }
 
+/// Allocate one zeroed 4 KiB frame below `limit` bytes of physical address
+/// space. Used for DMA buffers of devices with a narrower address width (for
+/// example UHCI, which needs 32-bit physical addresses). Returns `None` when no
+/// usable free frame lies below the limit.
+pub fn alloc_frame_below(limit: u64) -> Option<u64> {
+    let physical = (MAX_FRAMES as u64).saturating_mul(PAGE_SIZE);
+    let max_frame = (limit.min(physical) / PAGE_SIZE) as usize;
+    alloc_frame_inner(max_frame)
+}
+
 /// Allocate one zeroed 4 KiB frame. Returns its physical address.
 pub fn alloc_frame() -> Option<u64> {
+    alloc_frame_inner(MAX_FRAMES)
+}
+
+fn alloc_frame_inner(max_frame: usize) -> Option<u64> {
     let mut bm = BITMAP.lock();
-    let Some(frame) = find_free(&mut bm) else {
+    let Some(frame) = find_free(&mut bm, max_frame) else {
         bm.alloc_failures += 1;
         return None;
     };
@@ -326,6 +361,7 @@ pub fn stats() -> FrameStats {
     let bm = BITMAP.lock();
     FrameStats {
         total_frames: bm.total,
+        usable_banks: bm.bank_count,
         free_frames: bm.free,
         used_frames: bm.total - bm.free,
         peak_used_frames: bm.peak_used,

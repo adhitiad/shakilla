@@ -31,9 +31,10 @@ pub fn print_snapshot(tag: &str) {
     let frames = snapshot.frames;
     let heap = snapshot.heap;
     crate::kprintln!(
-        "[mem] {} frames total={} free={} used={} peak={} alloc_ok={} alloc_fail={} free_ok={} double_free={} invalid_free={} contig_ok={} contig_fail={} | heap total={} used={} free={}",
+        "[mem] {} frames total={} banks={} free={} used={} peak={} alloc_ok={} alloc_fail={} free_ok={} double_free={} invalid_free={} contig_ok={} contig_fail={} | heap total={} used={} free={}",
         tag,
         frames.total_frames,
+        frames.usable_banks,
         frames.free_frames,
         frames.used_frames,
         frames.peak_used_frames,

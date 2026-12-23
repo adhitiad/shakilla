@@ -9,10 +9,10 @@
 
 #![allow(dead_code)] // Functions and consts for TASK-15 driver framework
 
-use crate::memory::frame::{alloc_frame, phys_to_virt};
+use crate::memory::frame::phys_to_virt;
 use crate::usb::hid::hid_process_input;
 use crate::usb::uhci::{
-    FRAME_LIST_SIZE, UhciController, uhci_controller,
+    alloc_dma_frame, FRAME_LIST_SIZE, UhciController, uhci_controller,
 };
 use crate::usb::uhci_transfer::{
     active_status, buffer_page_ptr, frame_list_entry, td_link_ptr, td_token, Qh, Qtd,
@@ -145,14 +145,14 @@ pub fn uhci_interrupt_init(
     let index = free_index.ok_or("USB: too many interrupt transfers")?;
 
     // Allocate DMA memory: QH + qTD in one 4 KiB frame.
-    let desc_phys = alloc_frame().ok_or("USB: out of memory for interrupt descriptor")?;
+    let desc_phys = alloc_dma_frame().ok_or("USB: out of memory for interrupt descriptor")?;
     let desc_virt = phys_to_virt(desc_phys) as *mut u8;
     unsafe {
         core::ptr::write_bytes(desc_virt, 0, DESC_SIZE * 2);
     }
 
     // Data buffer: one page is enough for interrupt IN (max 8 bytes).
-    let data_phys = alloc_frame().ok_or("USB: out of memory for interrupt data")?;
+    let data_phys = alloc_dma_frame().ok_or("USB: out of memory for interrupt data")?;
     let data_virt = phys_to_virt(data_phys) as *mut u8;
 
     let qh_phys = desc_phys;

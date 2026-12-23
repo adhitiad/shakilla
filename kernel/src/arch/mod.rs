@@ -128,6 +128,18 @@ pub fn read_cr3() -> u64 {
     value
 }
 
+/// Read the timestamp counter. Not serializing: use it around blocks of work
+/// long enough that out-of-order execution noise is negligible.
+#[inline]
+pub fn rdtsc() -> u64 {
+    let low: u32;
+    let high: u32;
+    unsafe {
+        asm!("rdtsc", out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+    }
+    ((high as u64) << 32) | low as u64
+}
+
 /// Write to CR3 (page-table base). Exported for arch-level use; called via
 /// `read_cr3`/`write_cr3` in address-space switching code paths.
 #[allow(dead_code)]

@@ -64,7 +64,12 @@ substitutes an empty archive so plain `cargo check` does not require xtask.
   regions (4 MiB BSS total).
 - `init` starts with all frames marked used, then releases usable regions from
   the bootloader memory map; physical frames below 1 MiB are always reserved.
-- `alloc_frame` returns a zeroed frame, scanning round-robin. `free_frame`
+  Each distinct usable bank is reported (`[mem] usable bank N: ...`) and
+  counted in `FrameStats.usable_banks`; memory is never assumed contiguous.
+- `alloc_frame` returns a zeroed frame, scanning round-robin.
+  `alloc_frame_below(limit)` never returns a frame at or above a physical
+  address limit and backs the DMA32 requirement of UHCI (32-bit bus-mastering)
+  in `usb/`. `free_frame`
   returns `Result<(), FreeError>` and rejects unaligned, out-of-range, reserved
   and already-free frames (`Unaligned`, `OutOfRange`, `Reserved`,
   `DoubleFree`) with counters; `reserve_contiguous` requires an actual run of
@@ -78,7 +83,10 @@ substitutes an empty archive so plain `cargo check` does not require xtask.
 
 32 MiB of contiguous physical frames exposed through the direct map, managed
 by `linked_list_allocator::LockedHeap` as the global allocator. `heap::stats()`
-reports total, used and free bytes; the heap is fixed for the kernel lifetime.
+reports total, used and free bytes; the heap is fixed for the kernel lifetime
+under the documented capacity policy (TASK-14 Phase C): the workload peaks at
+~8.5 MiB of 32 MiB, per-process caps bound growth, and the revisit trigger is
+sustained use above ~16 MiB.
 
 ### Paging (`memory/paging.rs`)
 

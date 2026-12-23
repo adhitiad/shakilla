@@ -5,7 +5,8 @@
 - Evidence: `docs/public/architecture-overview.md` (Memory management; paging; page-fault behavior)
 - Depends on: TASK-05, TASK-10
 - Design notes: [Phase A](../processing/task-14-phase-a-vm-regions.md),
-  [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md)
+  [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md),
+  [Phase C](../processing/task-14-phase-c-allocator-decision.md)
 
 ## Objective
 
@@ -92,6 +93,20 @@ The documented implementation includes a 4-level x86_64 page-table address space
   `MEM_SELFTEST_OK`, `VM_REGION_OK`, `DEMAND_ZERO_OK`, `MEM_STRESS_OK`,
   `CONFORM_ALL_OK`, `USER_EXIT_OK`.
 
+### Phase C (2026-12-23) — allocator measurements and decisions
+
+- Boot-time `[bench]` micro-benchmarks (frame alloc/free, exhaustion,
+  contiguous reserve/free, heap by size class, heap fragmentation) plus bank
+  enumeration from the firmware memory map.
+- Decisions recorded in
+  [the Phase C note](../processing/task-14-phase-c-allocator-decision.md):
+  keep the bitmap frame allocator (zeroing dominates, not the scan); keep the
+  fixed 32 MiB heap with a documented capacity policy and revisit trigger;
+  add a DMA32 limit (`alloc_frame_below`) for UHCI; enumerate usable RAM banks
+  and defer NUMA/SRAT and VRAM accounting to the driver/GPU tasks.
+- Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
+  markers; `[bench]` lines are informational.
+
 ## Checklist
 
 - [x] Document VMA, physical-frame, page-table and backing-store invariants.
@@ -99,8 +114,8 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [x] Implement demand-zero pages for an explicitly limited set of anonymous mappings.
 - [x] Test reserve/commit/decommit/release semantics and invalid or overlapping ranges.
 - [x] Test stack guard pages, bounded growth and stack overflow behavior.
-- [ ] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
-- [ ] Choose and justify the physical allocator and kernel heap growth strategy.
+- [x] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
+- [x] Choose and justify the physical allocator and kernel heap growth strategy.
 - [ ] Add memory accounting and diagnostic snapshots per process and globally.
 - [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
 - [ ] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.

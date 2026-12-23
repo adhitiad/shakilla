@@ -14,6 +14,7 @@
 //! counters in [`super::frame::stats`]. Failures return a static check name
 //! that `kernel_main` prints as `MEM_SELFTEST_FAIL` before exiting QEMU.
 
+mod bench;
 mod frames;
 mod paging;
 mod vm;
@@ -27,6 +28,7 @@ pub fn run() -> Result<(), &'static str> {
     frames::basic_checks()?;
     paging::isolation_and_permissions()?;
     vm::region_semantics()?;
+    bench::run()?;
 
     let baseline = frame::stats();
     let kernel_root = crate::arch::read_cr3();
@@ -34,9 +36,16 @@ pub fn run() -> Result<(), &'static str> {
         .ok_or("selftest: address space allocation failed")?;
 
     let mut pool: Vec<u64> = Vec::new();
+    let exhaust_start = crate::arch::rdtsc();
     while let Some(pa) = frame::alloc_frame() {
         pool.push(pa);
     }
+    let exhaust = crate::arch::rdtsc() - exhaust_start;
+    crate::kprintln!(
+        "[bench] frame exhaustion alloc={} cyc/frame ({} frames)",
+        exhaust / (pool.len().max(1) as u64),
+        pool.len()
+    );
     if frame::free_frames() != 0 {
         return Err("selftest: allocator not exhausted");
     }

@@ -379,13 +379,21 @@ pub(crate) fn usb_delay_ms(ms: u64) {
     }
 }
 
-/// Allocate a 4 KiB aligned frame list from the kernel heap.
+/// Physical address limit for UHCI DMA structures: the controller uses
+/// 32-bit physical addresses (PCI bus-mastering).
+pub(crate) const USB_DMA_LIMIT: u64 = 0x1_0000_0000;
+
+/// Allocate one zeroed 4 KiB frame that the UHCI controller can address.
+/// This is the DMA zone constraint of the frame allocator: on a machine with
+/// memory above 4 GiB the general allocator could otherwise hand out an
+/// unreachable frame.
+pub(crate) fn alloc_dma_frame() -> Option<u64> {
+    crate::memory::frame::alloc_frame_below(USB_DMA_LIMIT)
+}
+
+/// Allocate a 4 KiB aligned frame list from the kernel frame allocator.
 fn allocate_frame_list() -> Result<u64, &'static str> {
-    // Allocate one page (4 KiB) from the kernel frame allocator.
-    // Returns the physical address of the allocated frame.
-    use crate::memory::frame::alloc_frame;
-    let frame = alloc_frame().ok_or("USB: out of memory for frame list")?;
-    Ok(frame)
+    alloc_dma_frame().ok_or("USB: out of memory for frame list")
 }
 
 /// Initialize the USB subsystem (called from kernel_main).

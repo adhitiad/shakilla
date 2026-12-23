@@ -10,10 +10,15 @@ the [TASK-10 design note](../processing/task-10-memory-invariants.md).
   bootloader `Usable` region above the 1 MiB low-memory reservation. That is
   4 MiB of BSS for the two bitmaps.
 - `init` starts with all frames marked used, then releases usable regions from
-  the bootloader memory map.
+  the bootloader memory map; each distinct usable bank is printed as
+  `[mem] usable bank N: start..end (frames)` and counted in
+  `FrameStats.usable_banks`. Physical memory is never assumed to be one
+  contiguous range.
 - `alloc_frame` returns a zeroed frame scanning round-robin and is the only
   path that clears stale contents before handing a single-page frame to a new
-  owner.
+  owner. `alloc_frame_below(limit)` applies the same logic but never returns a
+  frame at or above a physical-address limit; UHCI DMA uses it with 4 GiB
+  because the controller performs 32-bit bus-mastering.
 - `free_frame(pa) -> Result<(), FreeError>` accepts only 4 KiB-aligned,
   in-range, usable frames that are currently allocated; unaligned,
   out-of-range, reserved and already-free frames return `Unaligned`,
@@ -35,6 +40,14 @@ rather than a panic. `heap::stats() -> HeapStats` reports
 `total_bytes`/`used_bytes`/`free_bytes`. The heap is fixed for the kernel
 lifetime; allocation failure from the global allocator is fatal. Clippy denies
 `unwrap_used`/`expect_used` for the kernel.
+
+Capacity policy (TASK-14 Phase C, see
+[the decision note](../processing/task-14-phase-c-allocator-decision.md)): the
+full workload peaks at ~8.5 MiB of the 32 MiB region and per-process caps bound
+single-process consumption, so the fixed size is kept with a documented
+revisit trigger (sustained use above ~16 MiB). Growth is deferred because the
+heap is a boot-time direct-map region implicitly shared by every process
+address space; extending it later requires a cross-PML4 mapping protocol.
 
 ## Paging (`memory/paging.rs`)
 
@@ -162,7 +175,7 @@ release clear markers; teardown skips them because they own no frame.
 
 - `memory::snapshot()` returns `MemorySnapshot { frames, heap }`;
   `memory::print_snapshot(tag)` prints:
-  `[mem] <tag> frames total=... free=... used=... peak=... alloc_ok=...
+  `[mem] <tag> frames total=... banks=... free=... used=... peak=... alloc_ok=...
   alloc_fail=... free_ok=... double_free=... invalid_free=... contig_ok=...
   contig_fail=... | heap total=... used=... free=...`.
 - Snapshots are emitted at `boot`, `after_selftest` and `exit`
