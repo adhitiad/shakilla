@@ -1,7 +1,7 @@
 # TASK-04 — PE Loader Hardening
 
 - Priority: P1
-- Status: Implemented and verified; awaiting PR review and merge
+- Status: Done — PR #8 merged
 - Audit: A-04
 - Depends on: TASK-05
 
