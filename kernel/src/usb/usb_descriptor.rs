@@ -158,8 +158,6 @@ pub(crate) fn parse_configuration_descriptor(
 
         if b_descriptor_type == USB_DESCRIPTOR_INTERFACE {
             let b_interface_number = buf[offset + 2];
-            let b_alternate_setting = buf[offset + 3];
-            let b_num_endpoints = buf[offset + 4];
             let b_interface_class = buf[offset + 5];
             let b_interface_sub_class = buf[offset + 6];
             let b_interface_protocol = buf[offset + 7];

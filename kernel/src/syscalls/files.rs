@@ -3,6 +3,8 @@
 //! Supports read-only initramfs files and writable in-memory files created via
 //! NtCreateFile with CREATE_ALWAYS / OPEN_ALWAYS / GENERIC_WRITE.
 
+#![allow(unused)] // Imports and constants for future features
+
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::drivers::block::AtaPio;

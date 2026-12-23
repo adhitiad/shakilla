@@ -8,6 +8,7 @@
 //! data to `hid_process_input()`.
 
 #![allow(dead_code)] // Functions and consts for TASK-15 driver framework
+#![allow(unused_unsafe)] // Static mut refs needed for kernel-wide USB globals
 
 use crate::memory::frame::{alloc_frame, phys_to_virt};
 use crate::usb::hid::{hid_process_input, HID_DEVICES};

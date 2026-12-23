@@ -5,6 +5,8 @@
 //! like `C:/Shakilla/Dir/file.txt` is stored under the full normalized name,
 //! and directory enumeration lists entries by splitting on `/`.
 
+#![allow(unused)] // Methods for future TASK-28 features
+
 use alloc::{string::String, vec::Vec};
 use core::cmp::min;
 use shakilla_abi::*;

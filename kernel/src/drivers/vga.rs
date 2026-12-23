@@ -9,6 +9,8 @@
 //!   CRT controller index port: 0x3D4, data port: 0x3D5
 //!   Cursor registers: index 0x0A (start), 0x0B (end), 0x0E/0x0F (position)
 
+#![allow(unused)] // Functions for console output (TASK-05)
+
 use crate::arch::outb;
 use crate::memory::frame::phys_offset;
 use core::ptr::{read_volatile, write_volatile};
@@ -118,7 +120,7 @@ fn set_cursor(row: usize, col: usize) {
 
 /// Read the current cursor position.
 fn cursor_pos() -> (usize, usize) {
-    let mut guard = CURSOR.lock();
+    let guard = CURSOR.lock();
     *guard
 }
 

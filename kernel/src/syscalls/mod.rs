@@ -8,6 +8,8 @@
 //! Multiprocess: `PROCESSES` holds all processes; `CURRENT_PROCESS_INDEX`
 //! selects which one is running. Context switch between processes swaps CR3.
 
+#![allow(unused)] // Constants, functions, and imports for future features
+
 pub mod directory;
 pub mod events;
 pub mod exceptions;

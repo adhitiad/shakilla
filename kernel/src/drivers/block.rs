@@ -5,6 +5,8 @@
 //! AHCI/NVMe dengan trait yang sama tanpa mengubah lapisan volume atau
 //! filesystem.
 
+#![allow(unused)] // Constants, errors, and imports for future features
+
 use crate::arch::{inb, outb};
 
 /// Ukuran sektor standar (byte).

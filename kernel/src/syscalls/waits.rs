@@ -169,7 +169,7 @@ pub fn wait_for_multiple_objects(
         };
     }
 
-    let mut wait = WaitObject {
+    let wait = WaitObject {
         targets,
         sources: handles,
         target_count: count,

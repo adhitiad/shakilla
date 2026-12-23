@@ -4,6 +4,8 @@
 //! Kernel-created objects (threads, files) receive handle values from
 //! `0x200` upward. The table maps a handle value to the object it names.
 
+#![allow(unused)] // Imports and enum variants for future TASK features
+
 use crate::drivers::block::AtaPio;
 use crate::fs::initramfs::File;
 use crate::fs::volume::Volume;

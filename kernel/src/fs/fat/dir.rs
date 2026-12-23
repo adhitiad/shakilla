@@ -1,11 +1,13 @@
 //! Directory listing, traversal, and entry location.
 
+#![allow(unused)] // Constants and fields for future TASK-28 features
+#![allow(unused_imports)]
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use crate::drivers::block::{BlockDevice, BlockError, SECTOR_SIZE};
-use crate::fs::fat::bpb::{ATTR_DIRECTORY, ATTR_LFN, ATTR_VOLUME_ID, FAT_EOC, FatGeometry, PATH_SEP};
-use crate::fs::fat::lfn::lfn_checksum;
+use crate::fs::fat::bpb::{ATTR_DIRECTORY, ATTR_LFN, ATTR_VOLUME_ID, FatGeometry, PATH_SEP};
 use crate::fs::fat::table::read_fat_entry;
 
 /// Entri direktori yang telah diurai.
@@ -187,7 +189,7 @@ pub fn find_entry_location<B: BlockDevice>(
                     continue;
                 }
                 let name83 = name83_to_string(&buf[i..i + 11]);
-                if name83.eq_ignore_ascii_case(part) {
+                if name83.eq_ignore_ascii_case(*part) {
                     let directory = attr & crate::fs::fat::bpb::ATTR_DIRECTORY != 0;
                     let first_cluster =
                         (u16::from_le_bytes([buf[i + 26], buf[i + 27]]) as u32)
@@ -197,7 +199,7 @@ pub fn find_entry_location<B: BlockDevice>(
                         sector,
                         offset: i,
                         entry: DirEntry {
-                            name: part.to_string(),
+                            name: (*part).to_string(),
                             directory,
                             first_cluster,
                             file_size,

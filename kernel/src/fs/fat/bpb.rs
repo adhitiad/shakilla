@@ -1,5 +1,7 @@
 //! BPB (BIOS Parameter Block) parsing and volume geometry.
 
+#![allow(unused)] // Constants and fields for future TASK-28 features
+
 use crate::drivers::block::{BlockError, SECTOR_SIZE};
 
 /// End-of-chain marker (FAT12/16).

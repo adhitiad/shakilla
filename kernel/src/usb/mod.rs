@@ -6,6 +6,7 @@
 
 #![allow(dead_code)] // Constants and structs for TASK-15 driver framework
 #![allow(unused_imports)] // Re-exports used by TASK-15
+#![allow(static_mut_refs)] // Rust warns for static mut, needed for kernel globals like USB_DEVICES, HID_DEVICES
 
 pub mod uhci;
 mod uhci_pci;

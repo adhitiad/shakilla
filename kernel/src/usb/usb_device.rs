@@ -4,6 +4,7 @@
 //! enumerating USB devices connected to UHCI controllers.
 
 #![allow(dead_code)] // Constants and structs for TASK-15 driver framework
+#![allow(unused_unsafe)] // Static mut refs needed for kernel-wide USB globals
 
 use crate::arch::{inb, outb, outl};
 use crate::usb::uhci::{PORTSC0, PORTSC1, PORTSC_CCS, uhci_controller};

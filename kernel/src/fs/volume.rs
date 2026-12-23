@@ -6,6 +6,9 @@
 //! Semua operasi memerlukan `&mut self` karena block device tidak aman untuk
 //! diakses bersamaan tanpa kunci.
 
+#![allow(unused)] // Imports and fields for TASK-28 features
+#![allow(unused_imports)]
+
 use crate::drivers::block::{AtaPio, BlockDevice, BlockError, SECTOR_SIZE};
 use crate::fs::fat::{
     cluster_to_sector, find_dir_slot, find_entry_location, read_directory,

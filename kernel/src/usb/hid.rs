@@ -155,7 +155,7 @@ fn hid_process_input_report(device: &mut HidDevice, report: &[u8]) {
 }
 
 /// Process keyboard HID report.
-fn process_keyboard_report(device: &mut HidDevice, report: &[u8]) {
+fn process_keyboard_report(_device: &mut HidDevice, report: &[u8]) {
     // Standard keyboard report:
     // Byte 0: Modifier keys
     // Byte 1: Reserved
@@ -188,7 +188,7 @@ fn process_keyboard_report(device: &mut HidDevice, report: &[u8]) {
 }
 
 /// Process mouse HID report.
-fn process_mouse_report(device: &mut HidDevice, report: &[u8]) {
+fn process_mouse_report(_device: &mut HidDevice, report: &[u8]) {
     // Standard mouse report:
     // Byte 0: Buttons (bit 0=left, bit 1=right, bit 2=middle)
     // Byte 1: X movement (signed)

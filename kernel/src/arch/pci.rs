@@ -8,6 +8,8 @@
 //!   0x80000000 | (bus << 16) | (device << 11) | (function << 8) | (offset & 0xFC)
 //! to CONFIG_ADDR, then read/write CONFIG_DATA.
 
+#![allow(unused)] // Constants for future PCI features
+
 use crate::arch::{inl, outl};
 
 const PCI_CONFIG_ADDR: u16 = 0xCF8;

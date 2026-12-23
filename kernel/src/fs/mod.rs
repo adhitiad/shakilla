@@ -2,6 +2,8 @@
 //! Milestone 1 adds a writable in-memory filesystem layer.
 //! Milestone 2 (TASK-07) adds a persistent block-backed volume (FAT12/16 + LFN).
 
+#![allow(unused_imports)] // Imports for future TASK milestones
+
 pub mod initramfs;
 pub mod writable;
 pub mod fat;
