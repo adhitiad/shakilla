@@ -33,10 +33,54 @@ pub const PAGE_NX: u64 = 1 << 63;
 pub const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
 /// Default flags for freshly allocated intermediate page tables.
 const TABLE_FLAGS: u64 = PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
+/// Exclusive upper bound of user virtual addresses; user mappings must stay
+/// below this split (PML4 slots 0..255).
+pub(crate) const USER_LIMIT: u64 = 0x0000_8000_0000_0000;
 
 #[inline]
 fn index(va: u64, level: usize) -> usize {
     ((va >> (12 + 9 * level)) & 0x1FF) as usize
+}
+
+/// Free intermediate tables allocated during a failed `map_page`, in reverse
+/// allocation order, clearing the parent entry before releasing each frame.
+///
+/// # Safety
+/// Every entry in `tables[..count]` must be a private page-table frame whose
+/// parent entry at `parents[i]` points to it, and no leaf was written below
+/// them yet.
+unsafe fn free_created_tables(
+    tables: &[u64; 3],
+    parents: &[(u64, usize); 3],
+    count: usize,
+) {
+    let mut i = count;
+    while i > 0 {
+        i -= 1;
+        let (parent, parent_index) = parents[i];
+        write_entry(parent, parent_index, 0);
+        let _ = frame::free_frame(tables[i]);
+    }
+}
+
+/// Walk the private user page tables for `va` and return the level-1 table
+/// physical address and leaf index, or `None` if any intermediate entry is
+/// absent, supervisor-only or huge. Supervisor entries are shared kernel
+/// mappings and must never be modified or torn down by a process.
+///
+/// # Safety
+/// `root` must be a valid PML4 physical address and the direct map must be
+/// active for all page-table reads.
+unsafe fn walk_user_leaf(root: u64, va: u64) -> Option<(u64, usize)> {
+    let mut table = root & ADDR_MASK;
+    for level in (1..=3).rev() {
+        let entry = read_entry(table, index(va, level));
+        if entry & PAGE_PRESENT == 0 || entry & PAGE_USER == 0 || entry & PAGE_HUGE != 0 {
+            return None;
+        }
+        table = entry & ADDR_MASK;
+    }
+    Some((table, index(va, 0)))
 }
 
 /// Effective properties of a virtual address in a given address space.
@@ -139,14 +183,21 @@ impl AddressSpace {
     }
 
     /// Map one 4 KiB page, allocating intermediate page tables on demand.
+    ///
+    /// If an intermediate allocation fails, every table allocated by this call
+    /// is freed and its parent entry cleared before returning `Err`, so a
+    /// failed mapping leaves no partial page-table chain behind.
     pub fn map_page(&self, va: u64, pa: u64, flags: u64) -> Result<(), ()> {
-        if va & (PAGE_SIZE - 1) != 0 || pa & (PAGE_SIZE - 1) != 0 {
+        if va & (PAGE_SIZE - 1) != 0 || pa & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
             return Err(());
         }
         // SAFETY: All page-table frames are owned by this address space and the
         // direct map makes every physical frame accessible.
         unsafe {
             let mut table = self.root;
+            let mut created_tables = [0u64; 3];
+            let mut created_parents = [(0u64, 0usize); 3];
+            let mut created_count = 0usize;
             for level in (1..=3).rev() {
                 let idx = index(va, level);
                 let entry = read_entry(table, idx);
@@ -155,17 +206,24 @@ impl AddressSpace {
                     // are never writable as user page tables; refuse to walk
                     // through them instead of corrupting a shared frame.
                     if entry & PAGE_USER == 0 || entry & PAGE_HUGE != 0 {
+                        free_created_tables(&created_tables, &created_parents, created_count);
                         return Err(());
                     }
                     entry & ADDR_MASK
                 } else {
-                    let frame = frame::alloc_frame().ok_or(())?;
+                    let Some(frame) = frame::alloc_frame() else {
+                        free_created_tables(&created_tables, &created_parents, created_count);
+                        return Err(());
+                    };
                     write_entry(table, idx, frame | TABLE_FLAGS);
+                    created_parents[created_count] = (table, idx);
+                    created_tables[created_count] = frame;
+                    created_count += 1;
                     frame
                 };
                 table = next;
             }
-            let leaf_flags = flags & !ADDR_MASK;
+            let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
             write_entry(table, index(va, 0), (pa & ADDR_MASK) | leaf_flags | PAGE_PRESENT);
         }
         Ok(())
@@ -175,10 +233,10 @@ impl AddressSpace {
     pub fn map_new_page(&self, va: u64, flags: u64) -> Option<u64> {
         let pa = frame::alloc_frame()?;
         if self.map_page(va, pa, flags).is_err() {
-            // SAFETY: `pa` was freshly allocated above and `map_page` failed
-            // before writing a leaf entry, so the frame is unreachable.
+            // SAFETY: `pa` was freshly allocated above and `map_page` rolled
+            // back its own intermediate tables, so the frame is unreachable.
             unsafe {
-                frame::free_frame(pa);
+                let _ = frame::free_frame(pa);
             }
             return None;
         }
@@ -225,55 +283,41 @@ impl AddressSpace {
         None
     }
 
-    /// Change the protection flags of an already mapped 4 KiB page.
+    /// Change the protection flags of an already mapped leaf page in this
+    /// address space. Shared supervisor mappings and huge entries are refused.
     pub fn protect_page(&self, va: u64, flags: u64) -> Result<(), ()> {
-        if va & (PAGE_SIZE - 1) != 0 {
+        if va & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
             return Err(());
         }
-        let pa = {
-            // SAFETY: Page-table frames belong to this address space and the
-            // direct map makes every table writable.
-            unsafe {
-                let mut table = self.root;
-                for level in (1..=3).rev() {
-                    let entry = read_entry(table, index(va, level));
-                    if entry & PAGE_PRESENT == 0 {
-                        return Err(());
-                    }
-                    table = entry & ADDR_MASK;
-                }
-                let idx = index(va, 0);
-                let entry = read_entry(table, idx);
-                if entry & PAGE_PRESENT == 0 {
-                    return Err(());
-                }
-                write_entry(table, idx, (entry & ADDR_MASK) | (flags & !ADDR_MASK) | PAGE_PRESENT);
-                entry & ADDR_MASK
+        // SAFETY: Page-table frames belong to this address space and the
+        // direct map makes every table writable. `walk_user_leaf` rejects
+        // shared supervisor mappings before any entry is modified.
+        unsafe {
+            let (table, idx) = walk_user_leaf(self.root, va).ok_or(())?;
+            let entry = read_entry(table, idx);
+            if entry & PAGE_PRESENT == 0 {
+                return Err(());
             }
-        };
-        let _ = pa;
+            let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
+            write_entry(table, idx, (entry & ADDR_MASK) | leaf_flags | PAGE_PRESENT);
+        }
         crate::arch::invlpg(va);
         Ok(())
     }
 
-    /// Unmap one user 4 KiB page and return the physical frame it referenced.
+    /// Unmap one owned 4 KiB leaf page and return the physical frame it
+    /// referenced. Leaves without `PAGE_USER` (`PAGE_NOACCESS`) are still owned
+    /// by the process and are unmapped; shared supervisor mappings return
+    /// `None` without touching any entry.
     pub fn unmap_page(&self, va: u64) -> Option<u64> {
-        if va & (PAGE_SIZE - 1) != 0 {
+        if va & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
             return None;
         }
         // SAFETY: Same invariants as `protect_page`.
         let frame = unsafe {
-            let mut table = self.root;
-            for level in (1..=3).rev() {
-                let entry = read_entry(table, index(va, level));
-                if entry & PAGE_PRESENT == 0 {
-                    return None;
-                }
-                table = entry & ADDR_MASK;
-            }
-            let idx = index(va, 0);
+            let (table, idx) = walk_user_leaf(self.root, va)?;
             let entry = read_entry(table, idx);
-            if entry & PAGE_PRESENT == 0 || entry & PAGE_USER == 0 {
+            if entry & PAGE_PRESENT == 0 {
                 return None;
             }
             write_entry(table, idx, 0);

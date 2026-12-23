@@ -1,7 +1,5 @@
 //! Event Win32 APIs: `CreateEventA/W`, `SetEvent`, `ResetEvent`.
 
-use shakilla_abi::*;
-
 #[link(name = "ntdll", kind = "raw-dylib")]
 extern "system" {
     pub(crate) fn NtCreateEvent(

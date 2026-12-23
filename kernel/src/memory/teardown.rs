@@ -28,16 +28,22 @@ pub fn destroy_space(space: &AddressSpace) {
     // the direct physical map is active for kernel page-table walks, and the
     // caller guarantees the space is no longer reachable from any CPU.
     unsafe {
-        let pml4 = phys_to_virt(root) as *const u64;
+        let pml4 = phys_to_virt(root) as *mut u64;
         for slot in 0..512 {
             let entry = *pml4.add(slot);
             if entry & PAGE_PRESENT != 0 && entry & PAGE_USER != 0 && entry & PAGE_HUGE == 0 {
                 let child = entry & ADDR_MASK;
+                *pml4.add(slot) = 0;
                 free_level(child, 3);
-                frame::free_frame(child);
+                let _ = frame::free_frame(child);
             }
         }
-        frame::free_frame(root);
+        // Clear the root's copy of shared kernel entries too before releasing
+        // the frame; shared tables themselves are never modified.
+        for slot in 0..512 {
+            *pml4.add(slot) = 0;
+        }
+        let _ = frame::free_frame(root);
     }
 }
 
@@ -48,18 +54,19 @@ pub fn destroy_space(space: &AddressSpace) {
 /// `table_pa` must be a present page-table frame owned exclusively by an
 /// address space that is being destroyed.
 unsafe fn free_level(table_pa: u64, level: usize) {
-    let table = phys_to_virt(table_pa) as *const u64;
+    let table = phys_to_virt(table_pa) as *mut u64;
     for index in 0..512 {
         let entry = *table.add(index);
         if entry & PAGE_PRESENT == 0 {
             continue;
         }
+        *table.add(index) = 0;
         let child = entry & ADDR_MASK;
         if level == 1 {
-            frame::free_frame(child);
+            let _ = frame::free_frame(child);
         } else if entry & PAGE_HUGE == 0 {
             free_level(child, level - 1);
-            frame::free_frame(child);
+            let _ = frame::free_frame(child);
         }
         // A huge mapping is never created by Shakilla's loader or allocator;
         // if one appears, its sub-frames are not tracked individually and are

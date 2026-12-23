@@ -18,7 +18,9 @@ use std::path::PathBuf;
 /// Serial markers the `test` command requires, in addition to exit code 33.
 const REQUIRED_MARKERS: &[&str] = &[
     "KERNEL_OK",
+    "MEM_SELFTEST_OK",
     "HELLO_PE_OK",
+    "MEM_STRESS_OK",
     "CMDLINE_OK",
     "VALLOC_OK",
     "VFREE_OK",
@@ -50,6 +52,8 @@ const FAILURE_MARKERS: &[&str] = &[
     "KERNEL PANIC",
     "INIT FAILED",
     "BOOT FAILED",
+    "MEM_SELFTEST_FAIL",
+    "MEM_STRESS_FAIL",
     "USER_EXCEPTION",
     "KERNEL EXCEPTION",
     "USER_EXIT_FAILURE",
