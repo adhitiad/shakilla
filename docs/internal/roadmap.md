@@ -23,7 +23,7 @@ environment actually verified.
 3. TASK-08: make input and QEMU test injection deterministic.
 4. TASK-05: audit syscall/user-memory boundaries.
 5. TASK-04: harden PE parsing and loading.
-6. TASK-10: validate memory-management invariants.
+6. TASK-10: validate memory-management invariants (implemented and verified; awaiting PR review and merge).
 7. TASK-06: process, thread, and handle lifecycle semantics (implemented and verified; awaiting PR review and merge).
 
 ## Next — capability contracts and subsystem validation

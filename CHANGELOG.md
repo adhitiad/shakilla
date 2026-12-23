@@ -11,6 +11,27 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 
 ### Added
 
+- TASK-10 memory-management invariants and stress tests:
+  - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
+    `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,
+    validated `reserve_contiguous` boundaries, and heap `HeapStats`/`stats()`.
+  - paging hardening: `USER_LIMIT` checks, `PAGE_HUGE` stripping on leaf flags,
+    `walk_user_leaf` refusing supervisor/huge intermediate entries, shared
+    kernel-map guards on `protect_page`/`unmap_page`, and `map_page` rollback of
+    created intermediate tables (plus leaf rollback in `map_new_page`).
+  - teardown hardening: clear PML4 slots before freeing children, clear all
+    root entries before freeing the root, never modify shared kernel tables.
+  - boot-time `memory::selftest` (`MEM_SELFTEST_OK` / `MEM_SELFTEST_FAIL`) and
+    `[mem]` snapshots at `boot`, `after_selftest` and `exit` with frame and
+    heap counters; new required marker `MEM_SELFTEST_OK`.
+  - `userland/samples/conformance_mem.c` (`MEM_STRESS_OK` /
+    `MEM_STRESS_FAIL`, required marker `MEM_STRESS_OK`): VirtualAlloc/Free
+    churn, small-stack thread create/wait/close cycles and child process
+    create/wait/close cycles with live parent allocations.
+  - TASK-14 baseline recorded: fixed 64 GiB bitmap pair (4 MiB BSS), fixed
+    32 MiB heap, no VMAs/demand paging/COW/swap/huge pages, fatal kernel page
+    faults, no intermediate-table reclamation on unmap, no per-process memory
+    accounting.
 - TASK-05 syscall boundary conformance checks: invalid user-buffer tests
   (`readfile_null_buffer`, `readfile_unmapped_buffer`,
   `readfile_readonly_buffer`, `writefile_unmapped_buffer`,

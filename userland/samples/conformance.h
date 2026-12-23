@@ -117,5 +117,6 @@ void expect_alloc_fail(const char *name, LPVOID got, DWORD err, DWORD want_error
 void run_conformance(HANDLE stdout_handle);
 void check_conformance_files(void);
 void check_conformance_proc(void);
+void check_conformance_memory(void);
 
 #endif /* SHAKILLA_CONFORMANCE_H */

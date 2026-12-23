@@ -32,6 +32,12 @@ the current status.
      kernel heap (`memory::heap::init`);
    - program syscall MSRs and EFER.NXE (`arch::syscall::init`);
    - enable SSE/x87 in CR0/CR4 (`arch::enable_sse`);
+   - initialize PCI, USB self-tests and VGA text mode (`arch::pci::pci_init`,
+     `usb::usb_init`, `drivers::vga::init`);
+   - print the boot `[mem]` snapshot and run the boot-time memory invariant
+     self-test (`memory::selftest::run`, TASK-10), which prints
+     `MEM_SELFTEST_OK` or `MEM_SELFTEST_FAIL <check>` and exits QEMU on
+     failure;
    - hand control to `process::start`.
 3. `process::start` parses the embedded initramfs, loads `System32/ntdll.dll`,
    `System32/kernel32.dll` and `Apps/hello.exe` into a new address space,
@@ -49,19 +55,26 @@ substitutes an empty archive so plain `cargo check` does not require xtask.
 
 ### Physical frames (`memory/frame.rs`)
 
-- A bitmap covers 16,777,216 frames of 4 KiB each (64 GiB addressable).
+- A bitmap covers 16,777,216 frames of 4 KiB each (64 GiB addressable), with
+  a second `usable` bitmap marking frames released from bootloader `Usable`
+  regions (4 MiB BSS total).
 - `init` starts with all frames marked used, then releases usable regions from
   the bootloader memory map; physical frames below 1 MiB are always reserved.
-- `alloc_frame` returns a zeroed frame, scanning round-robin.
-  `free_frame` returns a frame; `reserve_contiguous` reserves physically
-  contiguous frames for the kernel heap.
+- `alloc_frame` returns a zeroed frame, scanning round-robin. `free_frame`
+  returns `Result<(), FreeError>` and rejects unaligned, out-of-range, reserved
+  and already-free frames (`Unaligned`, `OutOfRange`, `Reserved`,
+  `DoubleFree`) with counters; `reserve_contiguous` requires an actual run of
+  the requested length and is used only for the boot-time kernel heap.
+- `frame::stats()` exposes total/free/used/peak frames and allocation, failure,
+  free, double-free, invalid-free and contiguous-reservation counters.
 - Physical memory is accessed through the bootloader's direct map
   (`phys_to_virt(pa) = pa + PHYS_OFFSET`).
 
 ### Kernel heap (`memory/heap.rs`)
 
 32 MiB of contiguous physical frames exposed through the direct map, managed
-by `linked_list_allocator::LockedHeap` as the global allocator.
+by `linked_list_allocator::LockedHeap` as the global allocator. `heap::stats()`
+reports total, used and free bytes; the heap is fixed for the kernel lifetime.
 
 ### Paging (`memory/paging.rs`)
 
@@ -74,7 +87,14 @@ by `linked_list_allocator::LockedHeap` as the global allocator.
   mappings in slot 0 are deliberately not shared.
 - Intermediate page tables are allocated with `PRESENT | WRITABLE | USER`.
   Leaf permissions come from `PAGE_USER`, `PAGE_WRITABLE` and `PAGE_NX` as
-  requested by the loader, environment setup or syscalls.
+  requested by the loader, environment setup or syscalls. `map_page`,
+  `protect_page` and `unmap_page` reject addresses at or above
+  `0x0000_8000_0000_0000`; `walk_user_leaf` refuses to follow supervisor or
+  huge intermediate entries, so shared kernel mappings cannot be modified or
+  unmapped by a process.
+- A failed `map_page` frees every intermediate table it created and clears the
+  parent entries; `map_new_page` also frees its leaf, so partial mappings
+  leave no tables, translations or frames behind.
 - `map_page`, `map_new_page`, `protect_page`, `unmap_page`,
   `is_range_free`, `find_free_region` and byte/u16/u32/u64 read/write helpers
   operate through the direct physical map. Kernel-side `write_bytes` patches
@@ -82,6 +102,29 @@ by `linked_list_allocator::LockedHeap` as the global allocator.
   loader writes sections and then applies final protections and how it patches
   relocations/IAT entries on read-only pages.
 - EFER.NXE is enabled before any NX page is used.
+
+### Invariants, diagnostics and tests
+
+- Frame ownership, zeroing on `alloc_frame`, reserved regions, contiguous-run
+  boundaries, page-table ownership/rollback, user/supervisor/NX permissions
+  and teardown isolation are documented in
+  [docs/internal/subsystems/memory.md](../internal/subsystems/memory.md).
+- `memory::snapshot()`/`memory::print_snapshot(tag)` emit `[mem]` lines with
+  frame counters (total/free/used/peak, alloc/free/rejection and contiguous
+  counters) and heap total/used/free at `boot`, `after_selftest` and `exit`.
+- `memory::selftest::run()` runs before user mode and exercises frame
+  allocate/free, rejection paths, zeroing, exhaustion, fragmentation,
+  contiguous boundaries, permission/isolation transitions, partial-map rollback
+  under real exhaustion and 16 address-space lifecycle rounds, restoring the
+  exact baseline frame count. `MEM_SELFTEST_OK` is required by `xtask test`.
+- `Apps/hello.exe` includes `conformance_mem.c` for user-mode stress:
+  VirtualAlloc/VirtualFree churn, small-stack thread create/wait/close cycles
+  and child process create/wait/close cycles with live parent allocations. It
+  prints `MEM_STRESS_OK`, also required by `xtask test`.
+- TASK-14 baseline limits (fixed 4 MiB bitmap metadata, fixed 32 MiB heap, no
+  VMAs/demand paging/COW/swap/huge pages, fatal kernel page faults, no
+  intermediate-table reclamation on unmap, no per-process memory accounting)
+  are recorded in the memory subsystem note.
 
 ### Upper canonical memory layout
 
@@ -509,14 +552,15 @@ while preemptive and multi-core scheduling are tracked in
    builds pass `/BASE` via their `build.rs`).
 2. `dlltool` generates `target/userland/samples/libkernel32.a` from
    `crates/wincompat/kernel32/kernel32.def`; MinGW `gcc` compiles
-   `userland/samples/hello.c`, `conformance.c`, `conformance_fs.c` and
-   `conformance_proc.c` into
+   `userland/samples/hello.c`, `conformance.c`, `conformance_fs.c`,
+   `conformance_proc.c` and `conformance_mem.c` into
    `hello.exe` (`--image-base,0x140000000`) and `userland/samples/child.c`
    into `child.exe` (`--image-base,0x150000000`), both with
    `--subsystem,console`, `--entry,entry`, `--dynamicbase`, `-nostdlib`.
    The conformance sources form the TASK-03 compatibility test suite
    (`CONFORM_ALL_OK` / `CONFORM_FAIL <name>` markers); `conformance_proc.c`
-   adds the TASK-06 lifecycle checks and prints `LIFECYCLE_OK` on success.
+   adds the TASK-06 lifecycle checks (`LIFECYCLE_OK`) and `conformance_mem.c`
+   adds the TASK-10 memory stress checks (`MEM_STRESS_OK`).
 3. `xtask` writes `target/initramfs.img` with `SHAKFS01` and six entries:
    `System32/ntdll.dll`, `System32/kernel32.dll`, `Apps/hello.exe`,
    `Apps/child.exe`, `Apps/tls_fixture.exe` (generated by

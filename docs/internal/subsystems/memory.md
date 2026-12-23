@@ -1,32 +1,64 @@
 # Memory Subsystem
 
-See also [ADR 0002: bitmap frame allocator + heap](../adr/0002-memory.md).
+See also [ADR 0002: bitmap frame allocator + heap](../adr/0002-memory.md) and
+the [TASK-10 design note](../processing/task-10-memory-invariants.md).
 
 ## Physical frames (`memory/frame.rs`)
 
-- One bitmap covers 16,777,216 frames of 4 KiB (64 GiB). `init` marks all
-  frames used, then frees usable regions from the bootloader memory map;
-  frames below 1 MiB stay reserved.
-- `alloc_frame` returns a zeroed frame scanning round-robin; `free_frame`
-  releases it; `reserve_contiguous` reserves physically contiguous frames for
-  the kernel heap.
+- One bitmap covers 16,777,216 frames of 4 KiB (64 GiB): `bits` marks every
+  frame that is not free and `usable` marks only frames released from a
+  bootloader `Usable` region above the 1 MiB low-memory reservation. That is
+  4 MiB of BSS for the two bitmaps.
+- `init` starts with all frames marked used, then releases usable regions from
+  the bootloader memory map.
+- `alloc_frame` returns a zeroed frame scanning round-robin and is the only
+  path that clears stale contents before handing a single-page frame to a new
+  owner.
+- `free_frame(pa) -> Result<(), FreeError>` accepts only 4 KiB-aligned,
+  in-range, usable frames that are currently allocated; unaligned,
+  out-of-range, reserved and already-free frames return `Unaligned`,
+  `OutOfRange`, `Reserved` or `DoubleFree` and increment rejection counters
+  without changing the free count.
+- `reserve_contiguous(count)` requires `1..=MAX_FRAMES`, `count <= free` and an
+  actual run of `count` free usable frames. It is used only for the boot-time
+  kernel heap and does not zero the reserved frames individually.
+- `stats() -> FrameStats` exposes total/free/used/peak frames plus allocation,
+  failure, free, double-free, invalid-free and contiguous-reservation counters.
 - Direct map: `phys_to_virt(pa) = pa + PHYS_OFFSET` from `BootInfo`.
 
 ## Kernel heap (`memory/heap.rs`)
 
-32 MiB contiguous frames in the direct map managed by
+32 MiB (8192 frames) contiguous physical frames in the direct map managed by
 `linked_list_allocator::LockedHeap` as the global allocator. `heap::init`
 returns `Result<(), &'static str>`; boot failure goes through `init_failed`
-rather than a panic. Clippy denies `unwrap_used`/`expect_used` for the kernel.
+rather than a panic. `heap::stats() -> HeapStats` reports
+`total_bytes`/`used_bytes`/`free_bytes`. The heap is fixed for the kernel
+lifetime; allocation failure from the global allocator is fatal. Clippy denies
+`unwrap_used`/`expect_used` for the kernel.
 
 ## Paging (`memory/paging.rs`)
 
 - 4-level x86_64 tables. `AddressSpace` owns the PML4 physical root.
 - `AddressSpace::new(kernel_root)` copies present supervisor-only PML4 entries
   from indices 1..511 and leaves slot 0 private to the process. All current
-  user mappings live below 512 GiB (`0x0000_0080_0000_0000`).
+  user mappings live below 512 GiB (`0x0000_0080_0000_0000`), the `USER_LIMIT`
+  checked by `map_page`, `protect_page` and `unmap_page`.
 - Intermediate tables are allocated `PRESENT | WRITABLE | USER`; leaf
-  permissions come from `PAGE_USER`, `PAGE_WRITABLE`, `PAGE_NX`.
+  permissions come from `PAGE_USER`, `PAGE_WRITABLE`, `PAGE_NX` (the
+  `PAGE_HUGE` bit is stripped from leaf flags).
+- `walk_user_leaf` follows only present, user, non-huge intermediate entries,
+  so a process can never modify or unmap a shared supervisor kernel mapping.
+  Shared supervisor paths return errors/`None` from `map_page`, `protect_page`
+  and `unmap_page`.
+- `map_page` rolls back every intermediate table it created when a later
+  allocation fails (parent entries cleared, tables freed in reverse order).
+  `map_new_page` frees its allocated leaf when `map_page` fails, so a failed
+  mapping leaves no partial table chain or translation.
+- `protect_page` changes an owned leaf between permission combinations
+  (including user RX, RO+NX, RW+NX and supervisor/no-access). `unmap_page`
+  returns the leaf frame and clears the entry for any owned leaf, including a
+  supervisor `PAGE_NOACCESS` leaf in a private table; intermediate tables are
+  kept until address-space teardown.
 - Helpers: `map_page`, `map_new_page`, `protect_page`, `unmap_page`,
   `is_range_free`, `find_free_region`, byte/u16/u32/u64 read/write.
 - Kernel-side `write_bytes` writes through the direct map regardless of leaf
@@ -38,6 +70,7 @@ rather than a panic. Clippy denies `unwrap_used`/`expect_used` for the kernel.
 
 | Range | Purpose |
 | --- | --- |
+| `0x0000_0080_0000_0000` | User address limit (exclusive) |
 | `0x1400_0000_000` | `hello.exe` preferred base |
 | `0x1800_0000_000` / `0x1802_0000_000` | `ntdll.dll` / `kernel32.dll` preferred bases |
 | `0x4000_0000`..`0x4100_0000` | First created-thread user stack |
@@ -48,27 +81,92 @@ rather than a panic. Clippy denies `unwrap_used`/`expect_used` for the kernel.
 | `0x1_0000_0000`..`0x3_0000_0000` | Loader fallback base window |
 | `0x1000_0000_0000`, `0x1800_0000_0000`, `0x2800_0000_0000` | Kernel image, bootloader stack, physical direct map (shared) |
 
-## Invariants and limits
+## Invariants
 
-- Every user range must stay below `0x0000_8000_0000_0000` and be mapped with
-  `PAGE_USER`; syscall write paths also require `PAGE_WRITABLE`.
-- `NtAllocateVirtualMemory` supports only `MEM_RESERVE | MEM_COMMIT`,
-  `ZeroBits <= 16`, up to 256 MiB per call; `MEM_DECOMMIT` is unsupported.
-- No demand paging, no copy-on-write, no shared memory sections yet.
-- User address-space root is switched per process (CR3 swap in
-  `syscalls::switch_to_process`/process scheduling); multiple processes exist
-  via `NtCreateProcess` (SSN `0x17`), each with its own `AddressSpace`.
+1. **Frame ownership:** each usable frame is free or owned by exactly one
+   owner (heap, page table, leaf page, loader/process allocation). Reserved
+   and non-usable frames are never handed out or freed.
+2. **Zeroing:** every frame handed to a single-page owner by `alloc_frame` is
+   zeroed first; dirty frames reallocated after free are cleared again.
+3. **Contiguous allocation:** `reserve_contiguous` never succeeds unless a
+   real run of the requested length exists; boundary and fragmentation
+   requests fail with a counted `None`.
+4. **Page-table lifetime:** intermediate tables belong to exactly one
+   `AddressSpace`; failed mappings release tables they created, and
+   `destroy_space` releases all private user leaves, tables and the root
+   bottom-up.
+5. **Permissions and isolation:** user mappings stay below `USER_LIMIT` and
+   carry the requested `PAGE_USER`/`PAGE_WRITABLE`/`PAGE_NX` bits; supervisor
+   kernel entries shared from the kernel PML4 are never exposed to user mode,
+   modified or freed by a process. W^X is enforced by the PE loader.
+6. **Teardown:** `destroy_space` clears every PML4 entry (including shared
+   supervisor copies) before freeing children/root, and never touches shared
+   kernel tables themselves.
+
+## Diagnostics and self-tests
+
+- `memory::snapshot()` returns `MemorySnapshot { frames, heap }`;
+  `memory::print_snapshot(tag)` prints:
+  `[mem] <tag> frames total=... free=... used=... peak=... alloc_ok=...
+  alloc_fail=... free_ok=... double_free=... invalid_free=... contig_ok=...
+  contig_fail=... | heap total=... used=... free=...`.
+- Snapshots are emitted at `boot`, `after_selftest` and `exit`
+  (`syscalls/process.rs::exit_process`). There is no diagnostic syscall.
+- `memory::selftest::run()` runs once after `arch::syscall::init()` (EFER.NXE)
+  and before `process::start()`. It checks frame allocate/free, rejection
+  errors, zeroing, exhaustion, fragmentation, contiguous boundaries, page
+  permissions/isolation, partial-map rollback under real frame exhaustion,
+  teardown safety and 16 create/map/unmap/destroy lifecycle rounds, restoring
+  the exact baseline free-frame count. It prints `MEM_SELFTEST_OK` or
+  `MEM_SELFTEST_FAIL <check>`; `xtask` requires the OK marker and rejects the
+  FAIL marker.
+- User-mode stress in `userland/samples/conformance_mem.c` (linked into
+  `Apps/hello.exe`) runs VirtualAlloc/VirtualFree churn, small-stack thread
+  create/wait/close cycles and child process create/wait/close cycles with
+  live parent allocations. It prints `MEM_STRESS_OK` / `MEM_STRESS_FAIL`;
+  `xtask` requires the OK marker and rejects the FAIL marker.
 
 ## Address-space teardown (`memory/teardown.rs`)
 
 `destroy_space(space)` frees a process's user address space: it walks PML4
-slots 0..511 and frees every present entry carrying `PAGE_USER` (a private
-user page table and all the user leaf frames beneath it), releasing each
-page-table frame bottom-up and then the PML4 root itself. Supervisor-only
-entries (kernel image, direct map) copied from the kernel PML4 at creation
-are shared and left untouched. Preconditions: the space must not be loaded in
-CR3. On `map_page` failure during `NtCreateThread`, any frames already
-mapped are released with `unmap_and_free` so a failed syscall leaves no
-partial mapping behind. The only callers are `syscalls/reap.rs::finish_syscall`,
-which runs after the scheduler has switched to the next process, and the
-rollback path of `NtCreateProcess` for a space that was never made current.
+slots 0..511 and for every present `PAGE_USER` non-huge entry clears the slot,
+frees the private user leaf frames and page-table frames bottom-up and then the
+child table frame. Supervisor-only entries copied from the kernel PML4 at
+creation are shared and left untouched; after the walk every root entry
+(including the shared copies) is cleared before freeing the PML4 root.
+Preconditions: the space must not be loaded in CR3 and must not be destroyed
+twice. On `map_page` failure during `NtCreateThread` or loader mappings, any
+frames already mapped are released with `unmap_and_free` so a failed syscall
+leaves no partial mapping behind. The only callers are
+`syscalls/reap.rs::finish_syscall`, which runs after the scheduler has switched
+to the next process, and the rollback path of `NtCreateProcess` for a space
+that was never made current.
+
+## Baseline limits for TASK-14 (measured on 256 MiB QEMU, TASK-10)
+
+- **Physical memory:** 243.4 MiB usable on BIOS (62,319 frames) and 237.7 MiB
+  on UEFI (60,860 frames); boot uses 8,211 frames (32.1 MiB, mostly the 32 MiB
+  heap). After the self-test, frame counts return exactly to the boot
+  baseline; the recorded peak (BIOS 62,319 / UEFI 60,860) is from the
+  deliberate exhaustion phase.
+- **Allocator metadata:** fixed 4 MiB BSS bitmap pair for 64 GiB; 4 KiB pages
+  only; round-robin word scan for single frames and a linear scan from frame 0
+  for contiguous runs; no frame pools/order lists.
+- **Heap:** fixed 32 MiB; exit snapshot after the full workload shows
+  8,450,144 bytes used and 25,104,288 bytes free; no growth or per-allocation
+  failure handling at the global-allocator boundary.
+- **Virtual memory surface:** no VMA/region metadata; only
+  `MEM_RESERVE | MEM_COMMIT` with base-0 search in `0x7000_0000..0x7F00_0000`
+  at 64 KiB granularity, 256 MiB per-call cap; no `MEM_DECOMMIT`, user
+  `VirtualProtect`, demand paging, copy-on-write, shared memory, swap or huge
+  pages. Pages are eagerly zeroed and mapped via `alloc_frame`.
+- **Page faults:** kernel faults are fatal; there is no fault fixup,
+  demand-zero or growth path. User faults are routed through VEH only.
+- **Reclamation:** intermediate tables are freed only on rollback or teardown,
+  not when the last leaf is unmapped. Exited thread stacks/TEBs are released
+  only at process teardown; zombie process address spaces are released after
+  the next scheduler CR3 switch. No per-frame reference counts, per-process
+  memory accounting, 5-level paging or cross-core TLB shootdown (SMP protocol
+  is TASK-13).
+- **Diagnostics:** global serial-only counters at boot, after self-test and at
+  exit; no user-queryable accounting or historical sampling.

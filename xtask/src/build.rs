@@ -110,6 +110,7 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     let conformance_source = samples.join("conformance.c");
     let conformance_fs_source = samples.join("conformance_fs.c");
     let conformance_proc_source = samples.join("conformance_proc.c");
+    let conformance_mem_source = samples.join("conformance_mem.c");
     let sample_exe = samples_dir.join("hello.exe");
     let mut cmd = Command::new(gcc);
     cmd.args([
@@ -129,6 +130,7 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     .arg(&conformance_source)
     .arg(&conformance_fs_source)
     .arg(&conformance_proc_source)
+    .arg(&conformance_mem_source)
     .arg(format!("-L{}", samples_dir.display()))
     .arg("-lkernel32");
     run_command(&mut cmd, "gcc (sample hello.exe)")?;
