@@ -34,6 +34,7 @@ extern "system" {
         process_id: *mut u32,
         thread_handle: *mut usize,
     ) -> i32;
+    pub(crate) fn NtSetThreadPriority(thread_handle: usize, base_priority: i32) -> i32;
 }
 
 use super::{set_last_error_raw, ERROR_SUCCESS};
@@ -134,6 +135,36 @@ pub unsafe extern "system" fn WaitForSingleObject(handle: usize, milliseconds: u
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn SwitchToThread() -> i32 {
     let status = NtYieldExecution();
+    if status >= 0 {
+        set_last_error_raw(ERROR_SUCCESS);
+        1
+    } else {
+        set_last_error_raw(ntstatus_to_win32(status));
+        0
+    }
+}
+
+/// Map a Win32 `THREAD_PRIORITY_*` value to a base priority in the 0..=31
+/// scheduler space. Shakilla has no process priority classes yet, so the
+/// normal class (base 8) is assumed, like Windows' default.
+fn base_priority(priority: i32) -> i32 {
+    match priority {
+        THREAD_PRIORITY_IDLE => 1,
+        THREAD_PRIORITY_TIME_CRITICAL => 15,
+        THREAD_PRIORITY_LOWEST => 6,
+        THREAD_PRIORITY_BELOW_NORMAL => 7,
+        THREAD_PRIORITY_NORMAL => NORMAL_BASE_PRIORITY,
+        THREAD_PRIORITY_ABOVE_NORMAL => 9,
+        THREAD_PRIORITY_HIGHEST => 10,
+        // Windows accepts other relative values within the class range.
+        other => (NORMAL_BASE_PRIORITY + other).clamp(1, 15),
+    }
+}
+
+/// `BOOL SetThreadPriority(HANDLE hThread, int nPriority)`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn SetThreadPriority(thread_handle: usize, priority: i32) -> i32 {
+    let status = NtSetThreadPriority(thread_handle, base_priority(priority));
     if status >= 0 {
         set_last_error_raw(ERROR_SUCCESS);
         1

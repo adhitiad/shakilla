@@ -182,6 +182,10 @@ pub fn start() -> ! {
     // handlers when exceptions occur in ring 3.
     register_user_exception_dispatch(crate::syscalls::exceptions::dispatch_user_exception);
 
+    // Register timer preemption so IRQ0 can rotate ring-3 threads instead of
+    // waiting for the next syscall boundary.
+    crate::arch::interrupts::register_timer_preempt(crate::syscalls::preempt::timer_preempt);
+
     crate::kprintln!("KERNEL_OK");
 
     // Initialize the persistent block volume (FAT12/16 over ATA PIO). If no
@@ -229,6 +233,7 @@ pub fn start() -> ! {
             volume,
             volume_files: Vec::new(),
             registry: Registry::new(),
+            owner: None,
         },
     });
 

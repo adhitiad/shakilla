@@ -149,7 +149,7 @@ pub fn wake_waiters(processes: &mut [Process]) {
         let thread = &mut processes[process_index].state.threads[thread_index];
         thread.state = ThreadState::Ready;
         thread.wait = None;
-        thread.frame.rax = status as u32 as u64;
+        thread.pending_status = Some(status);
     }
 }
 

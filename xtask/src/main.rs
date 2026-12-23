@@ -26,6 +26,9 @@ enum Cmd {
         firmware: String,
         #[arg(long)]
         release: bool,
+        /// Number of virtual CPUs exposed to the guest
+        #[arg(long, default_value_t = 1)]
+        smp: u32,
         /// Extra arguments passed to qemu-system-x86_64
         #[arg(last = true)]
         qemu_args: Vec<String>,
@@ -37,6 +40,12 @@ enum Cmd {
         /// Boot the release build, i.e. the same images the release bundle ships
         #[arg(long)]
         release: bool,
+        /// Number of virtual CPUs exposed to the guest
+        #[arg(long, default_value_t = 1)]
+        smp: u32,
+        /// Extra arguments passed to qemu-system-x86_64 (for debugging)
+        #[arg(last = true)]
+        qemu_args: Vec<String>,
     },
     /// Check the 500-line source limit and basic hygiene
     Lint,
@@ -55,14 +64,20 @@ fn main() -> Result<()> {
         Cmd::Run {
             firmware,
             release,
+            smp,
             qemu_args,
         } => {
             build::build_userland_and_initramfs()?;
-            qemu::run_interactive(&firmware, release, &qemu_args)?;
+            qemu::run_interactive(&firmware, release, smp, &qemu_args)?;
         }
-        Cmd::Test { firmware, release } => {
+        Cmd::Test {
+            firmware,
+            release,
+            smp,
+            qemu_args,
+        } => {
             build::build_userland_and_initramfs()?;
-            qemu::run_test(&firmware, release)?;
+            qemu::run_test(&firmware, release, smp, &qemu_args)?;
         }
         Cmd::Lint => {
             lint::run()?;

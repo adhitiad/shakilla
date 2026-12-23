@@ -56,7 +56,7 @@ pub(crate) fn run_native_capture(
     }
 
     let mut cmd = Command::new(qemu);
-    cmd.args(["-machine", "pc", "-m", "256M", "-smp", "1", "-display", "none", "-no-reboot"])
+    cmd.args(["-machine", "pc", "-m", "256M", "-smp", &plan.smp.to_string(), "-display", "none", "-no-reboot"])
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .args(["-device", "piix3-usb-uhci,id=uhci"])
         .args(["-device", "usb-kbd,bus=uhci.0"])
@@ -119,7 +119,7 @@ pub(crate) fn run_native_capture(
 /// tests, but no stdin byte is injected automatically.
 pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
     let mut cmd = Command::new(qemu);
-    cmd.args(["-m", "256M", "-smp", "1", "-serial", "stdio"]);
+    cmd.args(["-m", "256M", "-smp", &plan.smp.to_string(), "-serial", "stdio"]);
     cmd.args(["-chardev", &stdin::chardev_arg(stdin::stdin_port())])
         .args(["-serial", "chardev:charstdin"]);
     if plan.firmware {

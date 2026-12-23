@@ -48,11 +48,26 @@ pub const SSN_NT_QUERY_DIRECTORY_FILE: u32 = 0x19;
 pub const SSN_NT_CREATE_KEY: u32 = 0x1A;
 pub const SSN_NT_SET_VALUE_KEY: u32 = 0x1B;
 pub const SSN_NT_QUERY_VALUE_KEY: u32 = 0x1C;
+// 0x1D stays reserved for the documented `NtSetInformationFile` contract.
+pub const SSN_NT_SET_THREAD_PRIORITY: u32 = 0x1E;
 
 // ---------------------------------------------------------------------------
 // Process creation flags
 // ---------------------------------------------------------------------------
 pub const CREATE_PROCESS_SUSPENDED: u32 = 0x0000_0004;
+
+// ---------------------------------------------------------------------------
+// Thread priorities (Win32 THREAD_PRIORITY_* values)
+// ---------------------------------------------------------------------------
+pub const THREAD_PRIORITY_IDLE: i32 = -15;
+pub const THREAD_PRIORITY_LOWEST: i32 = -2;
+pub const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+pub const THREAD_PRIORITY_NORMAL: i32 = 0;
+pub const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+pub const THREAD_PRIORITY_HIGHEST: i32 = 2;
+pub const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
+/// Base priority of a thread in the normal priority class (0..=31 space).
+pub const NORMAL_BASE_PRIORITY: i32 = 8;
 
 // ---------------------------------------------------------------------------
 // File creation dispositions

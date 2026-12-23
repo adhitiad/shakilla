@@ -3,12 +3,22 @@
 use super::{Outcome, Process};
 use crate::arch::syscall::SyscallFrame;
 use crate::sched::thread::ThreadState;
-use alloc::vec::Vec;
 use shakilla_abi::*;
 
 /// End the whole run. Status 0 prints `USER_EXIT_OK` and asks QEMU for exit
 /// code 33; any other status prints `USER_EXIT_FAILURE` and asks for 35.
 pub fn exit_process(exit_status: u32) -> ! {
+    // Per-CPU scheduler counters give the boot log evidence of how much
+    // scheduling each CPU performed (including timer preemptions).
+    for cpu in 0..crate::arch::smp::online_cpus() {
+        let stats = crate::sched::stats(cpu);
+        crate::kprintln!(
+            "[sched] cpu{} dispatches={} preemptions={}",
+            cpu,
+            stats.dispatches.load(core::sync::atomic::Ordering::Relaxed),
+            stats.preemptions.load(core::sync::atomic::Ordering::Relaxed)
+        );
+    }
     crate::memory::print_snapshot("exit");
     if exit_status == 0 {
         crate::kprintln!("USER_EXIT_OK");
@@ -27,7 +37,7 @@ pub fn exit_process(exit_status: u32) -> ! {
 /// exists, and the run ends with `exit_status` only when no runnable
 /// process remains.
 pub fn terminate_process(
-    processes: &mut Vec<Process>,
+    processes: &mut [Process],
     current_idx: usize,
     frame: &SyscallFrame,
 ) -> Outcome {
@@ -45,7 +55,7 @@ pub fn terminate_process(
 /// end the run with `status`. Shared by `NtTerminateProcess`,
 /// `NtTerminateProcessEx` (current target) and last-thread `NtExitThread`.
 pub fn terminate_current_process(
-    processes: &mut Vec<Process>,
+    processes: &mut [Process],
     current_idx: usize,
     status: u32,
 ) -> Outcome {
@@ -63,11 +73,12 @@ pub fn terminate_current_process(
     // ending the run early.
     let other_runnable = processes.iter().enumerate().any(|(i, p)| {
         i != current_idx
-            && p.state.threads.iter().any(|t| {
-                t.is_ready()
-                    || (t.state == ThreadState::Blocked
-                        && matches!(t.wait, Some(wait) if wait.deadline.is_some()))
-            })
+            && (p.state.owner.is_some()
+                || p.state.threads.iter().any(|t| {
+                    t.is_ready()
+                        || (t.state == ThreadState::Blocked
+                            && matches!(t.wait, Some(wait) if wait.deadline.is_some()))
+                }))
     });
     if other_runnable {
         Outcome::Scheduled

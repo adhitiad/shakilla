@@ -64,6 +64,7 @@ syscall_stub!(NtQueryDirectoryFile, shakilla_abi::SSN_NT_QUERY_DIRECTORY_FILE);
 syscall_stub!(NtCreateKey, shakilla_abi::SSN_NT_CREATE_KEY);
 syscall_stub!(NtSetValueKey, shakilla_abi::SSN_NT_SET_VALUE_KEY);
 syscall_stub!(NtQueryValueKey, shakilla_abi::SSN_NT_QUERY_VALUE_KEY);
+syscall_stub!(NtSetThreadPriority, shakilla_abi::SSN_NT_SET_THREAD_PRIORITY);
 
 /// `RtlExitUserProcess(ExitStatus)` -> terminates the current process.
 #[unsafe(no_mangle)]

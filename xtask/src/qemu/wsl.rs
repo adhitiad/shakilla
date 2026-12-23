@@ -183,6 +183,7 @@ PY
     // Give QEMU time to release the disk file and WSL time to flush the page
     // cache before the image is copied back to the host. Skipped when no disk
     // was attached, so a fresh checkout never gains a stray image.
+    let smp = plan.smp;
     let disk_copy_back = if host_disk_wsl.is_empty() {
         String::new()
     } else {
@@ -198,7 +199,7 @@ PY
          {disk_prepare}\
          {prepare}\
          rm -f /tmp/shakilla-serial.log\n\
-         setsid {WSL_QEMU} -machine pc -m 256M -smp 1 -display none \\\n\
+         setsid {WSL_QEMU} -machine pc -m 256M -smp {smp} -display none \\\n\
          -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 \\\n\
          -chardev {stdin_chardev} \\\n\
          -device piix3-usb-uhci,id=uhci \\\n\
@@ -280,12 +281,13 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
     let stdin_port = stdin::stdin_port();
     let stdin_chardev = stdin::chardev_arg(stdin_port);
     let host_disk_wsl = disk_wsl.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
+    let smp = plan.smp;
     let script = format!(
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || exit 1\n\
          {disk_prepare}\
          {prepare}\
-         exec {WSL_QEMU} -m 256M -smp 1 -serial stdio \
+         exec {WSL_QEMU} -m 256M -smp {smp} -serial stdio \
          -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive} {extra}\n\
          sleep 2\n\
          sync; sync\n\

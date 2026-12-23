@@ -33,6 +33,10 @@ const REQUIRED_MARKERS: &[&str] = &[
     "RESUME_THREAD_OK",
     "TLS_OK",
     "WAIT_MULTI_OK",
+    "PREEMPT_OK",
+    "FPU_OK",
+    "PRIORITY_OK",
+    "THREAD_STRESS_OK",
     "CONFORM_ALL_OK",
     "LIFECYCLE_OK",
     "CHILD_OK",
@@ -62,6 +66,10 @@ const FAILURE_MARKERS: &[&str] = &[
     "STDIN_FAIL",
     "RESUME_THREAD_FAIL",
     "WAIT_MULTI_FAIL",
+    "PREEMPT_FAIL",
+    "FPU_FAIL",
+    "PRIORITY_FAIL",
+    "THREAD_STRESS_FAIL",
     "CHILD_SPAWN_FAIL",
     "CHILD_FAIL",
     "TLS_CALLBACK_FAIL",
@@ -89,6 +97,8 @@ pub(crate) struct QemuPlan {
     /// Persistent block volume (FAT12) attached as a second drive, or None
     /// when no disk image is available.
     pub(crate) disk: Option<PathBuf>,
+    /// Number of virtual CPUs (`-smp`).
+    pub(crate) smp: u32,
     pub(crate) extra_args: Vec<String>,
 }
 
@@ -131,12 +141,18 @@ fn qemu_stderr_tail() -> String {
 }
 
 /// Boot the image in QEMU with serial attached to the console.
-pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> Result<()> {
+pub fn run_interactive(
+    firmware: &str,
+    release: bool,
+    smp: u32,
+    qemu_args: &[String],
+) -> Result<()> {
     let image = crate::build::build_images(release, firmware)?;
     let plan = QemuPlan {
         firmware: firmware == "uefi",
         image,
         disk: None,
+        smp,
         extra_args: qemu_args.to_vec(),
     };
     if let Some(qemu) = find_native_qemu() {
@@ -153,7 +169,7 @@ pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> R
 ///
 /// With `release` set, the booted images are the release build, so a release
 /// gate tests exactly the artifacts it later ships.
-pub fn run_test(firmware: &str, release: bool) -> Result<()> {
+pub fn run_test(firmware: &str, release: bool, smp: u32, qemu_args: &[String]) -> Result<()> {
     let image = crate::build::build_images(release, firmware)?;
     let disk = crate::build::workspace_root()
         .join("target")
@@ -162,7 +178,8 @@ pub fn run_test(firmware: &str, release: bool) -> Result<()> {
         firmware: firmware == "uefi",
         image,
         disk: Some(disk),
-        extra_args: Vec::new(),
+        smp,
+        extra_args: qemu_args.to_vec(),
     };
     let (log, exit_code) = execute_capture(&plan)?;
     println!("----- serial log ({firmware}) -----");
@@ -201,6 +218,19 @@ pub fn run_test(firmware: &str, release: bool) -> Result<()> {
             "serial log is missing required markers: {}{diag}",
             missing.join(", ")
         );
+    }
+    // Multi-CPU profiles additionally require AP startup and IPI delivery.
+    if smp > 1 {
+        let online = format!("[smp] {smp} cpu(s) online");
+        if !clean.contains(&online) {
+            bail!("serial log is missing SMP marker: {online}{diag}");
+        }
+        for cpu in 1..smp {
+            let ipi = format!("[smp] cpu{cpu} ipi ok");
+            if !clean.contains(&ipi) {
+                bail!("serial log is missing SMP marker: {ipi}{diag}");
+            }
+        }
     }
     println!("[xtask] test passed: all markers present, exit code 33");
     Ok(())

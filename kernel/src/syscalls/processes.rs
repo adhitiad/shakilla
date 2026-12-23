@@ -287,6 +287,7 @@ pub fn create_process(
             volume: None,
             volume_files: Vec::new(),
             registry: Registry::new(),
+            owner: None,
         },
     });
 

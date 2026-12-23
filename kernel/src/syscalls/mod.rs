@@ -15,6 +15,7 @@ pub mod files;
 pub mod image;
 pub mod io;
 pub mod memory;
+pub mod preempt;
 pub mod process;
 pub mod processes;
 pub mod registry;
@@ -26,6 +27,7 @@ pub mod user;
 pub mod waits;
 
 use crate::arch::syscall::SyscallFrame;
+use crate::arch::MAX_CPUS;
 use crate::drivers::block::AtaPio;
 use crate::fs::{Initramfs, volume::Volume, writable::WritableFs};
 use crate::syscalls::registry::Registry;
@@ -35,6 +37,7 @@ use crate::sched::thread::{Thread, ThreadState};
 
 pub use crate::win::handles;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use shakilla_abi::*;
 use spin::Mutex;
 
@@ -111,6 +114,9 @@ pub struct ProcessState {
     pub volume_files: Vec<crate::fs::volume::OpenFile>,
     /// In-memory registry for this process.
     pub registry: Registry,
+    /// CPU currently running this process, if any. A process runs on at most
+    /// one CPU at a time, so `current` always names that CPU's thread.
+    pub owner: Option<usize>,
 }
 
 impl ProcessState {
@@ -169,16 +175,49 @@ pub enum Outcome {
 
 /// All processes in the system.
 static PROCESSES: Mutex<Vec<Process>> = Mutex::new(Vec::new());
-/// Index into `PROCESSES` of the currently running process.
-static CURRENT_PROCESS_INDEX: Mutex<usize> = Mutex::new(0);
+/// Index into `PROCESSES` of the process running on each logical CPU. Each
+/// CPU only writes its own slot; the process table lock serializes the rest.
+static CURRENT_PROCESS: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(0) }; MAX_CPUS];
 /// Next PID to allocate.
 static NEXT_PID: Mutex<u32> = Mutex::new(2); // PID 1 is the initial process
 
+/// Acquire the process table lock from a syscall path.
+///
+/// While another CPU holds the lock, interrupts stay enabled so IRQ0 keeps
+/// advancing the tick counter: the holder may be waiting on a timer deadline
+/// (stdin read, timed waits, the `hlt` idle loop), and spinning with
+/// interrupts masked would freeze that timer and deadlock the system. The
+/// timer and IPI paths use `try_lock`, so they cannot deadlock with this wait.
+pub fn lock_processes() -> spin::MutexGuard<'static, Vec<Process>> {
+    if let Some(guard) = PROCESSES.try_lock() {
+        return guard;
+    }
+    // SAFETY: toggling IF is architectural; a ring-0 timer interrupt never
+    // preempts the kernel, so the wait below is not reentered.
+    unsafe {
+        core::arch::asm!("sti", options(nomem, nostack));
+    }
+    let guard = loop {
+        if let Some(guard) = PROCESSES.try_lock() {
+            break guard;
+        }
+        core::hint::spin_loop();
+    };
+    // SAFETY: syscall dispatch continues with interrupts masked, as at entry.
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+    guard
+}
+
 /// Install the first process before entering ring 3.
-pub fn install_first(process: Process) {
+pub fn install_first(mut process: Process) {
+    // The BSP runs this process immediately; ownership keeps an idle AP from
+    // starting it in the window before the BSP enters ring 3.
+    process.state.owner = Some(0);
     let mut guard = PROCESSES.lock();
     guard.push(process);
-    *CURRENT_PROCESS_INDEX.lock() = 0;
+    CURRENT_PROCESS[0].store(0, Ordering::Relaxed);
     *NEXT_PID.lock() = 2;
 }
 
@@ -187,35 +226,26 @@ pub fn with_current_process<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&mut Process) -> R,
 {
-    let mut processes = PROCESSES.lock();
-    let idx = *CURRENT_PROCESS_INDEX.lock();
-    processes.get_mut(idx).map(|p| f(p))
-}
-#[allow(dead_code)] // Context-switch helper used by process scheduling.
-pub fn switch_to_process(index: usize, _frame: &mut SyscallFrame) {
-    let root = {
-        let processes = PROCESSES.lock();
-        processes[index].state.space.root
-    };
-    *CURRENT_PROCESS_INDEX.lock() = index;
-
-    // SAFETY: `root` is the target process's PML4 physical address, validated
-    // when the process was created. Switching CR3 is how we change address
-    // spaces. User GS will be set by the syscall epilogue via set_next_user_gs.
-    unsafe {
-        crate::arch::write_cr3(root);
-    }
+    let cpu = crate::arch::apic::current_cpu();
+    let mut processes = lock_processes();
+    let idx = CURRENT_PROCESS[cpu].load(Ordering::Relaxed);
+    processes.get_mut(idx).map(f)
 }
 
 /// Handle one syscall frame. Unknown SSNs return `STATUS_NOT_IMPLEMENTED`
 /// rather than faulting the kernel.
 pub fn dispatch(frame: &mut SyscallFrame) {
-    // Poll USB subsystem for port events and interrupt transfer completions.
-    // This keeps USB enumeration and HID input polling alive on each syscall.
+    // Syscall entry runs with GS on this CPU's per-CPU area (after swapgs).
+    let cpu = crate::arch::syscall::cpu_index();
+    let mut processes = lock_processes();
+
+    // Poll USB for port events and interrupt transfer completions. This keeps
+    // USB enumeration and HID input polling alive on each syscall. It runs
+    // under the process table lock because the controller state is shared
+    // between CPUs and not otherwise protected.
     crate::usb::usb_poll();
 
-    let mut processes = PROCESSES.lock();
-    let mut current_idx = *CURRENT_PROCESS_INDEX.lock();
+    let mut current_idx = CURRENT_PROCESS[cpu].load(Ordering::Relaxed);
 
     // Deliver any frames assembled by `usb_poll` to the running process's
     // writable filesystem and the VGA preview.
@@ -302,6 +332,9 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         SSN_NT_RESUME_THREAD => {
             threads::resume_thread(&mut processes, current_idx, frame)
         }
+        SSN_NT_SET_THREAD_PRIORITY => {
+            threads::set_thread_priority(&mut processes, current_idx, frame)
+        }
         SSN_NT_WAIT_FOR_MULTIPLE_OBJECTS => {
             waits::wait_for_multiple_objects(&mut processes, current_idx, frame)
         }
@@ -342,6 +375,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         }
     };
 
+    let mut idle = false;
     match outcome {
         Outcome::Status(status) => {
             // Windows x64 syscall contract: the NTSTATUS returns in RAX. The
@@ -354,22 +388,22 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             let state = &mut processes[current_idx].state;
             state.threads[state.current].frame.rax = frame.rax;
             if preempt && crate::sched::has_other_ready(state) {
-                if let Some(root) =
-                    crate::sched::schedule(&mut *processes, &mut current_idx, frame)
-                {
-                    unsafe {
+                match crate::sched::schedule(&mut processes, &mut current_idx, frame, cpu) {
+                    crate::sched::ScheduleResult::Switched(root) => unsafe {
                         crate::arch::write_cr3(root);
-                    }
+                    },
+                    crate::sched::ScheduleResult::Idle => idle = true,
+                    crate::sched::ScheduleResult::Same => {}
                 }
             }
         }
         Outcome::Scheduled => {
-            if let Some(root) =
-                crate::sched::schedule(&mut *processes, &mut current_idx, frame)
-            {
-                unsafe {
+            match crate::sched::schedule(&mut processes, &mut current_idx, frame, cpu) {
+                crate::sched::ScheduleResult::Switched(root) => unsafe {
                     crate::arch::write_cr3(root);
-                }
+                },
+                crate::sched::ScheduleResult::Idle => idle = true,
+                crate::sched::ScheduleResult::Same => {}
             }
         }
         // The handler already wrote the live frame (VEH context restoration);
@@ -384,10 +418,16 @@ pub fn dispatch(frame: &mut SyscallFrame) {
     crate::syscalls::reap::finish_syscall(&mut processes, &mut current_idx);
 
     // schedule() selects the next running thread/process through the local
-    // index; persist it so the next syscall entry runs against the same
-    // process. Without this, a cross-process switch (K3) would leave the
-    // global index stale and the following syscall would operate on the
-    // wrong process state. The CR3 itself is written by the arms above when
-    // schedule() reports a process change (Some(root)).
-    *CURRENT_PROCESS_INDEX.lock() = current_idx;
+    // index; persist it so the next syscall entry on this CPU runs against
+    // the same process. The CR3 itself is written by the arms above when
+    // schedule() reports a process change (Switched(root)).
+    CURRENT_PROCESS[cpu].store(current_idx, Ordering::Relaxed);
+
+    if idle {
+        // Nothing to run on this CPU right now. The process table lock must
+        // be released before halting, and the syscall stack is abandoned on
+        // purpose: the next syscall entry restarts from its top.
+        drop(processes);
+        crate::arch::smp::idle_this_cpu(cpu);
+    }
 }

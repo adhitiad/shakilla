@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Shakilla contributors
+//
+// Open-source use is governed by the MIT License (LICENSE-MIT-LEGACY).
+// Commercial use of a Shakilla derivative requires a separate Shakilla
+// Commercial License (COMMERCIAL_LICENSE.md, currently a draft). The Shakilla
+// Community Source License (LICENSE) is a draft and is not yet effective.
+
 //! GDT and TSS setup.
 //!
 //! Layout (x86_64 long mode):
@@ -7,8 +15,12 @@
 //!   0x18 user data   (SYSRET SS = STAR[63:48] + 8)
 //!   0x20 user code   (SYSRET CS = STAR[63:48] + 16)
 //!   0x28 64-bit TSS (16-byte descriptor spanning indices 5 and 6)
+//!
+//! Every CPU owns a GDT/TSS pair because the TSS holds the ring-0 stacks
+//! (RSP0 for interrupts from user mode, IST1 for double faults) and those must
+//! be private to the CPU. The layout is identical; only the TSS base differs.
 
-use super::{inb, outb, KERNEL_CS, TSS_SEL};
+use super::{inb, outb, KERNEL_CS, MAX_CPUS, TSS_SEL};
 use core::mem::size_of;
 use core::ptr::addr_of_mut;
 
@@ -20,6 +32,15 @@ struct DescriptorTablePointer {
 
 #[repr(C, align(16))]
 struct Gdt([u64; 7]);
+
+const GDT_TEMPLATE: [u64; 7] = [
+    0,
+    0x00AF_9A00_0000_FFFF, // 0x08 kernel code: present, DPL0, code, exec/read, long mode
+    0x00CF_9200_0000_FFFF, // 0x10 kernel data: present, DPL0, data, read/write
+    0x00CF_F200_0000_FFFF, // 0x18 user data:   present, DPL3, data, read/write
+    0x00AF_FA00_0000_FFFF, // 0x20 user code:   present, DPL3, code, exec/read, long mode
+    0, 0,                  // 0x28 TSS descriptor (filled in per CPU at init)
+];
 
 /// 64-bit Task State Segment (104 bytes, packed layout as defined by the CPU).
 #[repr(C, packed)]
@@ -53,32 +74,46 @@ impl TaskStateSegment {
 #[repr(align(16))]
 struct AlignedStack<const N: usize>([u8; N]);
 
-static mut GDT: Gdt = Gdt([
-    0,
-    0x00AF_9A00_0000_FFFF, // 0x08 kernel code: present, DPL0, code, exec/read, long mode
-    0x00CF_9200_0000_FFFF, // 0x10 kernel data: present, DPL0, data, read/write
-    0x00CF_F200_0000_FFFF, // 0x18 user data:   present, DPL3, data, read/write
-    0x00AF_FA00_0000_FFFF, // 0x20 user code:   present, DPL3, code, exec/read, long mode
-    0, 0,                  // 0x28 TSS descriptor (filled in at init)
-]);
+/// Per-CPU descriptor tables and the stacks the TSS points at.
+#[repr(C, align(16))]
+struct CpuTables {
+    gdt: Gdt,
+    tss: TaskStateSegment,
+    /// Stack used for interrupts and exceptions taken while running user code.
+    irq_stack: AlignedStack<{ 64 * 1024 }>,
+    /// Dedicated stack for the double-fault handler (IST1).
+    df_stack: AlignedStack<{ 16 * 1024 }>,
+}
 
-static mut TSS: TaskStateSegment = TaskStateSegment::new();
+impl CpuTables {
+    const fn new() -> Self {
+        Self {
+            gdt: Gdt(GDT_TEMPLATE),
+            tss: TaskStateSegment::new(),
+            irq_stack: AlignedStack([0; 64 * 1024]),
+            df_stack: AlignedStack([0; 16 * 1024]),
+        }
+    }
+}
 
-/// Stack used for interrupts and exceptions taken while running user code.
-static mut IRQ_STACK: AlignedStack<{ 64 * 1024 }> = AlignedStack([0; 64 * 1024]);
-/// Dedicated stack for the double-fault handler (IST1).
-static mut DF_STACK: AlignedStack<{ 16 * 1024 }> = AlignedStack([0; 16 * 1024]);
+static mut CPU_TABLES: [CpuTables; MAX_CPUS] = [const { CpuTables::new() }; MAX_CPUS];
 
 fn stack_top<const N: usize>(stack: *const AlignedStack<N>) -> u64 {
     stack as u64 + N as u64
 }
 
-/// Initialize the GDT, TSS, segment registers and (kernel) GS base sources.
-pub fn init() {
+/// Initialize the calling CPU's GDT, TSS and segment registers.
+///
+/// `cpu` is the logical CPU index (0 = bootstrap processor). Each CPU must call
+/// this for itself before any interrupt from user mode can occur on it.
+pub fn init(cpu: usize) {
+    // SAFETY: `CPU_TABLES[cpu]` is this CPU's private slot, initialized once by
+    // this CPU before use; raw pointers avoid aliasing references to it.
     unsafe {
-        let tss = addr_of_mut!(TSS);
-        (*tss).rsp[0] = stack_top(core::ptr::addr_of!(IRQ_STACK));
-        (*tss).ist[0] = stack_top(core::ptr::addr_of!(DF_STACK));
+        let tables = addr_of_mut!(CPU_TABLES[cpu]);
+        let tss = addr_of_mut!((*tables).tss);
+        (*tss).rsp[0] = stack_top(core::ptr::addr_of!((*tables).irq_stack));
+        (*tss).ist[0] = stack_top(core::ptr::addr_of!((*tables).df_stack));
         (*tss).iomap_base = size_of::<TaskStateSegment>() as u16;
 
         let base = tss as u64;
@@ -90,13 +125,13 @@ pub fn init() {
             | (((base >> 24) & 0xFF) << 56);
         let high = base >> 32;
 
-        let gdt = addr_of_mut!(GDT);
+        let gdt = addr_of_mut!((*tables).gdt);
         (*gdt).0[5] = low;
         (*gdt).0[6] = high;
 
         let gdtr = DescriptorTablePointer {
             limit: (size_of::<Gdt>() - 1) as u16,
-            base: core::ptr::addr_of!(GDT) as u64,
+            base: gdt as u64,
         };
 
         // Load GDT, then far-return to reload CS, then reload data segments.
@@ -128,9 +163,12 @@ pub fn init() {
 /// Exported for arch-level use; the IDT uses IST for double faults and RSP0
 /// for other exceptions, so this is not called in normal operation.
 #[allow(dead_code)]
-pub unsafe fn set_irq_stack(top: u64) {
-    let tss = addr_of_mut!(TSS);
-    (*tss).rsp[0] = top;
+pub unsafe fn set_irq_stack(cpu: usize, top: u64) {
+    let tss = addr_of_mut!(CPU_TABLES[cpu].tss);
+    // SAFETY: the caller provides a valid stack top for this CPU's TSS.
+    unsafe {
+        (*tss).rsp[0] = top;
+    }
 }
 
 /// Dummy keyboard controller access used to flush pending input during early boot.

@@ -44,7 +44,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         None => init_failed("bootloader did not map physical memory"),
     };
 
-    arch::gdt::init();
+    arch::gdt::init(0);
     arch::idt::init();
     arch::interrupts::init_pic();
     input::init();
@@ -54,7 +54,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     if let Err(error) = memory::heap::init() {
         init_failed(error);
     }
-    arch::syscall::init();
+    arch::syscall::init(0);
     arch::enable_sse();
     arch::pci::pci_init();
     usb::usb_init();
@@ -73,6 +73,24 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
     kprintln!("MEM_SELFTEST_OK");
     memory::print_snapshot("after_selftest");
+
+    // Discover the interrupt-controller topology before user mode starts.
+    // Absent or malformed firmware tables keep the system on the single-CPU
+    // PIC fallback instead of failing the boot.
+    match arch::acpi::discover(boot_info.rsdp_addr.into_option()) {
+        Some(topology) => {
+            kprintln!(
+                "[smp] MADT: {} cpu(s), bsp apic id={}, lapic={:#x}, ioapic={:#x} gsi_base={}",
+                topology.processor_count,
+                arch::acpi::bsp_apic_id(),
+                topology.local_apic_addr,
+                topology.ioapic_addr,
+                topology.ioapic_gsi_base
+            );
+            arch::smp::start(&topology);
+        }
+        None => kprintln!("[smp] no usable ACPI MADT; single-CPU PIC fallback"),
+    }
 
     process::start();
 }
