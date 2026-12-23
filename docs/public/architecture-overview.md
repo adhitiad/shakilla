@@ -286,6 +286,7 @@ process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
 | `0x1A` | `NtCreateKey` | `(KeyHandle*, Access, ObjectAttributes, ...)` | Creates or opens a key in the per-process in-memory registry; the handle is the only output (the contract has no IOSB) and the `UNICODE_STRING` buffer is range-validated before reading. Not exercised by the automated test suite. |
 | `0x1B` | `NtSetValueKey` | `(KeyHandle, ValueName, ..., Data, DataLength)` | Writes a UTF-16 value into an in-memory registry key; name and data buffers are range-validated and the contract has no IOSB. Not exercised by the automated test suite. |
 | `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ResultLength*)` | Reads a value back from an in-memory registry key; the byte count is written to the `PULONG ResultLength` argument. Not exercised by the automated test suite. |
+| `0x1D` | `NtSetInformationFile` | `(FileHandle, IoStatusBlock*, FileInformation*, Length, FileInformationClass)` | Supports `FilePositionInformation` (class 4, 8 bytes): sets the absolute read/write byte offset of an opened file handle (seek). All other classes return `STATUS_INVALID_INFO_CLASS`; short buffers return `STATUS_BUFFER_TOO_SMALL`. Not exercised by the automated test suite directly; exercised through `kernel32!SetFilePointer` and the persistence conformance checks (`FS_PERSIST_OK`, `FS_DISK_FULL_OK`). |
 
 The registry syscalls share one flat, per-process store: case-insensitive
 normalized UTF-16 paths mapping to UTF-16 values, bounded to 1024 keys and 256
@@ -294,6 +295,49 @@ UTF-16 units per path/value. There is no persistence and no Win32 wrapper.
 `crates/abi/src/lib.rs` holds the SSNs, NTSTATUS values, handle constants and
 shared structures; `ntdll.dll` exports a naked syscall stub for every SSN,
 including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
+
+## Filesystem (`fs/`)
+
+Shakilla's filesystem layer separates immutable initramfs reads from writable
+storage, with a clear path to persistent block-backed storage.
+
+### Initramfs (`fs/initramfs.rs`)
+The embedded initramfs archive (`SHAKFS01` format) is built by `xtask` and
+linked into the kernel image. It contains read-only system files
+(`System32/ntdll.dll`, `System32/kernel32.dll`, `Apps/*.exe`, `Data/*.txt`).
+Names are compared ASCII case-insensitively. Files are exposed as
+`&'static [u8]` borrows into the kernel's static image — no per-file
+allocation. Paths under `C:\Shakilla\` map to initramfs entries.
+
+### Writable in-memory filesystem (`fs/writable.rs`)
+A per-process `WritableFs` stores files as `Vec<u8>` on the kernel heap,
+keyed by normalized uppercase path (forward slashes, relative to
+`C:\Shakilla\`). Limits: 64 MiB per file, 4096 files. Create dispositions
+(`CREATE_NEW`/`CREATE_ALWAYS`/`OPEN_ALWAYS`/`TRUNCATE_EXISTING`) consult the
+initramfs namespace first and never shadow it. Handles honor exactly the
+requested access. Nothing persists across reboot — this is per-process
+scratch space, also used by the UVC frame consumer.
+
+### Persistent block volume (`fs/volume.rs`, `drivers/block.rs`)
+TASK-07 adds a block-device abstraction (`BlockDevice` trait: 512-byte
+sector read/write) with a provisional ATA PIO adapter
+(`drivers/block.rs`, polled, LBA28, primary channel master). A FAT12/16
+volume with VFAT Long File Name support (`fs/fat/`) can be mounted on the
+block device. The volume is owned by the boot process (PID 1); child
+processes see `None`. If no disk is present at boot, the kernel continues
+without persistent storage rather than panicking — the in-memory writable
+filesystem remains available.
+
+Volume writes propagate block errors as NTSTATUS:
+`BlockError::NotReady` → `STATUS_DISK_FULL`; `DeviceError`/`Timeout`/
+`OutOfRange`/`DataError` → `STATUS_IO_ERROR`.
+
+### Seek (`NtSetInformationFile`, SSN `0x1D`)
+`FilePositionInformation` (class 4, 8-byte absolute offset) sets the
+handle's read/write offset for initramfs, in-memory and volume files.
+Exposed to Win32 as `kernel32!SetFilePointer` (FILE_BEGIN / FILE_CURRENT /
+FILE_END). All other information classes return
+`STATUS_INVALID_INFO_CLASS`.
 
 ## Scheduler and threads (`sched/`)
 

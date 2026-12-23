@@ -35,6 +35,9 @@ const REQUIRED_MARKERS: &[&str] = &[
     "LIFECYCLE_OK",
     "CHILD_OK",
     "TLS_CALLBACK_OK",
+    "FS_PERSIST_OK",
+    "FS_DISK_FULL_OK",
+    "FS_IO_ERROR_OK",
     "USER_EXIT_OK",
     "UVC_SELFTEST_OK",
     "UVC_NEGOTIATE_OK",
@@ -76,6 +79,9 @@ pub fn find_native_qemu() -> Option<PathBuf> {
 pub(crate) struct QemuPlan {
     pub(crate) firmware: bool,
     pub(crate) image: PathBuf,
+    /// Persistent block volume (FAT12) attached as a second drive, or None
+    /// when no disk image is available.
+    pub(crate) disk: Option<PathBuf>,
     pub(crate) extra_args: Vec<String>,
 }
 
@@ -123,6 +129,7 @@ pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> R
     let plan = QemuPlan {
         firmware: firmware == "uefi",
         image,
+        disk: None,
         extra_args: qemu_args.to_vec(),
     };
     if let Some(qemu) = find_native_qemu() {
@@ -131,13 +138,20 @@ pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> R
     wsl::run_interactive(&plan)
 }
 
-/// Build, boot in QEMU, print the serial log, and enforce the test contract:
-/// required markers present, no failure markers, and QEMU exit code 33.
+/// Build, boot in QEMU once with the persistent disk image attached, print
+/// the serial log, and enforce the test contract:
+/// - Single boot: write data to the block-backed volume, re-open from disk,
+///   verify content matches, exit 33.
+/// Required markers present, no failure markers, exit code 33.
 pub fn run_test(firmware: &str) -> Result<()> {
     let image = crate::build::build_images(false, firmware)?;
+    let disk = crate::build::workspace_root()
+        .join("target")
+        .join("disk.img");
     let plan = QemuPlan {
         firmware: firmware == "uefi",
         image,
+        disk: Some(disk),
         extra_args: Vec::new(),
     };
     let (log, exit_code) = execute_capture(&plan)?;

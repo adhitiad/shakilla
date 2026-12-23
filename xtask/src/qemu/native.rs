@@ -68,6 +68,21 @@ pub(crate) fn run_native_capture(
         cmd.args(uefi_drive_args()?);
     }
     cmd.args(["-drive", &format!("format=raw,file={}", plan.image.display())]);
+    // Second drive: persistent block volume (FAT12) for the filesystem
+    // persistence tests. `cache=writethrough` ensures QEMU flushes writes to
+    // the disk image file before exiting, so a second QEMU run sees the data.
+    // Only attached when the image exists.
+    if let Some(disk) = &plan.disk {
+        if disk.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "format=raw,file={},cache=writethrough",
+                    disk.display()
+                ),
+            ]);
+        }
+    }
     cmd.args(&plan.extra_args);
     let err_file = std::fs::File::create(&err_path)
         .with_context(|| format!("failed to create {}", err_path.display()))?;
@@ -111,6 +126,17 @@ pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
         cmd.args(uefi_drive_args()?);
     }
     cmd.args(["-drive", &format!("format=raw,file={}", plan.image.display())]);
+    if let Some(disk) = &plan.disk {
+        if disk.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "format=raw,file={},cache=writethrough",
+                    disk.display()
+                ),
+            ]);
+        }
+    }
     cmd.args(&plan.extra_args);
     let status = cmd.status().context("failed to spawn QEMU")?;
     if !status.success() {

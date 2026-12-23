@@ -4,7 +4,9 @@
 //! Kernel-created objects (threads, files) receive handle values from
 //! `0x200` upward. The table maps a handle value to the object it names.
 
+use crate::drivers::block::AtaPio;
 use crate::fs::initramfs::File;
+use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use alloc::vec::Vec;
 
@@ -14,6 +16,8 @@ pub enum FileBacking {
     Initramfs(File),
     /// Writable in-memory file (index into `ProcessState::writable_fs`).
     Memory(usize),
+    /// Persistent block-backed volume file (index into `ProcessState::volume_files`).
+    Volume(usize),
 }
 
 /// One opened file.
@@ -212,6 +216,7 @@ impl FileObject {
             FileBacking::Memory(index) => {
                 writable_fs.map(|fs| fs.size(*index)).unwrap_or(0)
             }
+            FileBacking::Volume(_index) => 0, // size resolved via volume_files in callers
         }
     }
 }

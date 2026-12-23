@@ -3,6 +3,8 @@
 
 use crate::arch::interrupts::register_user_exception_dispatch;
 use crate::arch::syscall::SyscallFrame;
+use crate::drivers::block::AtaPio;
+use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
 use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
@@ -181,6 +183,27 @@ pub fn start() -> ! {
     register_user_exception_dispatch(crate::syscalls::exceptions::dispatch_user_exception);
 
     crate::kprintln!("KERNEL_OK");
+
+    // Initialize the persistent block volume (FAT12/16 over ATA PIO). If no
+    // disk is present, continue without persistent storage rather than
+    // panicking — the writable in-memory filesystem remains available.
+    let volume = match Volume::<AtaPio>::init() {
+        Ok(v) => {
+            crate::kprintln!(
+                "[boot] volume: ATA PIO initialized, {} sectors",
+                v.sector_count()
+            );
+            Some(v)
+        }
+        Err(error) => {
+            crate::kprintln!(
+                "[boot] volume: no disk available ({:?}), continuing without persistent storage",
+                error
+            );
+            None
+        }
+    };
+
     install_first(Process {
         pid: PID as u32,
         exit_code: 0,
@@ -203,6 +226,8 @@ pub fn start() -> ! {
             veh_stack_ptr: 0,
             veh_pointers_va: 0,
             writable_fs: WritableFs::new(),
+            volume,
+            volume_files: Vec::new(),
             registry: Registry::new(),
         },
     });

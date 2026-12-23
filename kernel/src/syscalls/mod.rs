@@ -26,7 +26,8 @@ pub mod user;
 pub mod waits;
 
 use crate::arch::syscall::SyscallFrame;
-use crate::fs::{Initramfs, writable::WritableFs};
+use crate::drivers::block::AtaPio;
+use crate::fs::{Initramfs, volume::Volume, writable::WritableFs};
 use crate::syscalls::registry::Registry;
 use crate::loader::LoadedModule;
 use crate::memory::paging::AddressSpace;
@@ -103,6 +104,11 @@ pub struct ProcessState {
     pub veh_pointers_va: u64,
     /// Writable in-memory filesystem for this process.
     pub writable_fs: WritableFs,
+    /// Persistent block-backed volume (owned by the boot process; child
+    //  processes see `None`).
+    pub volume: Option<Volume<AtaPio>>,
+    /// Open files on the persistent volume (indexed by `FileBacking::Volume`).
+    pub volume_files: Vec<crate::fs::volume::OpenFile>,
     /// In-memory registry for this process.
     pub registry: Registry,
 }

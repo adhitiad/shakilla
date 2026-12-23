@@ -5,6 +5,8 @@
 
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
+use crate::drivers::block::AtaPio;
+use crate::fs::volume::Volume;
 use shakilla_abi::*;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -147,6 +149,54 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     STATUS_ACCESS_DENIED
                 });
             }
+            // Prefer the persistent block-backed volume when available.
+            // `Volume::create` normalizes the `C:\Shakilla\` prefix itself,
+            // so pass the original `path`.
+            if let Some(volume) = state.volume.as_mut() {
+                match volume.create(&path) {
+                    Ok(mut open_file) => {
+                        let index = state.volume_files.len();
+                        state.volume_files.push(open_file);
+
+                        let handle = match ht::allocate(&mut state.handles) {
+                            Some(handle) => handle,
+                            None => return Outcome::Status(STATUS_NO_MEMORY),
+                        };
+                        if !ht::set(
+                            &mut state.handles,
+                            handle,
+                            ht::Handle::File(ht::FileObject {
+                                backing: ht::FileBacking::Volume(index),
+                                offset: 0,
+                                // The handle honors exactly the requested
+                                // access: a write-only handle cannot be read.
+                                readable: read_access,
+                                writable: write_access,
+                            }),
+                        ) {
+                            // Roll back the volume file entry.
+                            state.volume_files.remove(index);
+                            return Outcome::Status(STATUS_NO_MEMORY);
+                        }
+                        if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                            ht::remove(&mut state.handles, handle);
+                            state.volume_files.remove(index);
+                            return Outcome::Status(status);
+                        }
+                        let mut iosb = [0u8; 16];
+                        iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+                        iosb[8..16].copy_from_slice(&(1u64).to_le_bytes()); // Information = created?
+                        if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                            return Outcome::Status(status);
+                        }
+                        return Outcome::Status(STATUS_SUCCESS);
+                    }
+                    Err(_status) => {
+                        // Volume create failed (e.g. disk full, path invalid);
+                        // fall through to writable in-memory filesystem.
+                    }
+                }
+            }
             // `WritableFs::create_or_open` normalizes the full Windows path
             // itself (it strips the `C:\Shakilla\` root and uppercases the
             // key), so pass the original `path` — passing the already
@@ -192,47 +242,118 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 Err(status) => return Outcome::Status(status),
             }
         }
-        OPEN_EXISTING => false, // fall through to initramfs check below
+        OPEN_EXISTING => false, // fall through to volume/writable check below
         _ => return Outcome::Status(STATUS_NOT_SUPPORTED),
     };
 
     if !disposition_handled {
-        // Read-only initramfs file.
-        if write_access {
-            return Outcome::Status(STATUS_ACCESS_DENIED);
+        // OPEN_EXISTING: search initramfs first, then the persistent volume,
+        // then the writable in-memory filesystem.
+        // Always check initramfs first: an initramfs file opened with write
+        // access must be rejected (STATUS_ACCESS_DENIED), not fall through
+        // to the writable layer.
+        if let Some(file) = state.fs.find_file(&fs_name) {
+            if write_access {
+                return Outcome::Status(STATUS_ACCESS_DENIED);
+            }
+            let handle = match ht::allocate(&mut state.handles) {
+                Some(handle) => handle,
+                None => return Outcome::Status(STATUS_NO_MEMORY),
+            };
+            if !ht::set(
+                &mut state.handles,
+                handle,
+                ht::Handle::File(ht::FileObject {
+                    backing: ht::FileBacking::Initramfs(file),
+                    offset: 0,
+                    readable: true,
+                    writable: false,
+                }),
+            ) {
+                return Outcome::Status(STATUS_NO_MEMORY);
+            }
+            if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                ht::remove(&mut state.handles, handle);
+                return Outcome::Status(status);
+            }
+            let mut iosb = [0u8; 16];
+            iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+            if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                return Outcome::Status(status);
+            }
+            return Outcome::Status(STATUS_SUCCESS);
         }
-        let Some(file) = state.fs.find_file(&fs_name) else {
-            return Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND);
-        };
-
-        let handle = match ht::allocate(&mut state.handles) {
-            Some(handle) => handle,
-            None => return Outcome::Status(STATUS_NO_MEMORY),
-        };
-        if !ht::set(
-            &mut state.handles,
-            handle,
-            ht::Handle::File(ht::FileObject {
-                backing: ht::FileBacking::Initramfs(file),
-                offset: 0,
-                readable: true,
-                writable: false,
-            }),
-        ) {
-            return Outcome::Status(STATUS_NO_MEMORY);
+        // Not in initramfs: try the persistent volume.
+        if let Some(volume) = state.volume.as_mut() {
+            match volume.open(&path) {
+                Ok(Some(mut open_file)) => {
+                    let index = state.volume_files.len();
+                    state.volume_files.push(open_file);
+                    let handle = match ht::allocate(&mut state.handles) {
+                        Some(handle) => handle,
+                        None => return Outcome::Status(STATUS_NO_MEMORY),
+                    };
+                    if !ht::set(
+                        &mut state.handles,
+                        handle,
+                        ht::Handle::File(ht::FileObject {
+                            backing: ht::FileBacking::Volume(index),
+                            offset: 0,
+                            readable: read_access,
+                            writable: write_access,
+                        }),
+                    ) {
+                        state.volume_files.remove(index);
+                        return Outcome::Status(STATUS_NO_MEMORY);
+                    }
+                    if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                        ht::remove(&mut state.handles, handle);
+                        state.volume_files.remove(index);
+                        return Outcome::Status(status);
+                    }
+                    let mut iosb = [0u8; 16];
+                    iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+                    if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                        return Outcome::Status(status);
+                    }
+                    return Outcome::Status(STATUS_SUCCESS);
+                }
+                Ok(None) => {} // not on volume, try writable FS below
+                Err(_) => {} // volume error, try writable FS below
+            }
         }
-        if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
-            // The caller never received the handle; release the table entry
-            // (TASK-05 failure-path consistency).
-            ht::remove(&mut state.handles, handle);
-            return Outcome::Status(status);
+        // Try the writable in-memory filesystem.
+        match state.writable_fs.create_or_open(&path, OPEN_EXISTING) {
+            Ok((index, _created)) => {
+                let handle = match ht::allocate(&mut state.handles) {
+                    Some(handle) => handle,
+                    None => return Outcome::Status(STATUS_NO_MEMORY),
+                };
+                if !ht::set(
+                    &mut state.handles,
+                    handle,
+                    ht::Handle::File(ht::FileObject {
+                        backing: ht::FileBacking::Memory(index),
+                        offset: 0,
+                        readable: read_access,
+                        writable: write_access,
+                    }),
+                ) {
+                    return Outcome::Status(STATUS_NO_MEMORY);
+                }
+                if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
+                    ht::remove(&mut state.handles, handle);
+                    return Outcome::Status(status);
+                }
+                let mut iosb = [0u8; 16];
+                iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
+                if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                    return Outcome::Status(status);
+                }
+                Outcome::Status(STATUS_SUCCESS)
+            }
+            Err(_) => Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND),
         }
-        let mut iosb = [0u8; 16];
-        iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
-        if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
-            return Outcome::Status(status);
-        }
-        Outcome::Status(STATUS_SUCCESS)
     } else {
         Outcome::Status(STATUS_SUCCESS)
     }

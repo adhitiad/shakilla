@@ -4,3 +4,4 @@
 //! the kernel's no_std, allocation-free guidelines.
 
 pub mod vga;
+pub mod block;
