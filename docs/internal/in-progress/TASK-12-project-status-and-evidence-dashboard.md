@@ -1,7 +1,7 @@
 # TASK-12 — Project Status and Evidence Dashboard
 
 - Priority: P2
-- Status: In progress — status dashboard implemented; awaiting PR merge
+- Status: Done — PR #16 merged
 - Audit: A-12
 - Depends on: TASK-02, TASK-03
 

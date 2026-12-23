@@ -59,6 +59,11 @@ evidence and the date it passed the PR merge gate.
   [`audit/2026-12-21-task02-documentation-verification.md`](../audit/2026-12-21-task02-documentation-verification.md).
   The task file was archived here from `in-progress/`; links in the audit
   records and the in-progress index were updated to the new location.
+- **TASK-03 — Windows Compatibility Contract and Conformance Matrix**
+  (2026-12-22, PR #3 merged into `main`, merge commit `471ccbf`). Details and
+  evidence:
+  [`in-progress/TASK-03-windows-compatibility-contract.md`](../in-progress/TASK-03-windows-compatibility-contract.md);
+  contract: [`api-reference.md`](../../public/api-reference.md).
 - **TASK-04 — PE Loader Hardening** (2026-12-22, PR #8 merged into `main`,
   merge commit `d8ceeb4`; post-merge fix `1b7d1e0`). Implemented comprehensive
   PE32/PE32+ parser validation and kernel loader hardening: threat model with
@@ -68,6 +73,25 @@ evidence and the date it passed the PR merge gate.
   files), QEMU BIOS + UEFI exit code 33 with `TLS_CALLBACK_OK` marker. Evidence:
   `docs/internal/done/TASK-04-pe-loader-hardening.md`; log files at
   `E:\opencode\tmp\task04/`.
+- **TASK-05 — Syscall Boundary and User-Memory Safety Audit** (2026-12-22,
+  PR #4 merged into `main`, merge commit `db04d6f`). Details and evidence:
+  [`in-progress/TASK-05-syscall-boundary-and-user-memory-audit.md`](../in-progress/TASK-05-syscall-boundary-and-user-memory-audit.md).
+- **TASK-06 — Process, Thread, and Handle Lifecycle** (2026-12-22, PRs #6 and
+  #7 merged into `main`, merge commits `a64827c` and `bb74e81`). Details and
+  evidence:
+  [`in-progress/TASK-06-process-thread-and-handle-lifecycle.md`](../in-progress/TASK-06-process-thread-and-handle-lifecycle.md).
+- **TASK-07 — Filesystem and Storage Foundation** (2026-12-23, PR #10 merged
+  into `main`, merge commit `1505a01`). Details and evidence:
+  [`in-progress/TASK-07-filesystem-and-storage-foundation.md`](../in-progress/TASK-07-filesystem-and-storage-foundation.md).
+- **TASK-08 — Input and QEMU Test Determinism** (2026-12-23, PR #11 merged
+  into `main`, merge commit `32fd1b6`). Details and evidence:
+  [`in-progress/TASK-08-input-and-qemu-test-determinism.md`](../in-progress/TASK-08-input-and-qemu-test-determinism.md).
+- **TASK-09 — USB Driver Validation** (2026-12-23, PR #12 merged into `main`,
+  merge commit `8052d68`). Details and evidence:
+  [`in-progress/TASK-09-usb-driver-validation.md`](../in-progress/TASK-09-usb-driver-validation.md).
+- **TASK-10 — Memory-Management Invariants and Stress Tests** (2026-12-23,
+  PR #13 merged into `main`, merge commit `832885b`). Details and evidence:
+  [`in-progress/TASK-10-memory-management-invariants.md`](../in-progress/TASK-10-memory-management-invariants.md).
 - **TASK-11 — Release and build reproducibility** (2026-12-23, PR #14 merged
   into `main`, merge commit `482620c`). The release workflow now gates on lint,
   Clippy and release-mode BIOS + UEFI boot tests of the shipped images, records
@@ -80,3 +104,17 @@ evidence and the date it passed the PR merge gate.
   release boot tests exit code 33. Details:
   [`in-progress/TASK-11-release-and-build-reproducibility.md`](../in-progress/TASK-11-release-and-build-reproducibility.md);
   reproducibility limits: [`reproducibility.md`](../reproducibility.md).
+- **TASK-12 — Project status and evidence dashboard** (2026-12-23, PR #16
+  merged into `main`, merge commit `49ec6bf`). `docs/internal/status.md` is now
+  the subsystem-level status source: vocabulary mapped to the API matrix and
+  workload-register stages, evidence-source table, a 12-subsystem table with
+  status/gap/last verified commit, and a review cadence (release tag, merged
+  change, 90 days, or material toolchain/QEMU change). README, architecture
+  overview, API matrix, roadmap and the internal index point at it, and the
+  workload register records a filled evidence record for the in-repo
+  `hello.exe` fixture. Evidence: CI run
+  [51271255337](https://github.com/adhitiad/shakilla/actions/runs/51271255337)
+  at `b7d226d`; PR #16 CI green at `d3e489a`; lint OK (133 files); relative
+  links checked. Details:
+  [`in-progress/TASK-12-project-status-and-evidence-dashboard.md`](../in-progress/TASK-12-project-status-and-evidence-dashboard.md);
+  dashboard: [`status.md`](../status.md).
