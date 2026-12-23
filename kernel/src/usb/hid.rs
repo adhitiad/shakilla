@@ -5,7 +5,6 @@
 
 #![allow(dead_code)] // Constants and structs for TASK-15 driver framework
 
-use crate::usb::uhci::uhci_controller;
 use alloc::string::String;
 use alloc::vec::Vec;
 

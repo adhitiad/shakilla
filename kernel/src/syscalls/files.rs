@@ -3,12 +3,8 @@
 //! Supports read-only initramfs files and writable in-memory files created via
 //! NtCreateFile with CREATE_ALWAYS / OPEN_ALWAYS / GENERIC_WRITE.
 
-#![allow(unused)] // Imports and constants for future features
-
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
-use crate::drivers::block::AtaPio;
-use crate::fs::volume::Volume;
 use shakilla_abi::*;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -156,7 +152,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             // so pass the original `path`.
             if let Some(volume) = state.volume.as_mut() {
                 match volume.create(&path) {
-                    Ok(mut open_file) => {
+                    Ok(open_file) => {
                         let index = state.volume_files.len();
                         state.volume_files.push(open_file);
 
@@ -288,7 +284,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         // Not in initramfs: try the persistent volume.
         if let Some(volume) = state.volume.as_mut() {
             match volume.open(&path) {
-                Ok(Some(mut open_file)) => {
+                Ok(Some(open_file)) => {
                     let index = state.volume_files.len();
                     state.volume_files.push(open_file);
                     let handle = match ht::allocate(&mut state.handles) {

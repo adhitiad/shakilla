@@ -8,8 +8,6 @@
 //! Multiprocess: `PROCESSES` holds all processes; `CURRENT_PROCESS_INDEX`
 //! selects which one is running. Context switch between processes swaps CR3.
 
-#![allow(unused)] // Constants, functions, and imports for future features
-
 pub mod directory;
 pub mod events;
 pub mod exceptions;
@@ -193,7 +191,8 @@ where
     let idx = *CURRENT_PROCESS_INDEX.lock();
     processes.get_mut(idx).map(|p| f(p))
 }
-pub fn switch_to_process(index: usize, frame: &mut SyscallFrame) {
+#[allow(dead_code)] // Context-switch helper used by process scheduling.
+pub fn switch_to_process(index: usize, _frame: &mut SyscallFrame) {
     let root = {
         let processes = PROCESSES.lock();
         processes[index].state.space.root

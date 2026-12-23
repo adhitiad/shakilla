@@ -5,8 +5,6 @@
 //! AHCI/NVMe dengan trait yang sama tanpa mengubah lapisan volume atau
 //! filesystem.
 
-#![allow(unused)] // Constants, errors, and imports for future features
-
 use crate::arch::{inb, outb};
 
 /// Ukuran sektor standar (byte).
@@ -24,6 +22,7 @@ pub enum BlockError {
     /// LBA di luar kapasitas perangkat.
     OutOfRange,
     /// Kesalahan baca/write data (misalnya ECC).
+    #[allow(dead_code)] // Mapped by I/O error handling; constructed by future ECC checks.
     DataError,
 }
 
@@ -40,7 +39,6 @@ pub trait BlockDevice {
 /// Port I/O ATA primary channel.
 mod regs {
     pub const DATA: u16 = 0x1F0;
-    pub const ERROR: u16 = 0x1F1;
     pub const SECTOR_COUNT: u16 = 0x1F2;
     pub const LBA_LOW: u16 = 0x1F3;
     pub const LBA_MID: u16 = 0x1F4;
@@ -48,8 +46,6 @@ mod regs {
     pub const DRIVE_HEAD: u16 = 0x1F6;
     pub const STATUS: u16 = 0x1F7;
     pub const COMMAND: u16 = 0x1F7;
-    pub const ALTERNATE_STATUS: u16 = 0x3F6;
-    pub const DRIVE_CONTROL: u16 = 0x3F6;
 }
 
 /// Perintah ATA.
@@ -64,7 +60,6 @@ mod cmd {
 mod status {
     pub const ERR: u8 = 0x01;
     pub const DRQ: u8 = 0x08;
-    pub const READY: u8 = 0x40;
     pub const BSY: u8 = 0x80;
 }
 
