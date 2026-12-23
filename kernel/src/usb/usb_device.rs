@@ -3,15 +3,15 @@
 //! Implements USB control transfers and device descriptor parsing for
 //! enumerating USB devices connected to UHCI controllers.
 
-use crate::arch::{inb, inl, outb, outl};
-use crate::usb::uhci::{
-    PORTSC0, PORTSC1, PORTSC_CCS, uhci_controller,
-};
+#![allow(dead_code)] // Constants and structs for TASK-15 driver framework
+
+use crate::arch::{inb, outb, outl};
+use crate::usb::uhci::{PORTSC0, PORTSC1, PORTSC_CCS, uhci_controller};
 use crate::usb::uhci_interrupt::uhci_interrupt_poll;
 use crate::usb::uhci_transfer::uhci_control_transfer;
 use crate::usb::usb_descriptor::{
-    DeviceDescriptor, parse_configuration_descriptor, parse_device_descriptor,
-    USB_CLASS_HID, USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE,
+    parse_configuration_descriptor, parse_device_descriptor,
+    DeviceDescriptor, USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE,
 };
 
 /// USB standard request types (bmRequestType).
@@ -52,6 +52,7 @@ const EP0_MAX_PACKET_SIZE: u16 = 8;
 
 /// One USB device attached to the system.
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub struct UsbDevice {
     /// Port number where device is attached.
     pub port: u8,
@@ -64,14 +65,19 @@ pub struct UsbDevice {
 }
 
 /// USB endpoint transfer types.
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub const USB_ENDPOINT_XFER_CONTROL: u8 = 0x00;
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub const USB_ENDPOINT_XFER_ISOC: u8 = 0x01;
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub const USB_ENDPOINT_XFER_BULK: u8 = 0x02;
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub const USB_ENDPOINT_XFER_INT: u8 = 0x03;
 
 /// USB control transfer setup packet.
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub struct UsbSetupPacket {
     pub bm_request_type: u8,
     pub b_request: u8,
@@ -378,6 +384,7 @@ pub(crate) fn usb_set_interface(
 }
 
 /// Enumerate all USB devices (called periodically).
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub fn usb_enumerate_all() {
     usb_enumerate_devices();
 }
@@ -386,6 +393,7 @@ pub fn usb_enumerate_all() {
 ///
 /// Should be called periodically (e.g., on each syscall dispatch) to keep
 /// USB device enumeration and HID input polling alive.
+#[allow(dead_code)] // Used by TASK-15 driver framework
 pub fn usb_poll() {
     unsafe {
         if let Some(ref mut ctrl) = uhci_controller() {

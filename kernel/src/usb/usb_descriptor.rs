@@ -3,6 +3,8 @@
 //! Parses USB device, configuration, interface, and endpoint descriptors
 //! from raw bytes received from USB devices during enumeration.
 
+#![allow(dead_code)] // Constants for TASK-15 driver framework
+
 use crate::usb::hid::{HidDevice, HID_DEVICES};
 use crate::usb::uhci_interrupt::uhci_interrupt_init;
 

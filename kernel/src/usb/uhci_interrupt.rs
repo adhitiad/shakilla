@@ -7,6 +7,8 @@
 //! `uhci_interrupt_poll()` checks qTD completion and dispatches received
 //! data to `hid_process_input()`.
 
+#![allow(dead_code)] // Functions and consts for TASK-15 driver framework
+
 use crate::memory::frame::{alloc_frame, phys_to_virt};
 use crate::usb::hid::{hid_process_input, HID_DEVICES};
 use crate::usb::uhci::{

@@ -3,6 +3,8 @@
 //! Packed C-struct representations of all UVC class-specific descriptors
 //! defined in the USB Video Class Specification 1.5.
 
+#![allow(dead_code)] // Structs for TASK-15 driver framework
+
 use alloc::vec::Vec;
 
 use crate::usb::uvc_defs::*;

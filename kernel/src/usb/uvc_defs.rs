@@ -5,6 +5,8 @@
 //!
 //! Reference: USB Video Class Specification 1.5.
 
+#![allow(dead_code)] // Constants for TASK-15 driver framework
+
 // ---------------------------------------------------------------------------
 // UVC Class / Subclass / Protocol
 // ---------------------------------------------------------------------------
