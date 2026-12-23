@@ -45,10 +45,11 @@ Consequence: two builds of the same commit can differ in bytes. The manifest
 and checksums identify the exact artifacts that were tested; they do not prove
 that a rebuild equals them.
 
-Known debt: `main` currently emits pre-existing kernel warnings (unused
-imports/variables, dead code, `static_mut_refs`) and the nightly floats, so the
-release workflow runs Clippy without `-D warnings` for now. Denying warnings
-becomes safe once the nightly is pinned and the warning count is zero.
+Known debt: after TASK-09/TASK-10 merged, `cargo check` on the kernel is
+warning-free, but Clippy still reports style lints (kernel 50, Windows DLLs 69,
+mostly missing `# Safety` docs). The release workflow therefore runs Clippy
+without `-D warnings` for now; denying warnings becomes safe once that debt is
+zero and the nightly is pinned.
 
 ## Path to reproducibility
 

@@ -3,7 +3,7 @@
 - Task: [TASK-11](../in-progress/TASK-11-release-and-build-reproducibility.md)
 - Audit finding: A-11
 - Branch: `task-11-release-and-build-reproducibility`
-- Status: implemented in this branch; the disposable-tag workflow run needs GitHub.
+- Status: verified; the tag run and the merged-branch boot tests are green.
 
 ## Current state before this change
 

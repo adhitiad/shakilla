@@ -1,7 +1,7 @@
 # TASK-11 — Release and Build Reproducibility
 
 - Priority: P2
-- Status: In progress — release workflow hardened and verified locally; a disposable prerelease-tag run on GitHub is still pending
+- Status: Implemented and verified (local boot tests + green tag run 51267504611); awaiting PR merge
 - Audit: A-11
 - Depends on: TASK-01, TASK-02
 - Design note: [processing/task-11-release-and-build-reproducibility.md](../processing/task-11-release-and-build-reproducibility.md)
@@ -24,7 +24,7 @@ Create a release process that publishes only tested artifacts with traceable sou
 - [x] Generate SHA-256 checksums and verify them in CI.
 - [x] Gate release on lint, Clippy, BIOS, and UEFI success.
 - [x] Ensure failed release workflows do not publish partial artifacts.
-- [ ] Test release workflow on a disposable prerelease tag.
+- [x] Test release workflow on a disposable prerelease tag.
 - [x] Document reproducibility limits and non-reproducible inputs.
 - [x] Publish release notes only for verified behavior.
 
@@ -52,13 +52,21 @@ Create a release process that publishes only tested artifacts with traceable sou
     with stubbed tools: manifest fields, `sha256sum -c`, byte-identical tar
     across two runs, draft → upload → publish ordering, refusal to rerun over a
     published release, and refusal to publish a tag without a changelog section.
-- Known debt: `main` emits pre-existing warnings (kernel check 252, kernel
-  Clippy 300, ntdll Clippy 33), so Clippy is not yet run with `-D warnings` in
-  the release gate; the floating nightly is recorded in
+- Tag run (disposable prerelease `v0.0.1-alpha`, commit `f844fbe`): GitHub
+  Actions run [51267504611](https://github.com/adhitiad/shakilla/actions/runs/51267504611)
+  completed green in 4m42s — lint, both Clippy sets, BIOS and UEFI release boot
+  tests, release image build, notices, staging, checksum verification and the
+  draft → publish path. Release:
+  <https://github.com/adhitiad/shakilla/releases/tag/v0.0.1-alpha>.
+- Post-merge verification against current `main` (TASK-09/TASK-10 merged):
+  `cargo check -p shakilla-kernel --target x86_64-unknown-none` reports
+  **0 warnings**; BIOS and UEFI release boot tests pass again (QEMU exit 33,
+  all markers) on the merged branch.
+- Remaining Clippy debt (not introduced by this task): with `-D warnings`,
+  Clippy still reports style lints in the kernel (50) and the Windows DLLs
+  (69, mostly missing `# Safety` docs). The release gate therefore runs Clippy
+  without `-D warnings` for now; the floating nightly is recorded in
   `docs/internal/reproducibility.md`.
-- Pending: a real release-workflow run on a disposable prerelease tag
-  (`v0.0.1-alpha`) to prove the GitHub draft/publish path end to end. This
-  cannot be executed locally.
 
 ## Acceptance criteria
 A release cannot publish unless all required checks pass; artifacts are checksummed and linked to an exact source commit and toolchain.

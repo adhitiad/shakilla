@@ -20,7 +20,7 @@ fn is_source(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    SOURCE_EXTENSIONS.iter().any(|allowed| *allowed == ext)
+    SOURCE_EXTENSIONS.contains(&ext)
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
