@@ -30,6 +30,7 @@ pub fn run() -> Result<(), &'static str> {
     let heap_baseline = heap::stats().free_bytes;
     frame_latency()?;
     contiguous_cost()?;
+    reclamation_cost()?;
     heap_latency()?;
     heap_fragmentation()?;
     if frame::free_frames() != frame_baseline {
@@ -86,6 +87,41 @@ fn contiguous_cost() -> Result<(), &'static str> {
         reserve,
         free,
         CONTIGUOUS_FRAMES
+    );
+    Ok(())
+}
+
+/// Cost of releasing a committed region: unmap leaves, reclaim the emptied
+/// tables and drop the reservation.
+fn reclamation_cost() -> Result<(), &'static str> {
+    use super::super::paging::{resolve_demand_zero, AddressSpace, ADDR_MASK};
+    use super::super::teardown;
+    use super::super::vm::{VmKind, VmList};
+
+    const PAGES: u64 = 1024; // 4 MiB
+    let space = AddressSpace::new(crate::arch::read_cr3() & ADDR_MASK)
+        .ok_or("bench: reclamation space failed")?;
+    let mut list = VmList::new();
+    let size = PAGES * frame::PAGE_SIZE;
+    let base = list
+        .reserve(&space, 0, size, shakilla_abi::PAGE_READWRITE, VmKind::Private)
+        .map_err(|_| "bench: reclamation reserve failed")?;
+    list.commit(&space, base, size, shakilla_abi::PAGE_READWRITE)
+        .map_err(|_| "bench: reclamation commit failed")?;
+    for index in (0..PAGES).step_by(2) {
+        if !resolve_demand_zero(&space, base + index * frame::PAGE_SIZE, false, false) {
+            return Err("bench: reclamation touch failed");
+        }
+    }
+    let start = crate::arch::rdtsc();
+    list.release(&space, base)
+        .map_err(|_| "bench: reclamation release failed")?;
+    let cycles = crate::arch::rdtsc() - start;
+    teardown::destroy_space(&space);
+    crate::kprintln!(
+        "[bench] reclamation release={} cyc ({} pages, half resident)",
+        cycles,
+        PAGES
     );
     Ok(())
 }

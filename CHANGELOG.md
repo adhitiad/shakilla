@@ -65,6 +65,10 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     rejected for user mappings, empty intermediate page tables reclaimed on
     unmap, centralized local `invlpg` policy, and a documented multi-core
     shootdown contract for TASK-13 (SMP page-table mutation stays disabled).
+  - TASK-14 Phase F stress and evidence: model-based differential VMA test
+    (200 deterministic rounds), allocation-failure pressure checks under frame
+    exhaustion, reclamation latency benchmark, and recorded final latency,
+    fragmentation, resident-memory and reclamation measurements.
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,

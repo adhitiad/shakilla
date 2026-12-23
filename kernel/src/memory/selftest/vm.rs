@@ -43,6 +43,7 @@ pub fn region_semantics() -> Result<(), &'static str> {
         overlapping_reservations(&space, &mut list)?;
         fixed_regions(&space, &mut list)?;
         stack_policy(&space, &mut list)?;
+        super::vm_property::run(&space)?;
     }
     teardown::destroy_space(&space);
     if frame::free_frames() != baseline {

@@ -18,6 +18,7 @@ mod bench;
 mod frames;
 mod paging;
 mod vm;
+mod vm_property;
 
 use super::{frame, paging as paging_api};
 use alloc::vec::Vec;
@@ -56,6 +57,7 @@ pub fn run() -> Result<(), &'static str> {
     if frame::stats().alloc_failures != failures_before + 1 {
         return Err("selftest: alloc failure not counted");
     }
+    vm_property::pressure_check(&space)?;
 
     frames::exhausted_checks(&mut pool)?;
     if frame::free_frames() != 0 {

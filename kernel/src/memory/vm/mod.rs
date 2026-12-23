@@ -150,6 +150,11 @@ impl VmList {
         Self { areas: Vec::new() }
     }
 
+    /// Areas in ascending base order.
+    pub fn areas(&self) -> &[VmArea] {
+        &self.areas
+    }
+
     pub fn is_empty(&self) -> bool {
         self.areas.is_empty()
     }

@@ -1,14 +1,15 @@
 # TASK-14 — Virtual Memory and Memory Manager Maturity
 
 - Priority: P1
-- Status: In progress (Phase A implemented on branch `task-14-vm-regions`)
+- Status: In progress — Phases A-F implemented on branch `task-14-vm-regions`; only the TASK-15-gated VRAM/multi-GPU discovery remains
 - Evidence: `docs/public/architecture-overview.md` (Memory management; paging; page-fault behavior)
 - Depends on: TASK-05, TASK-10
 - Design notes: [Phase A](../processing/task-14-phase-a-vm-regions.md),
   [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md),
   [Phase C](../processing/task-14-phase-c-allocator-decision.md),
   [Phase D](../processing/task-14-phase-d-accounting.md),
-  [Phase E + TLB contract](../processing/task-14-phase-e-tlb-contract.md)
+  [Phase E + TLB contract](../processing/task-14-phase-e-tlb-contract.md),
+  [Phase F](../processing/task-14-phase-f-stress-and-evidence.md)
 
 ## Objective
 
@@ -17,6 +18,8 @@ Move beyond the current fixed-layout, baseline memory implementation toward a ro
 ## Current baseline and gap
 
 The documented implementation includes a 4-level x86_64 page-table address space, a bitmap frame allocator covering a configured 64 GiB range, a fixed 32 MiB kernel heap, and basic map/protect/unmap helpers. The architecture document states that page faults are currently fatal and demand paging is absent. These capabilities are a starting point, not a mature virtual-memory subsystem.
+
+As of Phase F, the VMA model, demand-zero fault handling, per-process accounting, W^X and local TLB invalidation are implemented; the remaining gaps are listed in the Phase F note.
 
 ## Scope
 
@@ -140,6 +143,21 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
   markers.
 
+### Phase F (2026-12-23) — stress, property tests and final evidence
+
+- `memory/selftest/vm_property.rs`: model-based differential test (200
+  deterministic rounds of reserve/commit/decommit/release/protect) comparing
+  per-page state, area ordering and page-table backing after every operation,
+  then releasing everything and restoring the frame baseline.
+- Pressure: while the frame allocator is exhausted, reserve succeeds, commit
+  fails with `OutOfMemory` leaving no markers/tables, and release restores the
+  list.
+- Reclamation latency added to the boot `[bench]` output; final numbers and
+  evidence are recorded in
+  [the Phase F note](../processing/task-14-phase-f-stress-and-evidence.md).
+- Evidence: kernel check 0 warnings, lint OK, no clippy warning in touched
+  files, BIOS/UEFI QEMU exit 33 with all markers.
+
 ## Checklist
 
 - [x] Document VMA, physical-frame, page-table and backing-store invariants.
@@ -153,10 +171,10 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
 - [x] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
 - [x] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
-- [ ] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.
-- [ ] Run differential and property-based tests for address range, alignment and page-table operations.
-- [ ] Record latency, fragmentation, resident-memory and reclamation measurements.
-- [ ] Run lint, Clippy, BIOS/UEFI and stress QEMU tests; retain commit-linked evidence.
+- [x] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.
+- [x] Run differential and property-based tests for address range, alignment and page-table operations.
+- [x] Record latency, fragmentation, resident-memory and reclamation measurements.
+- [x] Run lint, Clippy, BIOS/UEFI and stress QEMU tests; retain commit-linked evidence.
 
 ## Acceptance criteria
 
