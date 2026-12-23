@@ -123,7 +123,6 @@ pub fn init_ap(madt_base: u64) {
 }
 
 /// This CPU's APIC ID (from the APIC ID register when available, else CPUID).
-#[allow(dead_code)] // consumed by the per-CPU scheduling diagnostics
 pub fn id() -> u32 {
     match BSP_APIC.lock().as_ref() {
         // x2APIC: the ID register is a plain 32-bit MSR value.
@@ -135,7 +134,6 @@ pub fn id() -> u32 {
 }
 
 /// Send the end-of-interrupt to the calling CPU's local APIC.
-#[allow(dead_code)] // AP timer interrupts will acknowledge through this
 pub fn eoi() {
     if let Some(apic) = BSP_APIC.lock().as_ref() {
         apic.write(REG_EOI, 0);

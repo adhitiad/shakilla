@@ -31,17 +31,24 @@ statuses above must agree with it.
    - read `physical_memory_offset` from `BootInfo`;
    - load GDT/TSS (`arch::gdt::init`) and IDT (`arch::idt::init`);
    - remap the 8259 PIC and program the PIT (`arch::interrupts::init_pic`);
-   - initialize the PS/2 keyboard controller (`input::init`);
    - initialize the physical frame bitmap (`memory::frame::init`) and 32 MiB
      kernel heap (`memory::heap::init`);
    - program syscall MSRs and EFER.NXE (`arch::syscall::init`);
    - enable SSE/x87 in CR0/CR4 (`arch::enable_sse`);
-   - initialize PCI, USB self-tests and VGA text mode (`arch::pci::pci_init`,
-     `usb::usb_init`, `drivers::vga::init`);
+   - enumerate PCI and initialize USB (`arch::pci::pci_init`, `usb::usb_init`,
+     `usb::usb_enumerate_devices`);
+   - bring up the driver framework (`drivers::framework::init`): the framework
+     self-test runs first (`DRIVER_MODEL_OK` is a required marker), then PCI
+     and platform devices are registered, drivers are bound and started (VGA
+     text mode, PS/2 keyboard, UHCI adoption) or probed (ATA PIO);
    - print the boot `[mem]` snapshot and run the boot-time memory invariant
      self-test (`memory::selftest::run`, TASK-10), which prints
      `MEM_SELFTEST_OK` or `MEM_SELFTEST_FAIL <check>` and exits QEMU on
      failure;
+   - discover the ACPI interrupt topology (`arch::acpi::discover`) and start
+     application processors, then discover the ACPI power registers
+     (`power::init`: FADT PM1 control blocks, reset register and the DSDT
+     `\_Sx_` sleep types);
    - hand control to `process::start`.
 3. `process::start` parses the embedded initramfs, loads `System32/ntdll.dll`,
    `System32/kernel32.dll` and `Apps/hello.exe` into a new address space,
@@ -221,9 +228,10 @@ serial.
 ### Keyboard input (`input.rs`)
 
 `input::init` enables the PS/2 controller and the keyboard, then clears any
-firmware leftovers. IRQ1 pushes translated bytes into a 256-byte ring buffer.
-The US layout table covers letters, digits, punctuation, space, Enter and
-Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin reads COM2
+firmware leftovers. IRQ1 is dispatched through the driver framework to the
+PS/2 keyboard driver, which reads port `0x60` and translates the scancode into
+the kernel keyboard buffer. The US layout table covers letters, digits,
+punctuation, space, Enter and Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin reads COM2
 (`0x2F8`), not the PS/2 buffer, and blocks until the requested bytes arrive or
 a bounded timeout elapses (~10 s, measured on the PIT tick clock). The timeout
 exists so the QEMU stdin test never hangs forever when the injector does not
@@ -286,6 +294,48 @@ PROBE/COMMIT negotiation (mock control transfers), payload assembly, YUY2 and
 MJPEG decode, the bounded frame buffer, BMP output/readback and VGA preview
 cells; it prints `UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and
 `UVC_MJPEG_OK`.
+
+## Driver framework (`drivers/framework/`)
+
+TASK-15 replaces ad hoc, device-specific growth with an explicit device/driver
+model. The full contract and the versioned hardware support matrix live in
+[docs/internal/subsystems/drivers.md](../internal/subsystems/drivers.md).
+
+- `Device` is an immutable identity (PCI address or platform name,
+  vendor/device, class/subclass/prog-if) plus owned resources (MMIO, I/O ports,
+  IRQ line, DMA address limit). PCI functions are discovered from configuration
+  space and their BARs are decoded and sized.
+- `Driver` supplies a matching rule and the lifecycle `probe -> start ->
+  suspend/resume -> stop -> remove`. The registry enforces a legal state
+  machine and binds at most one driver per device, so every resource has a
+  single owner.
+- Interrupt registration (`irq::register`/`dispatch`) and a bounded
+  deferred-work queue (`defer` in IRQ context, `drain_deferred` at the syscall
+  boundary where interrupts are already disabled) are the concurrency
+  primitives drivers use.
+- `DmaBuffer` owns physically contiguous zeroed frames below a device's
+  address limit and frees them on drop; x86_64 DMA is cache-coherent.
+- `drivers/display` defines the framebuffer/GPU contract: a pitch-aware,
+  bounds-checked surface with `Rgb`/`Bgr`/`Gray` formats and a
+  `DisplayDevice` trait (`surface_info`, `surface`, `present`). The boot
+  framebuffer driver adopts the firmware mapping and prints
+  `FRAMEBUFFER_OK WxH`.
+- PCI MSI/MSI-X capabilities are discovered (vector counts, MSI-X table
+  location) and logged during PCI enumeration. MSI-X delivery is implemented
+  for the NVMe completion queue (dynamic IDT vectors `0x50..0x5F`, BSP local
+  APIC enabled before driver binding, LAPIC EOI, interrupt-driven I/O
+  completions). MSI (non-X) delivery is verified with QEMU's `edu` test device
+  (`MSI_OK`). QEMU's AHCI cannot signal MSI, so the AHCI driver is
+  interrupt-driven over its legacy INTx line instead.
+- The boot self-test exercises the model with a mock driver and prints
+  `DRIVER_MODEL_OK`, a required `xtask test` marker.
+
+Current framework-managed devices: VGA text console, PS/2 keyboard, UHCI host
+controller (adopted from the USB subsystem), ATA PIO disk (legacy-owned by the
+filesystem volume), virtio-blk over the legacy virtio PCI transport, polled
+AHCI and NVMe storage controllers, AC'97 audio output, and the firmware linear
+framebuffer through the display contract. Storage, networking, xHCI, graphics,
+audio capture and peripheral milestones are tracked in the support matrix.
 
 ## Syscall interface (`arch/syscall.rs`, `syscalls/`)
 

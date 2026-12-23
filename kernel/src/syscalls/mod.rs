@@ -234,6 +234,9 @@ where
 /// rather than faulting the kernel.
 pub fn dispatch(frame: &mut SyscallFrame) {
     // Syscall entry runs with GS on this CPU's per-CPU area (after swapgs).
+    // Deferred driver work runs here: this context has interrupts disabled
+    // (FMASK clears IF), which is the contract of `drain_deferred`.
+    crate::drivers::framework::irq::drain_deferred();
     let cpu = crate::arch::syscall::cpu_index();
     let mut processes = lock_processes();
 

@@ -53,6 +53,13 @@ const REQUIRED_MARKERS: &[&str] = &[
     "UVC_MJPEG_OK",
     "USB_DESCRIPTOR_SELFTEST_OK",
     "USB_ENUMERATION_OK",
+    "DRIVER_MODEL_OK",
+    "VIRTIO_BLK_OK",
+    "AHCI_OK",
+    "NVME_OK",
+    "FRAMEBUFFER_OK",
+    "AUDIO_OK",
+    "MSI_OK",
 ];
 
 /// Serial substrings that always indicate a failed run.
@@ -82,6 +89,13 @@ const FAILURE_MARKERS: &[&str] = &[
     "TLS_CALLBACK_LEA_TRUNC",
     "CONFORM_FAIL",
     "USB_DESCRIPTOR_SELFTEST_FAIL",
+    "DRIVER_MODEL_FAIL",
+    "VIRTIO_BLK_FAIL",
+    "AHCI_FAIL",
+    "NVME_FAIL",
+    "FRAMEBUFFER_FAIL",
+    "AUDIO_FAIL",
+    "MSI_FAIL",
 ];
 
 pub fn find_native_qemu() -> Option<PathBuf> {
@@ -101,6 +115,16 @@ pub(crate) struct QemuPlan {
     /// Persistent block volume (FAT12) attached as a second drive, or None
     /// when no disk image is available.
     pub(crate) disk: Option<PathBuf>,
+    /// Scratch image attached to a virtio-blk-pci device for the virtio
+    /// driver test, or None.
+    pub(crate) virtio_disk: Option<PathBuf>,
+    /// Scratch image attached to an AHCI SATA port, or None.
+    pub(crate) ahci_disk: Option<PathBuf>,
+    /// Scratch image attached to an NVMe controller, or None.
+    pub(crate) nvme_disk: Option<PathBuf>,
+    /// Opt-in `usb-host` specification for USB passthrough tests
+    /// (`SHAKILLA_USB_HOST`, e.g. `vendorid=0x04b8,productid=0x1188`).
+    pub(crate) usb_host: Option<String>,
     /// Number of virtual CPUs (`-smp`).
     pub(crate) smp: u32,
     pub(crate) extra_args: Vec<String>,
@@ -144,6 +168,18 @@ fn qemu_stderr_tail() -> String {
     out
 }
 
+/// Size of a scratch test disk image (1 MiB = 2048 sectors).
+const SCRATCH_DISK_BYTES: usize = 1024 * 1024;
+
+/// Create a scratch disk image on first use and return its path.
+fn ensure_scratch_disk(file: &str) -> Result<PathBuf> {
+    let path = crate::build::workspace_root().join("target").join(file);
+    if !path.is_file() {
+        std::fs::write(&path, vec![0u8; SCRATCH_DISK_BYTES])?;
+    }
+    Ok(path)
+}
+
 /// Boot the image in QEMU with serial attached to the console.
 pub fn run_interactive(
     firmware: &str,
@@ -156,6 +192,10 @@ pub fn run_interactive(
         firmware: firmware == "uefi",
         image,
         disk: None,
+        virtio_disk: Some(ensure_scratch_disk("virtio-blk.img")?),
+        ahci_disk: Some(ensure_scratch_disk("ahci-disk.img")?),
+        nvme_disk: Some(ensure_scratch_disk("nvme-disk.img")?),
+        usb_host: None,
         smp,
         extra_args: qemu_args.to_vec(),
     };
@@ -207,6 +247,12 @@ pub fn run_test(
         firmware: firmware == "uefi",
         image,
         disk: Some(disk),
+        virtio_disk: Some(ensure_scratch_disk("virtio-blk.img")?),
+        ahci_disk: Some(ensure_scratch_disk("ahci-disk.img")?),
+        nvme_disk: Some(ensure_scratch_disk("nvme-disk.img")?),
+        // Opt-in physical USB device: attach it to the UHCI controller of the
+        // test VM (host-side usbip passthrough is a prerequisite).
+        usb_host: std::env::var("SHAKILLA_USB_HOST").ok(),
         smp,
         extra_args: qemu_args.to_vec(),
     };

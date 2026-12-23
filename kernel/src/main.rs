@@ -13,6 +13,7 @@ mod fs;
 mod input;
 mod loader;
 mod memory;
+mod power;
 mod process;
 mod qemu;
 mod sched;
@@ -39,6 +40,14 @@ pub(crate) fn init_failed(message: &str) -> ! {
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     console::init();
 
+    // Hand the firmware framebuffer to the display family before the driver
+    // framework registers its platform device.
+    if let Some(framebuffer) = boot_info.framebuffer.take() {
+        if let Err(error) = drivers::display::provide_boot_framebuffer(framebuffer) {
+            kprintln!("[display] framebuffer adoption failed: {:?}", error);
+        }
+    }
+
     let physical_memory_offset = match boot_info.physical_memory_offset.into_option() {
         Some(offset) => offset,
         None => init_failed("bootloader did not map physical memory"),
@@ -47,7 +56,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     arch::gdt::init(0);
     arch::idt::init();
     arch::interrupts::init_pic();
-    input::init();
 
     memory::frame::set_phys_offset(physical_memory_offset);
     memory::frame::init(&boot_info.memory_regions);
@@ -59,7 +67,29 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     arch::pci::pci_init();
     usb::usb_init();
     usb::usb_enumerate_devices();
-    drivers::vga::init();
+
+    // The local APIC must be enabled before drivers bind: MSI/MSI-X delivery
+    // targets it. The 8259 PIC keeps delivering legacy IRQs through LINT0.
+    // Absent or malformed firmware tables keep the single-CPU PIC fallback.
+    let topology = arch::acpi::discover(boot_info.rsdp_addr.into_option());
+    match &topology {
+        Some(topology) => {
+            kprintln!(
+                "[smp] MADT: {} cpu(s), bsp apic id={}, lapic={:#x}, ioapic={:#x} gsi_base={}",
+                topology.processor_count,
+                arch::acpi::bsp_apic_id(),
+                topology.local_apic_addr,
+                topology.ioapic_addr,
+                topology.ioapic_gsi_base
+            );
+            if !arch::apic::init(topology.local_apic_addr) {
+                kprintln!("[smp] local APIC unavailable; MSI cannot be delivered");
+            }
+        }
+        None => kprintln!("[smp] no usable ACPI MADT; single-CPU PIC fallback"),
+    }
+
+    drivers::framework::init();
 
     kprintln!(
         "[boot] Shakilla kernel: phys_offset={:#x} free_frames={}",
@@ -77,19 +107,43 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // Discover the interrupt-controller topology before user mode starts.
     // Absent or malformed firmware tables keep the system on the single-CPU
     // PIC fallback instead of failing the boot.
-    match arch::acpi::discover(boot_info.rsdp_addr.into_option()) {
-        Some(topology) => {
+    if let Some(topology) = topology {
+        arch::smp::start(&topology);
+    }
+
+    // ACPI power-management registers: sleep/reset control blocks for a later
+    // sleep path, and the reset register for restart.
+    match power::init(boot_info.rsdp_addr.into_option()) {
+        Some(tables) => {
+            let reset = match tables.reset_reg {
+                Some(register) => register.address,
+                None => 0,
+            };
             kprintln!(
-                "[smp] MADT: {} cpu(s), bsp apic id={}, lapic={:#x}, ioapic={:#x} gsi_base={}",
-                topology.processor_count,
-                arch::acpi::bsp_apic_id(),
-                topology.local_apic_addr,
-                topology.ioapic_addr,
-                topology.ioapic_gsi_base
+                "[power] PM1a_CNT={:#x} PM1b_CNT={:#x} reset={:#x} sci_irq={}",
+                tables.pm1a_cnt,
+                tables.pm1b_cnt,
+                reset,
+                tables.sci_irq
             );
-            arch::smp::start(&topology);
+            let mut enumerated = 0;
+            for (index, state) in tables.sleep.iter().enumerate() {
+                if let Some(state) = state {
+                    enumerated += 1;
+                    kprintln!(
+                        "[power] sleep S{}: PM1a={} PM1b={}",
+                        index + 1,
+                        state.pm1a,
+                        state.pm1b
+                    );
+                }
+            }
+            kprintln!(
+                "[power] {} sleep state(s) enumerated; S1-S4 entry unavailable (no wake/restore path), S5 and reset implemented",
+                enumerated
+            );
         }
-        None => kprintln!("[smp] no usable ACPI MADT; single-CPU PIC fallback"),
+        None => kprintln!("[power] no usable ACPI FADT; power management unavailable"),
     }
 
     process::start();

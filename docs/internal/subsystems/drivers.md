@@ -99,10 +99,339 @@ initialization was added to `input::init()`.
   the bounded frame buffer, BMP encoding/readback and VGA cells; success prints
   `UVC_SELFTEST_OK`, `UVC_NEGOTIATE_OK`, `UVC_CONSUMER_OK` and `UVC_MJPEG_OK`.
 
+## Driver framework (`drivers/framework/`)
+
+Version 1 (2026-12-23). Contract: this section. Code: `device.rs`,
+`driver.rs`, `registry.rs`, `irq.rs`, `dma.rs`, `pci_scan.rs`, `legacy.rs`,
+`selftest.rs`.
+
+### Object model
+
+- A `Device` carries an immutable `DeviceId` (bus, PCI location or platform
+  name, vendor/device IDs, class/subclass/prog-if) and up to 8 `Resource`s
+  (MMIO window, I/O port window, IRQ line, DMA address limit).
+- A `Driver` is a `Sync` object with `name`, `matches`, and the lifecycle
+  callbacks `probe`, `start`, `suspend`, `resume`, `stop`, `remove`. Drivers are
+  registered as `&'static dyn Driver`; per-device state lives in the driver.
+- The registry is keyed by `DeviceKey` (`pci:BB:DD.F` or `platform:NAME`). A
+  device is bound to at most one driver, which is what makes resource ownership
+  exclusive.
+
+### Lifecycle
+
+| State | Entered by | Legal next states |
+| --- | --- | --- |
+| Discovered | bus scan / platform registration | Matched, Removed |
+| Matched | driver matched | Probed, Failed, Removed |
+| Probed | `probe` succeeded | Started, Failed, Removed |
+| Started | `start` succeeded | Suspended, Stopped, Failed, Removed |
+| Suspended | `suspend` succeeded | Started, Failed, Removed |
+| Stopped | `stop` succeeded | Matched (rebind), Removed |
+| Failed | probe/start/suspend/resume error | Matched (`recover_device`), Removed |
+| Removed | removal | — |
+
+Illegal transitions are rejected by the registry, not by driver convention.
+Driver callbacks run without the registry lock held, so a driver may call back
+into the registry.
+
+### Resource ownership
+
+- Resources are declared once at discovery and handed only to the bound
+  driver through `&Device`. No second driver can bind while one is bound.
+- `Resource::Mmio`/`IoPort` carry the PCI BAR index, so a driver asks for the
+  exact BAR it owns (`mmio_bar(5)` for AHCI, `io_port_bar(0)` for legacy
+  virtio) instead of guessing by enumeration order.
+- `Resource::MappedMemory` is the exception to physical addressing: firmware
+  (the bootloader) already mapped the window, so the address is a kernel
+  virtual address. The boot framebuffer uses it.
+- PCI BARs are decoded and sized at discovery: the BAR is written with all
+  ones while the command register's I/O and memory decoding are disabled, the
+  read-back mask gives the length, then the original BAR and command word are
+  restored. 64-bit memory BARs consume two BAR slots, and only header type 0
+  functions are decoded.
+- An IRQ line is owned from `irq::register` until the matching
+  `irq::unregister` in `stop`.
+
+### DMA
+
+- `DmaBuffer::new(len, max_addr)` allocates physically contiguous frames below
+  the device's address limit (`Device::dma_limit` when the device declares a
+  `Dma` resource), zeroes them, and frees them on drop. The buffer is
+  exclusively owned until then.
+- x86_64 DMA is cache-coherent for the devices in this kernel, so no explicit
+  flush is required. A non-coherent device or architecture needs a flush hook
+  before this contract can cover it.
+
+### Interrupts and deferred work
+
+- Legacy PIC lines 0..15 are registered through the framework (2 handlers per
+  line). Handlers report whether they handled the interrupt; `dispatch` copies
+  them out under the lock, calls them after releasing it, and returns the
+  handled count. A line nobody claims is still EOIed (the PIC must be
+  released) but counted and masked to stop a storm from an unclaimed level
+  source. IRQ0 (PIT) and the exception vectors stay arch-owned.
+- `defer` queues work from IRQ context; `drain_deferred` runs at the syscall
+  boundary, where FMASK guarantees interrupts are disabled on the local CPU.
+  Registration and draining therefore never deadlock against a handler on the
+  same CPU.
+- MSI/MSI-X and IOAPIC routing are not part of this version; TASK-13 owns the
+  APIC/SMP interrupt infrastructure.
+
+### Registry behaviour and self-test
+
+- Unsupported devices stay `Discovered`; a driver failure marks only that
+  device `Failed` and the boot continues (the ATA adapter does exactly that
+  when no disk is attached).
+- `DRIVER_MODEL_OK` is a required boot marker. The self-test runs on an empty
+  registry before real discovery and covers: class and PCI-ID matching,
+  duplicate device rejection, no-driver rejection, probe failure
+  (`NoDevice`, `Unsupported`), start failure (`Timeout`, `DmaFailure`),
+  recovery to Started, suspend/resume/stop/remove hooks, illegal transitions,
+  exclusive binding, IRQ registration/dispatch/unregistration, deferred-queue
+  overflow and DMA address-limit plus frame reclamation.
+
+### Virtio (legacy PCI transport)
+
+`drivers/virtio/` implements the virtio 0.9.5 legacy PCI transport and
+virtio-blk on top of the framework:
+
+- Transport (`pci.rs`): I/O BAR0 header (device/guest features, queue select,
+  address, notify, status, ISR, device configuration). The handshake is
+  reset -> ACK -> DRIVER -> feature negotiation -> queue PFN -> DRIVER_OK; a
+  required feature the device does not offer marks it Failed.
+- Queue (`queue.rs`): split virtqueue in one contiguous DMA region -
+  descriptor table, available ring and a 4096-byte-aligned used ring - with
+  one outstanding chain at a time, acquire/release fences and a spin-based
+  completion timeout.
+- Block driver (`blk.rs`): three-descriptor request chain (header, one
+  512-byte sector, status) inside one DMA page, polled completion, bounds
+  check against the device capacity. The boot self-test writes a pattern to
+  the last sector, reads it back, checks the range guard and prints
+  `VIRTIO_BLK_OK`; a timeout resets and re-arms the device before returning.
+- Single instance, matched by PCI ID `1AF4:1001` (transitional virtio-blk).
+  Modern virtio 1.x transport, virtio-net and multiqueue are follow-ups.
+
+### AHCI (SATA)
+
+`drivers/ahci/` implements a polled AHCI 1.3 host controller driver:
+
+- `hba.rs`: HBA and port registers (CAP, GHC, PI, PxCLB/PxFB, PxCMD, PxTFD,
+  PxSSTS, PxSIG, PxCI, PxIE), engine start/stop, port discovery by SATA status
+  and device signature. CAP.NP is bits 4:0 and CAP.S64A gates 64-bit DMA.
+- `controller.rs`: one command slot, register H2D FIS, one PRDT entry, 1 KiB
+  command list, 256-byte FIS receive area, command table page. IDENTIFY DEVICE
+  reads capacity; LBA48 READ/WRITE DMA EXT transfer one 512-byte sector. A
+  task-file error is logged from the D2H FIS and returned as a bus error.
+- `driver.rs`: framework adapter matching PCI class 01/06/01, ABAR = BAR5,
+  `AHCI_OK sectors=N` marker, quiesce on suspend/stop and re-identify on resume.
+  When firmware assigns a legacy INTx line in 2..16, the driver claims it
+  through the IRQ registry, unmasks it and waits for the completion interrupt
+  (`sti; hlt` bounded window); otherwise it falls back to polling PxCI.
+
+### NVMe
+
+`drivers/nvme/` implements a polled NVMe 1.4 controller driver:
+
+- `registers.rs`: controller registers (CAP, CC, CSTS, AQA, ASQ, ACQ), enable
+  and disable with ready waits, doorbell geometry (`4 << CAP.DSTRD`).
+- `queue.rs`: one queue pair with its own SQ/CQ DMA pages, tail/head tracking,
+  the phase-bit completion protocol, and a spin-based timeout. The completion
+  ring is cleared on re-arm after a controller reset.
+- `controller.rs`: admin queue setup, Identify Namespace (CNS 0x00), one I/O
+  queue pair (Create CQ then SQ with PRP1 = queue memory), 512-byte LBA read
+  and write through a single PRP entry. Only 512-byte logical blocks are
+  accepted.
+- `driver.rs`: framework adapter matching PCI class 01/08/02, registers in
+  BAR0, `NVME_OK sectors=N` marker.
+
+### Display / framebuffer contract
+
+`drivers/display/` defines the low-level display contract consumed by the
+graphics layer (TASK-19):
+
+- `SurfaceInfo`: width, height, pitch in bytes per scanline, bytes per pixel
+  (1..=4), `PixelFormat` (`Rgb`, `Bgr`, `Gray`) and mapped byte length.
+  `validate` rejects zero geometry, a pixel size outside 1..=4, a pitch
+  smaller than one scanline and buffers shorter than `pitch * height`.
+- `Surface`: bounds-checked exclusive view over the pixel memory.
+  `put_pixel`/`get_pixel` encode the native format (padding bytes are written
+  as zero), `fill_rect` rejects any rectangle crossing the surface edge, and
+  an out-of-range coordinate is an `OutOfBounds` error, never a silent write.
+- `DisplayDevice`: `surface_info`, `surface` (temporary exclusive pixels) and
+  `present` (flush for GPUs, no-op for linear framebuffers). The driver owns
+  the surface memory; consumers never receive the raw pointer.
+- GPU transport (command submission, fences, VRAM objects) is the next layer
+  and is not implemented yet; TASK-19 owns composition and presentation
+  policy above this contract.
+
+`bootfb.rs` adopts the bootloader-mapped firmware framebuffer
+(`Resource::MappedMemory`), validates it and self-tests by drawing an 8x8
+marker, reading every pixel back, restoring the originals and verifying the
+restore. The marker is `FRAMEBUFFER_OK WxH`.
+
+### Audio (AC'97)
+
+`drivers/audio/` implements the Intel 82801AA AC'97 controller:
+
+- Mixer (NAM, BAR0) and bus-master (NABM, BAR1) I/O register access.
+- Codec reset followed by a vendor-ID ready poll, then master and PCM-out
+  unmute.
+- PCM out through the buffer descriptor list: one 8-byte descriptor with the
+  buffer address and length in 16-bit samples plus the IOC flag. 50 ms of a
+  440 Hz stereo sine at 48 kHz is generated from an integer sine table,
+  completion is polled through the PO status register, then the engine is
+  stopped and the status cleared. The QEMU AC'97 device feeds a WAV backend,
+  so played samples are captured on the host side.
+- Marker `AUDIO_OK codec=0x8384`.
+- Not supported: capture (microphone), variable sample rates, multiple
+  streams, interrupt-driven completion, HDA.
+
+### Power management (ACPI)
+
+`arch/acpi.rs` and `arch/aml.rs` discover the FADT and DSDT:
+
+- FADT: PM1a/PM1b control blocks, SCI IRQ, reset register and value (when the
+  RESET_REG flag is set).
+- DSDT `\_S1_`..`\_S5_`: a minimal AML scanner (not an interpreter) matches
+  `Name(_Sx_, Package(...))`, decodes the package length and the first two
+  integer elements (SLP_TYP for PM1a/PM1b), and validates them as 3-bit sleep
+  types. Only the DSDT is scanned; runtime-built `_Sx_` objects are not
+  evaluated.
+- `power::shutdown` enters S5 with the enumerated `_S5_` SLP_TYP values (the
+  conventional value 5 is only a fallback when firmware defines none);
+  `power::restart` uses the ACPI reset register, then the PCI reset control
+  port, then the 8042 pulse, then a triple fault.
+- The registry provides `suspend_all`/`resume_all`, exercised by the framework
+  self-test, so the device side of a sleep path is ready.
+- S1-S4 entry is not implemented: after SLP_EN the machine resumes through
+  firmware wake code, and the kernel has no wake trampoline or device-restore
+  path; QEMU also cannot wake a suspended guest without host interaction.
+  Entering them would hang the machine, so they are refused rather than
+  half-implemented.
+
+### MSI/MSI-X
+
+PCI capability-list discovery is implemented (`arch/pci.rs`):
+`interrupt_capabilities` walks the list (bounded; the status register gates
+it) and reports MSI vector count (`1 << MMC`), 64-bit capability and
+per-vector masking, plus MSI-X table size, BAR indicator and table offset.
+
+MSI-X delivery is implemented and tested (`arch/interrupts.rs`,
+`arch/msi.rs`, `drivers/nvme/`):
+
+- Vectors `0x50..0x5F` have IDT stubs and a handler table with
+  `allocate_vector`/`free_vector`; the dispatcher calls the handler and sends
+  the EOI to the local APIC (never the 8259 PIC).
+- The local APIC is enabled before drivers bind (`main` discovers the MADT
+  first); `arch::smp::start` re-initializes it later, which is idempotent.
+- `msix_enable` programs table entry 0 (mask, address, data, unmask) and sets
+  the function enable bit. The NVMe I/O completion queue is created with
+  interrupts enabled and verified at boot: the driver submits a read, waits in
+  a bounded `sti; hlt; cli` window (the PIT guarantees a wakeup within 10 ms),
+  and only then consumes the completion. `NVME_OK` therefore implies a real
+  MSI-X interrupt was delivered and EOIed.
+
+MSI (non-MSI-X) is implemented and tested against QEMU's `edu` test device
+(`arch/msi.rs::msi_enable`, `drivers/edu.rs`): the message address targets the
+local APIC, one message is enabled, the delivered vector is dispatched through
+the dynamic vector table and EOIed at the LAPIC. `MSI_OK` is the marker. The
+edu device is a QEMU teaching device, not hardware, but it is the one emulated
+PCI function that actually calls `msi_notify`.
+
+Not implemented: multiple table entries (only entry 0 is used). Per-vector
+masking is implemented (`msix_set_entry_mask`) and verified: with entry 0
+masked a command completes without delivering an interrupt, and unmasking
+restores delivery. QEMU's AHCI never calls `msi_notify` (it only raises the legacy INTx
+line), so MSI cannot be signalled by it; the AHCI driver is instead
+interrupt-driven over that legacy INTx line when firmware assigns one.
+
+## Hardware support matrix
+
+Version 1 (2026-12-23). A row may only move to **Tested-QEMU** with a repeatable
+marker in the automated boot test. Source presence is never support.
+
+Evidence levels: **Tested-QEMU** (automated marker), **Boot-log**
+(initialized and logged, no functional test), **Legacy-owned** (framework
+tracks the device; an existing subsystem owns the hardware), **Registered**
+(discovered, no driver), **Planned**, **Unsupported**.
+
+| Device class | Vendor:Device / location | Bus | Driver | Supported | Not supported | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| VGA text console | 0xB8000, CRTC 0x3D4 | platform | `vga-text` | 80x25 text, cursor, RGB24 preview mosaic | graphics framebuffer, acceleration, mode setting | `[VGA] Text mode driver initialized`; lifecycle Started | Tested-QEMU |
+| PS/2 keyboard | 0x60/0x64, IRQ1 | platform | `ps2-keyboard` | set-1 scancodes, Shift/Caps, 256-byte ring buffer | mouse, end-to-end key injection, hotplug | IRQ handler registered; lifecycle Started | Boot-log |
+| UHCI host controller | `8086:7020`, class 0C/03/00 | PCI | `uhci` | USB 1.1, HID boot keyboard, synthetic UVC pipeline | EHCI/xHCI/OHCI, mass storage, real UVC camera, hotplug removal | `USB_ENUMERATION_OK`; lifecycle Started | Legacy-owned |
+| ATA PIO disk | primary 0x1F0, IRQ14 | platform | `ata-pio` | LBA28 PIO sector read/write, FAT12/16 volume | AHCI/SATA, NVMe, DMA, hotplug | `FS_PERSIST_OK` with a disk image; Failed without one | Legacy-owned |
+| Virtio block | `1AF4:1001`, QEMU `virtio-blk-pci` | PCI | `virtio-blk` | legacy I/O transport, single queue, 512-byte sector read/write, bounds check | modern virtio 1.x, multiqueue, MSI-X, hotplug, interrupt completion | `VIRTIO_BLK_OK` (write/read-back of the last sector) | Tested-QEMU |
+| Virtio net | planned QEMU `virtio-net-pci` | PCI | — | — | — | none | Planned |
+| NVMe | QEMU `nvme`, PCI class 01/08/02 | PCI | `nvme` | admin + one I/O queue pair, Identify Namespace, 512-byte LBA read/write | MSI-X, multiple queues, namespace management, non-512 LBA formats, hotplug | `NVME_OK` (write/read-back of the last block) | Tested-QEMU |
+| AHCI/SATA | QEMU `ich9-ahci`, PCI class 01/06/01 | PCI | `ahci` | one ATA port, IDENTIFY, LBA48 DMA read/write, 64-bit DMA when CAP.S64A, legacy INTx interrupt-driven | MSI (QEMU AHCI cannot signal it), NCQ, hotplug, port multipliers, MSI-X, multi-port | `AHCI_OK` (write/read-back of the last sector) | Tested-QEMU |
+| xHCI | PCI class 0C/03/30 | PCI | — | — | — | none | Planned |
+| Display/GPU | firmware linear framebuffer (VBE/GOP window) | platform | `boot-framebuffer` | geometry validation, Rgb/Bgr/Gray, bounds-checked drawing, readback self-test | mode setting, double buffering, GPU acceleration | `FRAMEBUFFER_OK 1280x720` | Tested-QEMU |
+| QEMU VGA adapter | `1234:1111` | PCI | — | firmware owns the mode; pixels reachable through the boot framebuffer | PCI-level mode setting | none | Registered |
+| virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
+| Physical GPU | — | PCI | — | — | vendor drivers, acceleration | none | Unsupported |
+| Audio (AC'97) | `8086:2415`, PCI class 04/01/00 | PCI | `ac97` | codec reset/ready, unmute, 48 kHz 16-bit stereo PCM out via BDL, tone playback | capture, variable rates, HDA, multiple streams, IRQ completion | `AUDIO_OK codec=0x8384` | Tested-QEMU |
+| ACPI power | FADT PM1a/PM1b, DSDT `_Sx_` | platform | arch power | reset register, S5 via `_S5_`, sleep-state enumeration, suspend/resume hooks | S1-S4 entry (no wake/restore path), S4 hibernation | `[power]` S3/S4/S5 lines under BIOS and UEFI | Boot-log |
+| MSI-X | PCI capability 11 | PCI | `arch msi` + `nvme` | table entry programming, per-vector masking (verified), vector allocation, delivery, LAPIC EOI, interrupt-driven I/O completions | MSI (non-X), multiple table entries, interrupt-driven admin commands | `NVME_OK` after delivered interrupts, an interrupt-driven read-back and a masked-entry check | Tested-QEMU |
+| MSI | PCI capability 05 | PCI | `arch msi` + `edu-msi` | message programming (32/64-bit), one vector, delivery, LAPIC EOI | real-hardware validation, multi-vector, per-vector masking | `MSI_OK` | Tested-QEMU |
+| QEMU edu | `1234:11e8` | PCI | `edu-msi` | MSI delivery test fixture | compute thread, DMA engine (unused by Shakilla) | `MSI_OK` | Tested-QEMU (fixture) |
+| Camera (UVC) | USB video class | USB | `uvc` (synthetic) | descriptor parsing, PROBE/COMMIT, YUY2/MJPEG decode, BMP capture | real camera streaming, UVC 1.5 real hardware | `UVC_SELFTEST_OK`, `UVC_MJPEG_OK` | Boot-log |
+| Printer / scanner | USB class 7 / class 2 / vendor | USB | — | — | EPSON L3210 on the host is driven by Windows, not by Shakilla; QEMU does not emulate one and no passthrough is configured; needs bulk endpoint plumbing and a spooler (TASK-50) | none | Unsupported |
+| Security token, fingerprint, smart card | USB HID/CCID/vendor | USB | — | — | — | none | Unsupported |
+| Game controller | USB HID / XInput | USB | — | — | — | none | Unsupported |
+
+Notes:
+
+- Form factor (M.2 / U.2 / 2.5-inch) is physical-device metadata, not something
+  the OS can verify: the matrix records the *controller* (NVMe over PCIe vs
+  AHCI over SATA), and form factor only in physical-device test records.
+- The default multi-storage configuration (one M.2 NVMe + one M.2 SATA) maps
+  to QEMU `-device nvme` plus `-device ich9-ahci`; the boot-device menu belongs
+  to the bootloader and is still open (see TASK-15).
+- Boot-device menu: blocked on boot-chain ownership. The kernel is loaded by
+  the `bootloader` crate, which does not enumerate disks or present a menu.
+  Implementing it needs a custom bootloader (or a fork) with a storage stack
+  before the kernel handoff; kernel-side enumeration of AHCI, NVMe and
+  virtio-blk already exists after boot.
+- Printer/scanner classes are evaluated on their own (not folded into UVC or
+  generic USB). They cannot be marked supported without a testable device.
+
+### Physical device matrix (version 1)
+
+No physical hardware has been tested in this environment. The rules are the
+same as for the virtual matrix: a row becomes **Supported** only after a named
+physical-device test with recorded evidence. "Not tested" is neither a claim of
+support nor a claim of permanent unsuitability.
+
+| Device class | Target example | Status | Notes |
+| --- | --- | --- | --- |
+| PC platform (BIOS) | x86_64 with legacy CSM | Not tested | only QEMU BIOS verified |
+| PC platform (UEFI) | x86_64 UEFI 2.x | Not tested | only OVMF verified |
+| SATA SSD (AHCI) | AHCI-capable SATA controller | Not tested | emulated `ich9-ahci` verified |
+| NVMe SSD (M.2) | PCIe NVMe 1.4 | Not tested | emulated `nvme` verified |
+| USB keyboard/mouse | UHCI companion controller | Not tested | QEMU UHCI verified |
+| USB 3 controller | xHCI | Unsupported | no xHCI driver |
+| Audio playback | AC'97 / HDA codec | Not tested | emulated AC'97 verified; HDA unsupported |
+| Audio capture | microphone via codec | Unsupported | no capture path |
+| UVC camera | USB video class | Not tested | synthetic pipeline only |
+| Printer | USB printer class 7 | Unsupported | EPSON L3210 exists on the development host (`USB 04B8:1188`), but host Windows drivers are not usable by Shakilla; no guest driver, no USB passthrough configured |
+| Scanner | USB scanner class 2 / vendor-specific | Unsupported | same EPSON L3210; Epson scanning is vendor-specific (SANE `epson2`-style protocol), far beyond class parsing |
+| Security token | YubiKey-class (HID/CCID) | Unsupported | no driver |
+| Fingerprint reader | vendor USB | Unsupported | no driver |
+| Smart-card reader | USB CCID | Unsupported | no driver |
+| Game controller | USB HID / XInput | Unsupported | no driver |
+| PS/2 keyboard/mouse | i8042 | Not tested | keyboard IRQ path unverified end to end |
+| Graphics | VGA / discrete GPU | Not tested | firmware framebuffer only |
+| Thermal/power sensors | ACPI | Unsupported | no driver |
+
 ## Planned driver work
 
 - Native QEMU install so interactive input and the GDB stub can be exercised
   without WSL path translation.
-- Verify PS/2 keyboard IRQ delivery (monitor `sendkey` vs `-serial`/`-monitor`
-  configuration, possible keycode mapping issue).
-- No disk driver yet: only the initramfs image embedded in the kernel.
+- Verify PS/2 keyboard IRQ delivery end-to-end (monitor `sendkey` vs
+  `-serial`/`-monitor` configuration, possible keycode mapping issue).
+- virtio-blk/net, NVMe and AHCI drivers on top of the framework; then the
+  graphics, xHCI, audio and peripheral milestones listed in TASK-15.
+- Evaluate the DSDT `\_Sx_` packages to enumerate S1/S3/S4/S5 and complete the
+  sleep path (suspend/resume hooks exist; entry/wake is not implemented).
+

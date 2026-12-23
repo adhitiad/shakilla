@@ -141,6 +141,57 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
         }
         None => String::new(),
     };
+    let virtio = plan
+        .virtio_disk
+        .as_ref()
+        .filter(|d| d.is_file())
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let virtio_prepare = match &virtio {
+        Some(d) => format!("cp {} /tmp/shakilla-virtio.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let virtio_drive = match &virtio {
+        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=writethrough -device virtio-blk-pci,drive=vblk".to_string(),
+        None => String::new(),
+    };
+    let ahci = plan
+        .ahci_disk
+        .as_ref()
+        .filter(|d| d.is_file())
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let ahci_prepare = match &ahci {
+        Some(d) => format!("cp {} /tmp/shakilla-ahci.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let ahci_drive = match &ahci {
+        Some(_) => " -device ich9-ahci,id=ahci -drive if=none,id=sata0,format=raw,file=/tmp/shakilla-ahci.img,cache=writethrough -device ide-hd,bus=ahci.0,drive=sata0".to_string(),
+        None => String::new(),
+    };
+    let nvme = plan
+        .nvme_disk
+        .as_ref()
+        .filter(|d| d.is_file())
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let nvme_prepare = match &nvme {
+        Some(d) => format!("cp {} /tmp/shakilla-nvme.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let nvme_drive = match &nvme {
+        Some(_) => " -drive if=none,id=nvme0,format=raw,file=/tmp/shakilla-nvme.img,cache=writethrough -device nvme,drive=nvme0,serial=shakilla".to_string(),
+        None => String::new(),
+    };
+    // Opt-in physical USB device, shell-quoted because the specification
+    // comes from the environment.
+    let usb_host = match &plan.usb_host {
+        Some(specification) => format!(
+            " -device {}",
+            shell_quote(&format!("usb-host,bus=uhci.0,{specification}"))
+        ),
+        None => String::new(),
+    };
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
     let stdin_port = stdin::stdin_port();
     let stdin_chardev = stdin::chardev_arg(stdin_port);
@@ -197,6 +248,9 @@ PY
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n\
          {disk_prepare}\
+         {virtio_prepare}\
+         {ahci_prepare}\
+         {nvme_prepare}\
          {prepare}\
          rm -f /tmp/shakilla-serial.log\n\
          setsid {WSL_QEMU} -machine pc -m 256M -smp {smp} -display none \\\n\
@@ -204,7 +258,10 @@ PY
          -chardev {stdin_chardev} \\\n\
          -device piix3-usb-uhci,id=uhci \\\n\
          -device usb-kbd,bus=uhci.0 \\\n\
-         -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive} {extra} \\\n\
+         {usb_host} \\\n\
+         -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \\\n\
+         -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\
+         -device edu {extra} \\\n\
          </dev/null >/tmp/shakilla-qemu.err 2>&1 &\n\
          qemu_pid=$!\n\
          {send_keys}\
@@ -271,6 +328,45 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         Some(_) => " -drive format=raw,file=/tmp/shakilla-disk.img,cache=writethrough".to_string(),
         None => String::new(),
     };
+    let virtio_wsl = plan
+        .virtio_disk
+        .as_ref()
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let virtio_prepare = match &virtio_wsl {
+        Some(d) => format!("cp {} /tmp/shakilla-virtio.img || exit 1\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let virtio_drive = match &virtio_wsl {
+        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=writethrough -device virtio-blk-pci,drive=vblk".to_string(),
+        None => String::new(),
+    };
+    let ahci_wsl = plan
+        .ahci_disk
+        .as_ref()
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let ahci_prepare = match &ahci_wsl {
+        Some(d) => format!("cp {} /tmp/shakilla-ahci.img || exit 1\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let ahci_drive = match &ahci_wsl {
+        Some(_) => " -device ich9-ahci,id=ahci -drive if=none,id=sata0,format=raw,file=/tmp/shakilla-ahci.img,cache=writethrough -device ide-hd,bus=ahci.0,drive=sata0".to_string(),
+        None => String::new(),
+    };
+    let nvme_wsl = plan
+        .nvme_disk
+        .as_ref()
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
+    let nvme_prepare = match &nvme_wsl {
+        Some(d) => format!("cp {} /tmp/shakilla-nvme.img || exit 1\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let nvme_drive = match &nvme_wsl {
+        Some(_) => " -drive if=none,id=nvme0,format=raw,file=/tmp/shakilla-nvme.img,cache=writethrough -device nvme,drive=nvme0,serial=shakilla".to_string(),
+        None => String::new(),
+    };
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
     let extra = plan
         .extra_args
@@ -286,9 +382,13 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || exit 1\n\
          {disk_prepare}\
+         {virtio_prepare}\
+         {ahci_prepare}\
+         {nvme_prepare}\
          {prepare}\
          exec {WSL_QEMU} -m 256M -smp {smp} -serial stdio \
-         -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive} {extra}\n\
+         -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \
+         -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav {extra}\n\
          sleep 2\n\
          sync; sync\n\
          cp /tmp/shakilla-disk.img {} 2>/dev/null\n",

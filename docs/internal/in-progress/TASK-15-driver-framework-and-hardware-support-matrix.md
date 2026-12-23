@@ -1,8 +1,8 @@
 # TASK-15 — Driver Framework and Hardware Support Matrix
 
 - Priority: P1
-- Status: Not started
-- Evidence: docs/public/architecture-overview.md (Boot flow, Console, Keyboard, USB); docs/public/api-reference.md (Not implemented)
+- Status: In progress — driver framework milestone landed (2026-12-23)
+- Evidence: docs/public/architecture-overview.md (Boot flow, Driver framework); docs/internal/subsystems/drivers.md (driver model, hardware support matrix v1); `DRIVER_MODEL_OK` boot marker
 - Depends on: TASK-01, TASK-05, TASK-09, TASK-10
 
 ## Objective
@@ -55,16 +55,273 @@ Add ACPI-based power-state control so the OS can sleep, lock, and restart:
 - Define whether a device is supported in QEMU, on specific physical hardware, or both.
 - Require third-party firmware and microcode to be separately licensed and listed; do not bundle binary blobs without explicit redistribution rights.
 
+## Progress log
+
+### 2026-12-23 — Driver framework milestone
+
+Implemented in `kernel/src/drivers/framework/`:
+
+- Device model (`device.rs`): PCI/platform identity, class and exact-ID
+  matching, resources (MMIO, I/O port, IRQ, DMA limit), enforced lifecycle
+  state machine.
+- Registry (`registry.rs`): unique devices, one driver per device (exclusive
+  resource ownership), probe/start, failure recording and recovery,
+  suspend/resume/stop/remove, counters and summary logging.
+- Interrupts (`irq.rs`): 16 legacy lines, 2 handlers per line, lock-free
+  handler invocation (handlers copied out), bounded deferred-work queue drained
+  at the syscall boundary. IRQ1 now dispatches to the PS/2 driver instead of
+  the arch stub.
+- DMA (`dma.rs`): physically contiguous, zeroed `DmaBuffer` below a device
+  address limit, RAII frame ownership, coherent-DMA contract.
+- Discovery: PCI function enumeration with BAR decode/sizing, plus platform
+  devices for VGA, PS/2 and ATA.
+- Adapters (`legacy.rs`): VGA text mode and PS/2 keyboard are initialized
+  through the framework; UHCI and ATA PIO are adopted (legacy-owned) and their
+  lifecycle is tracked.
+- Self-test (`selftest.rs`): `DRIVER_MODEL_OK` required marker covering
+  matching, duplicates, probe/start failures (`NoDevice`, `Unsupported`,
+  `Timeout`, `DmaFailure`), recovery, suspend/resume/stop/remove, illegal
+  transitions, exclusive binding, IRQ path, deferred overflow and DMA limits.
+
+Also:
+
+- ACPI FADT discovery added to `arch/acpi.rs` (PM1a/PM1b control blocks,
+  reset register, SCI IRQ); `power::init` logs them at boot.
+  `power::shutdown` (S5) and `power::restart` (reset register -> PCI reset ->
+  8042 -> triple fault) exist but are not wired to a syscall yet.
+- Support matrix version 1 in `docs/internal/subsystems/drivers.md`.
+
+### 2026-12-23 — virtio-blk
+
+- `drivers/virtio/`: legacy virtio PCI transport (`pci.rs`), split virtqueue
+  over a DMA region (`queue.rs`) and the virtio-blk driver (`blk.rs`).
+- The driver matches `1AF4:1001`, negotiates no optional features, sets up
+  queue 0, reads the capacity, and proves read/write with a pattern written to
+  and read back from the last sector. A timeout resets and re-arms the device.
+- QEMU test device: a 1 MiB scratch image attached as `virtio-blk-pci` on both
+  the native and WSL runner paths. `VIRTIO_BLK_OK` is a required marker and
+  `VIRTIO_BLK_FAIL` a failure marker; the serial log shows
+  `pci:00:05.0 state=Started driver=virtio-blk`.
+- virtio-net is still open: it needs a network stack, which the task requires
+  to be validated separately from device enumeration.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint` (159 files OK), and
+`cargo run -p xtask -- test` (QEMU exit 33, all markers including
+`DRIVER_MODEL_OK` and `VIRTIO_BLK_OK`).
+
+### 2026-12-23 — AHCI and NVMe storage drivers
+
+- `drivers/ahci/`: polled AHCI driver (HBA/port registers in `hba.rs`, command
+  list + register FIS + PRDT in `controller.rs`, framework adapter in
+  `driver.rs`). One ATA port, IDENTIFY capacity, LBA48 DMA read/write, ABAR at
+  BAR5, 64-bit DMA only when CAP.S64A is set.
+- `drivers/nvme/`: polled NVMe driver (`registers.rs`, `queue.rs` with the
+  phase-bit completion protocol, `controller.rs` for the admin queue, Identify
+  Namespace and one I/O queue pair, `driver.rs`). 512-byte logical blocks only.
+- QEMU devices: `ich9-ahci` with one SATA disk and `nvme` with one namespace,
+  each on its own 1 MiB scratch image in the native and WSL runner paths.
+- Markers: `AHCI_OK sectors=2048`, `NVME_OK sectors=2048`; failure markers
+  `AHCI_FAIL`, `NVME_FAIL`. Both controllers run in the same boot as
+  virtio-blk, so three independent storage drivers are validated together.
+- xHCI is not implemented. A controller driver alone would not make a USB
+  device work: xHCI needs device slots, transfer/event rings, endpoint
+  configuration and a new enumeration path, i.e. a second USB host stack.
+  It stays a separate milestone instead of a half driver that claims support.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint` (173 files OK), and
+`cargo run -p xtask -- test` (QEMU exit 33, all markers including
+`DRIVER_MODEL_OK`, `VIRTIO_BLK_OK`, `AHCI_OK` and `NVME_OK`).
+
+### 2026-12-23 — Display/framebuffer contract
+
+- `drivers/display/contract.rs`: `SurfaceInfo` (pitch in bytes, bytes per
+  pixel, `Rgb`/`Bgr`/`Gray`), bounds-checked `Surface` drawing (`put_pixel`,
+  `get_pixel`, `fill_rect`) and the `DisplayDevice` trait (`surface_info`,
+  `surface`, `present`).
+- `drivers/display/bootfb.rs`: adopts the bootloader-mapped firmware
+  framebuffer through a new `Resource::MappedMemory`, validates the geometry,
+  exposes it through the contract, and self-tests with an 8x8 marker that is
+  drawn, read back, restored and verified. Marker `FRAMEBUFFER_OK 1280x720`.
+- A GPU driver (virtio-gpu) on top of the contract is still open; the contract
+  is the integration point for TASK-19.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint` (176 files OK), and
+`cargo run -p xtask -- test` (QEMU exit 33, all markers including
+`FRAMEBUFFER_OK`).
+
+### 2026-12-23 — Audio, printer/scanner evaluation, boot-device menu blocker
+
+- `drivers/audio/`: AC'97 driver (mixer + bus-master registers, codec ready
+  poll, unmute, one-descriptor PCM out of a 50 ms 440 Hz stereo sine at
+  48 kHz, polled completion). QEMU `AC97` device with a WAV backend. Marker
+  `AUDIO_OK codec=0x8384`. Capture, variable rates, HDA and a PCM stream API
+  are follow-ups.
+- Printer/scanner: evaluated as their own USB device classes (class 7 and
+  class 2/vendor). They remain Unsupported: QEMU emulates neither, and the
+  EPSON L3210 present on the development host is driven by Windows host
+  drivers that the guest cannot use - no USB passthrough is configured and
+  Shakilla has no printer/scanner driver. Class parsing without a transfer
+  path is not support.
+- Boot-device menu: blocked on boot-chain ownership. The kernel is loaded by
+  the `bootloader` crate, which does not enumerate disks or present a menu.
+  A real menu needs a custom bootloader (or a fork) with a storage stack
+  before the kernel handoff; the kernel already enumerates AHCI, NVMe and
+  virtio-blk after boot.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint`, and `cargo run -p xtask --
+test` (QEMU exit 33, all markers including `AUDIO_OK`).
+
+### 2026-12-23 — DSDT sleep states and power path
+
+- `arch/aml.rs`: minimal AML scanner for `Name(_Sx_, Package(...))` with
+  PkgLength and integer decoding and 3-bit sleep-type validation.
+- FADT power tables now carry the enumerated `_S1_`..`_S5_` SLP_TYP values.
+  QEMU/BIOS and OVMF/UEFI both report S3/S4/S5. QEMU's `_S5_` SLP_TYP is 0,
+  which proves the old hardcoded 5 was wrong for this firmware.
+- `power::shutdown` uses the enumerated `_S5_` values; `power::restart` keeps
+  the reset-register chain (ACPI reset -> PCI reset -> 8042 -> triple fault).
+- `registry::suspend_all`/`resume_all` added and exercised by the framework
+  self-test, so the device side of a sleep path is tested.
+- S1-S4 entry is refused: after SLP_EN the machine resumes through firmware
+  wake code, the kernel has no wake trampoline or device-restore path, and
+  QEMU needs host interaction to wake a suspended guest. Entering them would
+  hang the machine, so they are documented as blocked instead of
+  half-implemented.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint`, `cargo run -p xtask -- test`
+(BIOS, exit 33) and `cargo run -p xtask -- test --firmware uefi` (exit 33).
+
+### 2026-12-23 — MSI/MSI-X discovery and physical-device matrix
+
+- PCI capability-list walking in `arch/pci.rs` reports MSI vector counts,
+  64-bit capability, per-vector masking, and MSI-X table size/BAR/offset.
+  QEMU evidence: virtio-blk MSI-X 2 vectors (table bar1), AHCI MSI 1 vector,
+  NVMe MSI-X 65 vectors (table bar0+0x2000).
+- Enablement/delivery was still open at this point; the next entry implements
+  MSI-X delivery with dynamic vectors and early LAPIC initialization.
+- Physical-device matrix (version 1) added: every row is Not tested or
+  Unsupported because no physical hardware is available here; promotion rules
+  are recorded next to the table.
+
+### 2026-12-23 — MSI-X delivery and dynamic vectors
+
+- IDT vectors `0x50..0x5F` now have stubs and a dynamic handler table
+  (`allocate_vector`/`free_vector`); the dispatcher calls the handler and EOIs
+  the local APIC for these vectors (never the 8259 PIC).
+- The BSP local APIC is enabled before driver binding: MADT discovery moved
+  ahead of the driver framework in `kernel_main`; `arch::smp::start`
+  re-initializes it later (idempotent).
+- `arch/msi.rs`: MSI-X table entry programming plus function enable/disable.
+- The NVMe I/O completion queue now signals MSI-X, and the driver verifies
+  real interrupt delivery at boot: after draining any pending notification it
+  submits a read, waits in a bounded `sti; hlt; cli` window and only then
+  consumes the completion. `NVME_OK` implies a delivered, EOIed MSI-X
+  interrupt.
+- Still open: MSI (non-X) programming/delivery was still pending at this
+  point; the next entry implements it. QEMU's AHCI is the only MSI-capable
+  function in the test set and never calls `msi_notify`.
+- Follow-up fix: the NVMe I/O completion path is now interrupt-driven after
+  the boot verification (the self-test reads a sector back through the
+  interrupt path), not merely verified-then-polled.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint`, and `cargo run -p xtask --
+test` (exit 33).
+
+### 2026-12-23 — MSI (non-X) delivery
+
+- `arch/msi.rs`: MSI message programming (32/64-bit address/data) and disable.
+- `arch/interrupts.rs`: shared `idle_once` helper for bounded interrupt waits
+  that preserve the caller's interrupt state.
+- `drivers/edu.rs`: QEMU `edu` test-device driver. It is the one emulated PCI
+  function that actually calls `msi_notify`; raising its interrupt delivers a
+  real MSI, the dynamic dispatcher runs the handler and EOIs the LAPIC. Marker
+  `MSI_OK`.
+- QEMU's AHCI cannot signal MSI (it never calls `msi_notify`), so the AHCI
+  driver was made interrupt-driven over its legacy INTx line instead: the line
+  from firmware config space is claimed through the IRQ registry, unmasked at
+  the 8259, and completion waits for the port interrupt in a bounded
+  `sti; hlt` window (polling remains the fallback when no usable line is
+  assigned). Verified on BIOS and UEFI (line 10).
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint`, and `cargo run -p xtask --
+test` (BIOS and UEFI, exit 33, including `MSI_OK`).
+
+### 2026-12-23 — Self-audit of the driver work
+
+Defects found by reviewing the new code and fixed:
+
+- Registry re-registration after removal could resolve later lookups to the
+  stale `Removed` entry; the entry is now reused. Covered by a new self-test
+  case.
+- DMA-after-free on failure paths: AHCI and NVMe left their DMA engines
+  running (or the controller enabled) when a self-test failed and then freed
+  the ring buffers. Both now quiesce before returning; NVMe also disables
+  MSI-X.
+- NVMe `stop` leaked the MSI-X vector when the controller disable failed; the
+  vector is now always released and the capability disabled.
+- NVMe accepted an I/O queue size larger than `CAP.MQES`; controllers that
+  cannot hold the fixed 8 entries are now rejected.
+- `msix_enable` did not check that the supplied BAR window is the one the
+  MSI-X capability names.
+- `CAP.MQES + 1` wrapped to 0 for MQES `0xFFFF` (`saturating_add`).
+- PCI BAR probing also ran for bridge functions (header type 1), whose BAR
+  layout differs.
+- Clippy findings in new code (complex handler-table type, `map_or`) fixed;
+  the remaining clippy warnings are pre-existing in older modules.
+
+Known limitation (now fixed): shared legacy INTx lines used to be EOIed
+without knowing whether any driver handled the interrupt. Handlers now return
+`bool` (handled), `dispatch` returns the handled count, and a line nobody
+claims is EOIed (the PIC must be released) but counted and masked so an
+unclaimed level source cannot storm.
+
+Verification: `cargo check` (0 warnings), `xtask lint` (183 files), `xtask
+test` on BIOS and UEFI (exit 33, `AHCI_OK`, `NVME_OK`, `MSI_OK`).
+
+### 2026-12-23 — virtio-net attempt (reverted)
+
+- A virtio-net driver was prototyped on the legacy transport (MAC feature,
+  RX/TX queue pairs, ARP request frame). The device initialized and the TX
+  chain completed, but no ARP reply was ever observed on the RX queue.
+- Without a packet-capture detour (QEMU `filter-dump` on the netdev) it was not
+  possible to tell whether SLIRP never answered or the RX descriptor handling
+  was wrong, so the driver and its QEMU device were removed instead of merged
+  unverified. virtio-net stays open; no network stack exists.
+
+### 2026-12-23 — MSI-X per-vector masking
+
+- `msix_set_entry_mask` masks/unmasks one MSI-X table entry; `msix_enable` now
+  shares the table-window validation helper.
+- The NVMe driver proves it at boot: with entry 0 masked a polled read
+  completes and no interrupt is delivered across two idle windows; the entry
+  is unmasked afterwards.
+- Multiple table entries remain unimplemented: no device in the test set can
+  trigger a second entry.
+
+Still open for this task: virtio-net and a network stack, xHCI, a
+virtual/physical GPU driver on top of the display contract, printers/scanners
+(TASK-50, no testable device yet), security tokens/biometrics, boot-device
+menu in the bootloader (blocked), S1-S4 sleep entry and wake (blocked),
+per-vector MSI-X masking and multiple table entries, and physical-device
+tests (rows exist, no hardware).
+
 ## Checklist
 
-- [ ] Document driver object model, lifecycle, resource ownership and concurrency rules.
+- [x] Document driver object model, lifecycle, resource ownership and concurrency rules.
 - [ ] Document PCI/firmware discovery and the interrupt routing model.
-- [ ] Add a versioned device support matrix with vendor/device IDs and evidence level.
-- [ ] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
+- [x] Add a versioned device support matrix with vendor/device IDs and evidence level.
+- [x] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
 - [ ] Define interrupt registration, deferred work, timeout and cancellation primitives.
 - [ ] Add deterministic QEMU virtio-blk and virtio-net test devices as first new driver targets.
 - [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
-- [ ] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
+- [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
 - [ ] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner and other-peripheral milestones by hardware target.
 - [ ] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with its own queue pairs and MSI-X vectors.
 - [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default.

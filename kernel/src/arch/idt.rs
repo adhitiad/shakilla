@@ -50,11 +50,11 @@ struct Idt([IdtEntry; 256]);
 
 static mut IDT: Idt = Idt([IdtEntry::missing(); 256]);
 
-/// Load the IDT with exception and IRQ stubs (vectors 0..47).
+/// Load the IDT with exception, IRQ and dynamic MSI stubs.
 pub fn init() {
     unsafe {
         let idt = core::ptr::addr_of_mut!(IDT);
-        for vector in (0..48).chain([64, 255]) {
+        for vector in (0..48).chain([64, 255]).chain(0x50..0x60) {
             // Double fault uses IST1 so a stack overflow still has a valid stack.
             let ist = if vector == 8 { 1 } else { 0 };
             (*idt).0[vector].set(super::interrupts::stub_address(vector), ist);
@@ -70,8 +70,9 @@ pub fn load() {
         limit: (size_of::<Idt>() - 1) as u16,
         base: core::ptr::addr_of!(IDT) as u64,
     };
-    // SAFETY: `IDT` is a fully initialized 256-entry table with 48 live stubs,
-    // and `idtr` points at it.
+    // SAFETY: `IDT` is a fully initialized 256-entry table with live stubs for
+    // the exception, IRQ, IPI, spurious and dynamic MSI vectors, and `idtr`
+    // points at it.
     unsafe {
         core::arch::asm!("lidt [{0}]", in(reg) &idtr, options(readonly, nostack, preserves_flags));
     }

@@ -5,3 +5,10 @@
 
 pub mod vga;
 pub mod block;
+pub mod framework;
+pub mod virtio;
+pub mod ahci;
+pub mod nvme;
+pub mod display;
+pub mod audio;
+pub mod edu;
