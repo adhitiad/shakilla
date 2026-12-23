@@ -143,8 +143,11 @@ pub fn run_interactive(firmware: &str, release: bool, qemu_args: &[String]) -> R
 /// - Single boot: write data to the block-backed volume, re-open from disk,
 ///   verify content matches, exit 33.
 /// Required markers present, no failure markers, exit code 33.
-pub fn run_test(firmware: &str) -> Result<()> {
-    let image = crate::build::build_images(false, firmware)?;
+///
+/// With `release` set, the booted images are the release build, so a release
+/// gate tests exactly the artifacts it later ships.
+pub fn run_test(firmware: &str, release: bool) -> Result<()> {
+    let image = crate::build::build_images(release, firmware)?;
     let disk = crate::build::workspace_root()
         .join("target")
         .join("disk.img");

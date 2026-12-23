@@ -154,6 +154,14 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   without automated coverage are now marked "implemented (untested)" instead
   of "Working". Findings recorded in
   `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
+- TASK-11 release gating and provenance: `xtask test` gained `--release` so the
+  release workflow boots the exact images it ships; the workflow now also
+  gates on Clippy, records `MANIFEST.txt` (commit, toolchain, targets,
+  `Cargo.lock` hash, QEMU/OVMF, build parameters), verifies `SHA256SUMS`,
+  publishes atomically through a draft release, derives notes from the
+  matching `CHANGELOG.md` section, and writes a deterministic tar header.
+  Reproducibility limits are documented in
+  `docs/internal/reproducibility.md`; no bit-for-bit claim is made.
 
 ### Fixed
 

@@ -34,6 +34,9 @@ enum Cmd {
     Test {
         #[arg(long, default_value = "bios")]
         firmware: String,
+        /// Boot the release build, i.e. the same images the release bundle ships
+        #[arg(long)]
+        release: bool,
     },
     /// Check the 500-line source limit and basic hygiene
     Lint,
@@ -57,9 +60,9 @@ fn main() -> Result<()> {
             build::build_userland_and_initramfs()?;
             qemu::run_interactive(&firmware, release, &qemu_args)?;
         }
-        Cmd::Test { firmware } => {
+        Cmd::Test { firmware, release } => {
             build::build_userland_and_initramfs()?;
-            qemu::run_test(&firmware)?;
+            qemu::run_test(&firmware, release)?;
         }
         Cmd::Lint => {
             lint::run()?;

@@ -8,8 +8,10 @@ item maps to the PR merge gate in `.agents/rules/08-pr-merge-gate.md`.
 - [ ] `cargo run -p xtask -- lint` — 500-line limit, hygiene, no
       `unwrap()`/`expect()` in kernel/PE/compatibility code; exit 0.
 - [ ] `cargo check -p shakilla-kernel --target x86_64-unknown-none` — clean.
-- [ ] `cargo clippy -p shakilla-kernel --target x86_64-unknown-none` — no
-      errors; new warnings triaged.
+- [ ] `cargo clippy -p shakilla-kernel --target x86_64-unknown-none` and the
+      other workspace Clippy sets from CI pass with no errors. Warning debt is
+      tracked separately; the release workflow does not deny warnings while
+      the toolchain floats (see [reproducibility.md](reproducibility.md)).
 - [ ] `cargo clippy -p shakilla-pe` — clean.
 - [ ] `cargo run -p xtask -- build` — userland DLLs, `hello.exe`, initramfs,
       kernel, BIOS and UEFI images all built.
@@ -30,6 +32,9 @@ For every touched PE image (`.exe`, `.dll`):
       code 33.
 - [ ] `cargo run -p xtask -- test --firmware uefi` — same result under UEFI
       (required for boot, memory-layout and loader changes).
+- [ ] For a release: `cargo run -p xtask -- test --release` and
+      `cargo run -p xtask -- test --firmware uefi --release`. These boot the
+      exact release images that the bundle ships.
 - [ ] No kernel panic, exception dump or page fault in the serial log.
 
 ## 4. Size and macro review (when relevant)
@@ -88,3 +93,25 @@ Maps to [versioning.md](versioning.md).
       earlier release.
 
 - [ ] Version/tag created only after all boxes above are checked.
+
+## 8. Automated release workflow
+
+`.github/workflows/release.yml` enforces the releasable part of this checklist
+for `v*` tags (and can be rehearsed with `workflow_dispatch` without
+publishing):
+
+- [ ] Lint, Clippy, and release-mode BIOS + UEFI boot tests pass before
+      anything is staged.
+- [ ] The bundle carries `MANIFEST.txt` (source commit, toolchain, targets,
+      QEMU/OVMF, build parameters) and `SHA256SUMS`; the checksums are verified
+      before publishing.
+- [ ] Release notes are the `CHANGELOG.md` section for the exact tag; a tag
+      without one fails the workflow.
+- [ ] Publishing goes through a draft release: assets are uploaded into the
+      draft and the release is made public only afterwards. A failure leaves no
+      partial public release.
+- [ ] Reproducibility limits are recorded in
+      [reproducibility.md](reproducibility.md); no release claims bit-for-bit
+      reproducibility.
+- [ ] The workflow has been exercised on a disposable prerelease tag before the
+      first real release.
