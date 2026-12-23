@@ -1,7 +1,7 @@
 # TASK-08 — Input and QEMU Test Determinism
 
 - Priority: P1
-- Status: In progress
+- Status: Done — PR #11 merged
 - Audit: A-08
 - Depends on: TASK-01
 

@@ -18,19 +18,19 @@ environment actually verified.
 
 ## Now — restore trustworthy foundations
 
-1. TASK-01: restore BIOS/UEFI CI boot tests and diagnostics.
-2. TASK-02: repair internal documentation navigation and roadmap integrity.
-3. TASK-08: make input and QEMU test injection deterministic.
-4. TASK-05: audit syscall/user-memory boundaries.
-5. TASK-04: harden PE parsing and loading.
-6. TASK-10: validate memory-management invariants (implemented and verified; awaiting PR review and merge).
-7. TASK-06: process, thread, and handle lifecycle semantics (implemented and verified; awaiting PR review and merge).
+1. TASK-01: restore BIOS/UEFI CI boot tests and diagnostics (done, PR #1).
+2. TASK-02: repair internal documentation navigation and roadmap integrity (done, PR #2).
+3. TASK-08: make input and QEMU test injection deterministic (done, PR #11).
+4. TASK-05: audit syscall/user-memory boundaries (done, PR #4).
+5. TASK-04: harden PE parsing and loading (done, PR #8).
+6. TASK-10: validate memory-management invariants (done, PR #13).
+7. TASK-06: process, thread, and handle lifecycle semantics (done, PRs #6 and #7).
 
 ## Next — capability contracts and subsystem validation
 
-8. TASK-03: establish the Windows compatibility contract, workload register, and conformance matrix.
-9. TASK-07: design a VFS and writable-storage foundation.
-10. TASK-09: validate USB controller and device-class behavior.
+8. TASK-03: establish the Windows compatibility contract, workload register, and conformance matrix (done, PR #3).
+9. TASK-07: design a VFS and writable-storage foundation (done, PR #10).
+10. TASK-09: validate USB controller and device-class behavior (done, PR #12).
 11. TASK-11: establish a gated, traceable release process.
 12. TASK-12: maintain a project status and evidence dashboard.
 13. TASK-22: define the default-app contract and register the four supplied third-party apps as default-app candidates (ArtCraft Launcher v0.21.0, the ArtCraft Crafting Apps suite, RSCode v1.151.0.4, WinRust v0.8.8). The planning phase can start immediately; execution is gated on the windowing/GUI layer (TASK-23), the graphics pipeline (TASK-19), deterministic input (TASK-08), filesystem (TASK-07), the compat contract (TASK-03) and the workload-register evidence stages.

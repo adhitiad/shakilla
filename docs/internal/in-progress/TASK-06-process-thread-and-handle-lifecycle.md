@@ -1,7 +1,7 @@
 # TASK-06 — Process, Thread, and Handle Lifecycle
 
 - Priority: P1
-- Status: Implemented and verified; awaiting PR review and merge
+- Status: Done — PRs #6 and #7 merged
 - Audit: A-06
 - Depends on: TASK-05, TASK-10
 

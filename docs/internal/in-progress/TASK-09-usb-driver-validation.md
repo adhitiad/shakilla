@@ -1,7 +1,7 @@
 # TASK-09 — USB Driver Validation
 
 - Priority: P2
-- Status: ✅ **Completed**
+- Status: Done — PR #12 merged
 - Audit: A-09
 - Depends on: TASK-01
 

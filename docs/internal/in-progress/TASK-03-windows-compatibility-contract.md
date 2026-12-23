@@ -1,7 +1,7 @@
 # TASK-03 — Windows Compatibility Contract and Conformance Matrix
 
 - Priority: P1
-- Status: Implemented and verified; awaiting PR review and merge
+- Status: Done — PR #3 merged
 - Audit: A-03, A-12
 - Depends on: TASK-02 (merged via PR #2; this work is based on main at
   `791c71e`, which includes the TASK-02 close-out, because the task audits

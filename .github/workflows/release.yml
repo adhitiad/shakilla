@@ -24,6 +24,7 @@ jobs:
   release:
     name: Build, verify and publish
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -41,17 +42,30 @@ jobs:
             echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
 
+      # Gate 1: source hygiene (500-line rule and guards).
       - name: Source hygiene
         run: cargo run --locked -p xtask -- lint
 
-      - name: Boot test (BIOS)
+      # Gate 2: Clippy over the same crate set as CI.
+      - name: Clippy (kernel, PE parser, ABI)
         run: |
-          cargo run --locked -p xtask -- test --firmware bios
+          cargo clippy --locked -p shakilla-kernel --target x86_64-unknown-none
+          cargo clippy --locked -p shakilla-pe -p shakilla-abi
+
+      - name: Clippy (Windows compatibility DLLs)
+        run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
+
+      # Gates 3 and 4: boot the release build under both firmwares. These are
+      # the exact images the bundle ships, so the release cannot contain an
+      # artifact that was never booted.
+      - name: Boot test (BIOS, release)
+        run: |
+          cargo run --locked -p xtask -- test --firmware bios --release
           cp target/serial.log target/serial-bios.log
 
-      - name: Boot test (UEFI)
+      - name: Boot test (UEFI, release)
         run: |
-          cargo run --locked -p xtask -- test --firmware uefi
+          cargo run --locked -p xtask -- test --firmware uefi --release
           cp target/serial.log target/serial-uefi.log
 
       - name: Build release images
@@ -68,12 +82,16 @@ jobs:
           cargo fetch
           cargo about generate THIRD-PARTY-NOTICES.hbs -o THIRD-PARTY-NOTICES.md
 
+      # Provenance: every input that can change the bytes of the bundle is
+      # recorded next to the artifacts. The manifest intentionally contains no
+      # artifact hashes; SHA256SUMS covers those.
       - name: Stage release bundle
         shell: bash
         run: |
           set -euo pipefail
           version="${{ steps.version.outputs.version }}"
           dist="dist/shakilla-$version"
+          rm -rf "$dist"
           mkdir -p "$dist"
           cp target/images/release/shakilla-bios.img "$dist/"
           cp target/images/release/shakilla-uefi.img "$dist/"
@@ -84,8 +102,40 @@ jobs:
           cp target/initramfs.img "$dist/"
           cp target/serial-bios.log target/serial-uefi.log "$dist/"
           cp THIRD-PARTY-NOTICES.md "$dist/"
+
+          {
+            echo "name: shakilla"
+            echo "version: $version"
+            echo "source_commit: $(git rev-parse HEAD)"
+            echo "source_ref: $GITHUB_REF"
+            echo "workflow_run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_image: $(lsb_release -ds 2>/dev/null || echo unknown)"
+            echo "rustc: $(rustc --version)"
+            echo "cargo: $(cargo --version)"
+            echo "rust_host: $(rustc -vV | sed -n 's/^host: //p')"
+            echo "rustflags: ${RUSTFLAGS:-none}"
+            echo "targets: $(rustup target list --installed | paste -sd, -)"
+            echo "cargo_lock_sha256: $(sha256sum Cargo.lock | cut -d' ' -f1)"
+            echo "cargo_about: $(cargo about --version | head -n1)"
+            echo "qemu: $(qemu-system-x86_64 --version | head -n1)"
+            echo "ovmf: $(dpkg-query -W -f='${Version}' ovmf 2>/dev/null || echo unknown)"
+            echo "build_parameters: release profile; firmware=bios+uefi; cargo --locked"
+            echo "test_commands: cargo run --locked -p xtask -- test --firmware bios|uefi --release"
+            echo "toolchain_file:"
+            sed 's/^/  /' rust-toolchain.toml
+          } > "$dist/MANIFEST.txt"
+
+          rm -f "$dist/SHA256SUMS"
           (cd "$dist" && sha256sum * > SHA256SUMS)
-          tar -C dist -czf "dist/shakilla-$version.tar.gz" "shakilla-$version"
+          # Integrity gate: the published checksum list must match the bundle.
+          (cd "$dist" && sha256sum -c SHA256SUMS)
+
+          # Deterministic archive metadata: the tarball bytes depend only on the
+          # file bytes, not on checkout mtimes or ownership.
+          tar --sort=name \
+              --mtime="@${SOURCE_DATE_EPOCH:-0}" \
+              --owner=0 --group=0 --numeric-owner \
+              -C dist -czf "dist/shakilla-$version.tar.gz" "shakilla-$version"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -95,6 +145,8 @@ jobs:
             dist/shakilla-${{ steps.version.outputs.version }}/
             dist/shakilla-${{ steps.version.outputs.version }}.tar.gz
 
+      # Atomic publish: everything is uploaded into an invisible draft first
+      # and the release becomes public only after every asset is in place.
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -102,10 +154,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          tag="$GITHUB_REF_NAME"
           version="${{ steps.version.outputs.version }}"
-          gh release create "$GITHUB_REF_NAME" \
-            "dist/shakilla-$version.tar.gz" \
-            "dist/shakilla-$version"/* \
-            --title "Shakilla $GITHUB_REF_NAME" \
-            --generate-notes \
-            --verify-tag
+          dist="dist/shakilla-$version"
+          notes="$RUNNER_TEMP/release-notes.md"
+
+          # Notes are the curated CHANGELOG section for this exact tag. A tag
+          # without one fails: never publish generated commit titles.
+          awk -v tag="$tag" '
+            index($0, "## [" tag "]") == 1 { found = 1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "CHANGELOG.md has no '## [$tag]' section; refusing to publish" >&2
+            exit 1
+          fi
+
+          # Reruns: delete a leftover draft, never touch a published release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [[ "$(gh release view "$tag" --json isDraft -q .isDraft)" == "true" ]]; then
+              gh release delete "$tag" --yes
+            else
+              echo "release $tag already exists and is published" >&2
+              exit 1
+            fi
+          fi
+
+          prerelease=()
+          if [[ "$tag" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+
+          gh release create "$tag" \
+            --draft \
+            --verify-tag \
+            --title "Shakilla $tag" \
+            --notes-file "$notes" \
+            "${prerelease[@]}"
+
+          gh release upload "$tag" "$dist"/* "dist/shakilla-$version.tar.gz" --clobber
+
+          gh release edit "$tag" --draft=false
+          gh release view "$tag" --json tagName,isDraft,assets \
+            -q '"published " + .tagName + " with " + (.assets | length | tostring) + " assets"'

@@ -7,6 +7,25 @@ tag (`alpha`, `beta`, `rc`, or none); the full naming convention is defined in
 stays under `[Unreleased]`; each released version gets a `## [vX.Y.Z[-tag]] -
 YYYY-MM-DD` heading that matches its git tag exactly.
 
+## [v0.0.1-alpha] - 2026-12-23
+
+### Added
+
+- First prerelease of Shakilla: an x86_64 OS with its own kernel and a
+  Windows-compatible userland (`ntdll.dll` as the syscall layer, `kernel32.dll`
+  Win32 wrappers, real PE32+ loading). BIOS and UEFI boot are verified in QEMU
+  on this tag (exit code 33, all required serial markers).
+- Release bundle: BIOS and UEFI disk images, `ntdll.dll`, `kernel32.dll`,
+  `hello.exe`, `child.exe`, the initramfs, both serial logs, `MANIFEST.txt`
+  provenance, `SHA256SUMS` and third-party notices.
+
+### Notes
+
+- This prerelease is not bit-for-bit reproducible; see
+  [docs/internal/reproducibility.md](docs/internal/reproducibility.md).
+- Windows API coverage, deviations and known defects:
+  [docs/public/api-reference.md](docs/public/api-reference.md).
+
 ## [Unreleased]
 
 ### Added
@@ -175,6 +194,14 @@ YYYY-MM-DD` heading that matches its git tag exactly.
   without automated coverage are now marked "implemented (untested)" instead
   of "Working". Findings recorded in
   `docs/internal/audit/2026-12-21-task02-documentation-verification.md`.
+- TASK-11 release gating and provenance: `xtask test` gained `--release` so the
+  release workflow boots the exact images it ships; the workflow now also
+  gates on Clippy, records `MANIFEST.txt` (commit, toolchain, targets,
+  `Cargo.lock` hash, QEMU/OVMF, build parameters), verifies `SHA256SUMS`,
+  publishes atomically through a draft release, derives notes from the
+  matching `CHANGELOG.md` section, and writes a deterministic tar header.
+  Reproducibility limits are documented in
+  `docs/internal/reproducibility.md`; no bit-for-bit claim is made.
 
 ### Fixed
 

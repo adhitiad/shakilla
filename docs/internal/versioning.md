@@ -38,6 +38,32 @@ The pre-release tag narrows in this order: `alpha` (early/internal), `beta`
 - `.github/workflows/release.yml` triggers on `v*` tags and derives the release
   version label from the tag name.
 
+## Release artifacts
+
+The release workflow attaches these artifacts to the GitHub release for tag
+`vX.Y.Z[-PRERELEASE]`:
+
+| Artifact | Contents |
+| --- | --- |
+| `shakilla-vX.Y.Z[-PRERELEASE]/` | bundle directory |
+| `shakilla-vX.Y.Z[-PRERELEASE].tar.gz` | the bundle, tar metadata normalized (sorted, mtime 0, owner/group 0) |
+
+The bundle directory contains `shakilla-bios.img`, `shakilla-uefi.img`,
+`ntdll.dll`, `kernel32.dll`, `hello.exe`, `child.exe`, `initramfs.img`,
+`serial-bios.log`, `serial-uefi.log`, `MANIFEST.txt` (source commit, toolchain,
+targets, QEMU/OVMF versions and build parameters), `SHA256SUMS` and
+`THIRD-PARTY-NOTICES.md`. Both firmware images are boot-tested in release mode
+before the bundle is staged, and `SHA256SUMS` is verified before publishing.
+
+## Supported platforms
+
+- Guest: x86_64 PC with BIOS or UEFI (OVMF) firmware, run under
+  `qemu-system-x86_64`. No other architecture is supported.
+- Build host: Ubuntu Linux for the release workflow (`ubuntu-latest`); Windows
+  with WSL for development.
+- Release builds are not bit-for-bit reproducible; see
+  [reproducibility.md](reproducibility.md).
+
 ## Cargo crate versions
 
 - Every crate `version` field uses the same `MAJOR.MINOR.PATCH[-PRERELEASE]`

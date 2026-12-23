@@ -45,11 +45,16 @@ with VFAT Long File Name (LFN) support.
 
 ### xtask disk image
 
-`xtask/src/fat12.rs` writes `target/disk.img` (2880 sectors, 1.44 MiB floppy
-geometry, FAT12 with boot sector signature 0x55AA). The QEMU runner attaches
-it as a second raw drive (`-drive format=raw,file=disk.img,cache=writethrough`)
-so persistence tests can write, reboot QEMU with the same image, and verify
-read-back.
+`target/disk.img` is a persistent FAT12 floppy image (2880 sectors, 1.44 MiB).
+When it exists, the QEMU runner attaches it as a second raw drive
+(`-drive format=raw,file=disk.img,cache=writethrough`) so persistence tests can
+write to the block-backed volume, re-open it and verify the read-back.
+
+The image is not created by the build. On a fresh checkout the run continues
+without persistent storage (the kernel logs `no disk available` and keeps the
+writable in-memory filesystem), which is what CI does. Both the native and the
+WSL QEMU paths skip the drive when the file is missing; `xtask/src/qemu/` owns
+this behaviour.
 
 ## Writable in-memory filesystem (`fs/writable.rs`)
 

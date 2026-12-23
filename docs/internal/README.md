@@ -15,7 +15,8 @@ This directory contains engineering plans, audit evidence, active tasks, and pro
 - [Processing notes](processing/) — migration and implementation design notes.
 - [Debugging guide](debugging-guide.md) — QEMU debugging, GDB stub and binary inspection.
 - [Release checklist](release-checklist.md) — gates before opening or merging a release PR.
-- [Version naming](versioning.md) — the `vMAJOR.MINOR.PATCH[-PRERELEASE]` convention for tags, CHANGELOG and crate versions.
+- [Reproducibility](reproducibility.md) — deterministic vs non-deterministic build inputs and how release artifacts are identified.
+- [Version naming](versioning.md) — the `vMAJOR.MINOR.PATCH[-PRERELEASE]` convention for tags, CHANGELOG, artifacts and crate versions.
 - [Public architecture](../public/architecture-overview.md) — current architecture.
 - [Windows compatibility matrix](../public/api-reference.md) — tested and unsupported API surface.
 
