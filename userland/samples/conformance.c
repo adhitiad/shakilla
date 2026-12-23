@@ -167,6 +167,17 @@ static void check_virtual_memory(void) {
     r = VirtualAlloc(0, 0x12C00000ull, 0x3000, 0x04);
     e = GetLastError();
     expect_alloc_fail("valloc_too_large", r, e, ERR_INVALID_PARAMETER);
+    /* W^X: a writable+executable user mapping is rejected: 87. */
+    r = VirtualAlloc(0, 4096, 0x3000, 0x40);
+    e = GetLastError();
+    expect_alloc_fail("valloc_rwx_rejected", r, e, ERR_INVALID_PARAMETER);
+    /* Executable read-only memory stays available. */
+    LPVOID rx = VirtualAlloc(0, 4096, 0x3000, 0x20);
+    if (rx == 0) {
+        fail("valloc_execute_read");
+    } else if (!VirtualFree(rx, 0, 0x8000)) {
+        fail("vfree_execute_read");
+    }
     /* Success path: zeroed RW memory, last error cleared. */
     unsigned char *p = (unsigned char *)VirtualAlloc(0, 8192, 0x3000, 0x04);
     if (p == 0) {
@@ -196,8 +207,7 @@ static void check_virtual_memory(void) {
     /* TASK-05: an explicit base must be page-aligned: 87. */
     r = VirtualAlloc((LPVOID)0x1234, 4096, 0x3000, 0x04);
     e = GetLastError();
-    expect_alloc_fail("valloc_unaligned_base", r, e, ERR_INVALID_PARAMETER);
-    /* TASK-05: a size that overflows the cap is rejected before rounding. */
+    expect_alloc_fail("valloc_unaligned_base", r, e, ERR_INVALID_PARAMETER);    /* TASK-05: a size that overflows the cap is rejected before rounding. */
     r = VirtualAlloc(0, 0xFFFFFFFFFFFFFFFFull, 0x3000, 0x04);
     e = GetLastError();
     expect_alloc_fail("valloc_size_overflow", r, e, ERR_INVALID_PARAMETER);

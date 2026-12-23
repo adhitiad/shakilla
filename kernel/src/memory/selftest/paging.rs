@@ -183,8 +183,9 @@ pub fn isolation_and_permissions() -> Result<(), &'static str> {
 ///
 /// Precondition: `free_frames() == 0`, `pool` holds every free-able frame
 /// except the `space` root, and `space` has no user mappings.
-/// Postcondition: `space` is destroyed and its tables are free; `pool` lost
-/// four frames (three table frames and the root are now free in the bitmap).
+/// Postcondition: `space` is destroyed and its root is free; the leaf frame is
+/// back in `pool`. The unmap at the end reclaims the intermediate tables, so
+/// teardown only releases the root.
 pub fn rollback_under_pressure(
     space: &AddressSpace,
     pool: &mut Vec<u64>,
@@ -286,7 +287,9 @@ pub fn rollback_under_pressure(
     pool.push(leaf_pa);
     let free_before_destroy = frame::free_frames();
     teardown::destroy_space(space);
-    if frame::free_frames() != free_before_destroy + 4 {
+    // The unmap above already reclaimed the three intermediate tables, so
+    // teardown releases only the PML4 root.
+    if frame::free_frames() != free_before_destroy + 1 {
         return Err("rollback: teardown frame count mismatch");
     }
     Ok(())

@@ -7,7 +7,8 @@
 - Design notes: [Phase A](../processing/task-14-phase-a-vm-regions.md),
   [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md),
   [Phase C](../processing/task-14-phase-c-allocator-decision.md),
-  [Phase D](../processing/task-14-phase-d-accounting.md)
+  [Phase D](../processing/task-14-phase-d-accounting.md),
+  [Phase E + TLB contract](../processing/task-14-phase-e-tlb-contract.md)
 
 ## Objective
 
@@ -120,6 +121,25 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
   markers.
 
+### Phase E (2026-12-23) — W^X, page-table ownership and TLB contract
+
+- W^X for user mappings: `vm::protection_flags` rejects
+  `PAGE_EXECUTE_READWRITE` on allocate and protect; the loader already
+  enforced it. Documented deviation from Windows until an exception is
+  designed (TASK-25).
+- Ownership: `unmap_page` reclaims empty intermediate tables bottom-up
+  (demand-zero markers keep their table alive); the TASK-10 baseline gap is
+  closed.
+- Local invalidation centralized in `AddressSpace::invalidate` (invlpg only
+  when the space is current); no PCID, so CR3 loads flush the TLB.
+- Multi-core shootdown contract written in
+  [the Phase E note](../processing/task-14-phase-e-tlb-contract.md): the
+  single-owner mutation invariant keeps local invalidation sufficient, and
+  the IPI handshake required from TASK-13 is specified. SMP page-table
+  mutation remains disabled.
+- Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
+  markers.
+
 ## Checklist
 
 - [x] Document VMA, physical-frame, page-table and backing-store invariants.
@@ -131,8 +151,8 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [x] Choose and justify the physical allocator and kernel heap growth strategy.
 - [x] Add memory accounting and diagnostic snapshots per process and globally.
 - [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
-- [ ] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
-- [ ] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
+- [x] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
+- [x] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
 - [ ] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.
 - [ ] Run differential and property-based tests for address range, alignment and page-table operations.
 - [ ] Record latency, fragmentation, resident-memory and reclamation measurements.

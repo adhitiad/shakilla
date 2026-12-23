@@ -78,12 +78,7 @@ pub fn resolve_demand_zero(space: &AddressSpace, va: u64, write: bool, execute: 
         let protection = (entry & !ADDR_MASK) & !PAGE_DEMAND_ZERO;
         write_entry(table, index, (frame & ADDR_MASK) | protection | PAGE_PRESENT);
     }
-    // Only the address space loaded in CR3 can have its TLB entry invalidated
-    // here; resolving a page in another space (for example a child process
-    // being set up) is correct without it.
-    if space.root == crate::arch::read_cr3() & ADDR_MASK {
-        crate::arch::invlpg(va);
-    }
+    space.invalidate(va);
     true
 }
 

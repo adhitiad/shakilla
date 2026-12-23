@@ -70,8 +70,14 @@ address space; extending it later requires a cross-PML4 mapping protocol.
 - `protect_page` changes an owned leaf between permission combinations
   (including user RX, RO+NX, RW+NX and supervisor/no-access). `unmap_page`
   returns the leaf frame and clears the entry for any owned leaf, including a
-  supervisor `PAGE_NOACCESS` leaf in a private table; intermediate tables are
-  kept until address-space teardown.
+  supervisor `PAGE_NOACCESS` leaf in a private table; intermediate tables that
+  become completely empty are freed bottom-up (demand-zero markers count as
+  entries and keep their table alive).
+- Local invalidation: every present-to-absent, permission or present-mapping
+  write invalidates the leaf with `invlpg` when the changed space is the one
+  loaded in CR3 (`AddressSpace::invalidate`). No PCID is used, so a CR3 load
+  also flushes the whole TLB. Remote shootdown is not implemented; see the
+  [Phase E TLB contract](../processing/task-14-phase-e-tlb-contract.md).
 - Helpers: `map_page`, `map_new_page`, `protect_page`, `unmap_page`,
   `is_range_free`, `find_free_region`, byte/u16/u32/u64 read/write.
 - Kernel-side `write_bytes` writes through the direct map regardless of leaf
@@ -147,13 +153,15 @@ release clear markers; teardown skips them because they own no frame.
    real run of the requested length exists; boundary and fragmentation
    requests fail with a counted `None`.
 4. **Page-table lifetime:** intermediate tables belong to exactly one
-   `AddressSpace`; failed mappings release tables they created, and
-   `destroy_space` releases all private user leaves, tables and the root
-   bottom-up.
+   `AddressSpace`; failed mappings release tables they created, empty tables
+   are released when their last leaf is unmapped, and `destroy_space` releases
+   all private user leaves, tables and the root bottom-up.
 5. **Permissions and isolation:** user mappings stay below `USER_LIMIT` and
    carry the requested `PAGE_USER`/`PAGE_WRITABLE`/`PAGE_NX` bits; supervisor
    kernel entries shared from the kernel PML4 are never exposed to user mode,
-   modified or freed by a process. W^X is enforced by the PE loader.
+   modified or freed by a process. W^X holds for every user mapping: the PE
+   loader rejects RWX sections and the allocator rejects
+   `PAGE_EXECUTE_READWRITE`.
 6. **Teardown:** `destroy_space` clears every PML4 entry (including shared
    supervisor copies) before freeing children/root, and never touches shared
    kernel tables themselves.
@@ -170,6 +178,11 @@ release clear markers; teardown skips them because they own no frame.
    the access; it never masks a protection violation or a kernel fault.
 10. **Marker ownership:** markers own no frame. Unmap, decommit and release
     clear them, and teardown ignores them because they hold no frame.
+11. **TLB consistency:** before a frame is freed or an address reused, the
+    local TLB entry of every changed translation is invalidated when the
+    address space is current. Remote CPUs are only safe while the single-owner
+    mutation invariant holds; multi-core mutation stays disabled until
+    TASK-13 implements remote shootdown.
 
 ## Diagnostics and self-tests
 
@@ -241,12 +254,12 @@ that was never made current.
   committed private anonymous pages are demand-zero resolved before VEH;
   protection violations and guard hits still go to VEH only (no stack
   growth yet).
-- **Reclamation:** intermediate tables are freed only on rollback or teardown,
-  not when the last leaf is unmapped. Exited thread stacks/TEBs are released
-  only at process teardown; zombie process address spaces are released after
-  the next scheduler CR3 switch. No per-frame reference counts, 5-level paging
-  or cross-core TLB shootdown (SMP protocol is TASK-13); per-process VMA
-  accounting exists but pinned/reclaimable memory is not tracked.
+- **Reclamation:** empty intermediate tables are freed when their last leaf is
+  unmapped. Exited thread stacks/TEBs are released only at process teardown;
+  zombie process address spaces are released after the next scheduler CR3
+  switch. No per-frame reference counts, 5-level paging or cross-core TLB
+  shootdown (SMP protocol is TASK-13); per-process VMA accounting exists but
+  pinned/reclaimable memory is not tracked.
 - **Diagnostics:** global serial-only counters at boot, after self-test and at
   exit, plus per-process `[vm]` accounting (reserved/committed/resident/
   private/fixed) at boot, exit and reap; no user-queryable accounting and no

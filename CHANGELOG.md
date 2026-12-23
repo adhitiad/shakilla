@@ -61,6 +61,10 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     private/fixed per process, `[vm]` snapshots at boot, exit and reap, with
     pinned/reclaimable tracking explicitly deferred to the DMA-ownership and
     page-cache tasks.
+  - TASK-14 Phase E W^X, ownership and TLB contract: `PAGE_EXECUTE_READWRITE`
+    rejected for user mappings, empty intermediate page tables reclaimed on
+    unmap, centralized local `invlpg` policy, and a documented multi-core
+    shootdown contract for TASK-13 (SMP page-table mutation stays disabled).
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,

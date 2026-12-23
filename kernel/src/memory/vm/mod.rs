@@ -215,8 +215,16 @@ impl VmList {
 }
 
 /// Translate a Win32 `flProtect` value into page-table flags.
+///
+/// W^X: `PAGE_EXECUTE_READWRITE` is rejected for every user mapping. The PE
+/// loader already rejects RWX sections; this closes the same hole on the
+/// allocator/protect path. A documented exception for JIT-style memory does
+/// not exist yet (TASK-25 tracks compatibility surface).
 pub fn protection_flags(protect: u32) -> Option<u64> {
     let base = protect & 0xFF;
+    if base == PAGE_EXECUTE_READWRITE {
+        return None;
+    }
     let flags = match base {
         PAGE_NOACCESS => PAGE_NX,
         PAGE_READONLY => PAGE_USER | PAGE_NX,

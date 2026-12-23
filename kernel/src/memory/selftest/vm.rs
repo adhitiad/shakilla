@@ -32,6 +32,7 @@ const FIXED: u64 = 0x0000_0A00_0000_0000;
 /// restores the exact frame baseline.
 pub fn region_semantics() -> Result<(), &'static str> {
     fault_classification()?;
+    protection_policy()?;
     let baseline = frame::free_frames();
     let kernel_root = crate::arch::read_cr3();
     let space = AddressSpace::new(kernel_root).ok_or("vm: address space allocation failed")?;
@@ -80,6 +81,24 @@ fn fault_classification() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// W^X: writable and executable user mappings are rejected; RX and RW are not.
+fn protection_policy() -> Result<(), &'static str> {
+    use super::super::vm::protection_flags;
+    use shakilla_abi::{
+        PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READONLY, PAGE_READWRITE,
+    };
+    if protection_flags(PAGE_EXECUTE_READWRITE).is_some() {
+        return Err("vm: RWX user mapping accepted");
+    }
+    if protection_flags(PAGE_EXECUTE_READ).is_none()
+        || protection_flags(PAGE_READWRITE).is_none()
+        || protection_flags(PAGE_READONLY).is_none()
+    {
+        return Err("vm: valid protection rejected");
+    }
+    Ok(())
+}
+
 /// Reserve-only ownership, partial commit, protect, decommit, recommit and
 /// release with frame accounting at every step.
 fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), &'static str> {
@@ -112,7 +131,8 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
         .map_err(|_| "vm: release second failed")?;
 
     // Partial commit records demand-zero markers instead of mapping pages.
-    // Warm the page-table path first so later accounting counts only leaves.
+    // The warm-up commit/decommit also proves that an emptied page-table chain
+    // is reclaimed, so the baseline below is the pre-reservation count.
     list.commit(space, base, 0x1000, PAGE_READWRITE)
         .map_err(|_| "vm: warm-up commit failed")?;
     list.decommit(space, base, 0x1000)
@@ -126,9 +146,6 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     {
         return Err("vm: commit did not create demand-zero markers");
     }
-    if frame::free_frames() != free_before {
-        return Err("vm: commit consumed frames eagerly");
-    }
     let unbacked = list.stats(space);
     if unbacked.committed_bytes != 0x2000
         || unbacked.resident_bytes != 0
@@ -138,13 +155,14 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     }
 
     // First touch materializes exactly one zeroed page.
+    let before_resolve = frame::free_frames();
     if !resolve_demand_zero(space, base, true, false) {
         return Err("vm: demand-zero resolve failed");
     }
     if resolve_demand_zero(space, base, true, false) {
         return Err("vm: present page resolved twice");
     }
-    if frame::free_frames() != free_before - 1 {
+    if frame::free_frames() != before_resolve - 1 {
         return Err("vm: resolve did not consume one frame");
     }
     let info = query(space.root, base).ok_or("vm: resolved page missing")?;

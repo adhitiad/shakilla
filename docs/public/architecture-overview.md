@@ -107,6 +107,13 @@ sustained use above ~16 MiB.
 - A failed `map_page` frees every intermediate table it created and clears the
   parent entries; `map_new_page` also frees its leaf, so partial mappings
   leave no tables, translations or frames behind.
+- `unmap_page` reclaims intermediate tables bottom-up once they are empty
+  (demand-zero markers keep their table alive). Every present-to-absent,
+  permission or present-mapping change invalidates the local TLB entry when
+  the changed space is current; no PCID is used, so a CR3 load flushes the
+  TLB too. Remote shootdown is not implemented and multi-core page-table
+  mutation stays disabled until TASK-13 provides it (contract:
+  [Phase E TLB note](../internal/processing/task-14-phase-e-tlb-contract.md)).
 - `map_page`, `map_new_page`, `protect_page`, `unmap_page`,
   `is_range_free`, `find_free_region` and byte/u16/u32/u64 read/write helpers
   operate through the direct physical map. Kernel-side `write_bytes` patches
@@ -150,11 +157,10 @@ it (no page mapped); stack sizes stay bounded (main 1 MiB, threads up to
   VirtualAlloc/VirtualFree churn, small-stack thread create/wait/close cycles
   and child process create/wait/close cycles with live parent allocations. It
   prints `MEM_STRESS_OK`, also required by `xtask test`.
-- TASK-14 baseline limits (fixed 4 MiB bitmap metadata, fixed 32 MiB heap, no
-  demand paging/COW/swap/huge pages, fatal kernel page faults, no
-  intermediate-table reclamation on unmap, no per-process memory accounting)
-  are recorded in the memory subsystem note. TASK-14 Phase A added the VMA
-  model, `MEM_DECOMMIT` and stack guard regions (see above).
+- TASK-14 remaining limits (fixed 4 MiB bitmap metadata, fixed 32 MiB heap,
+  no copy-on-write/swap/huge pages, no page reclamation, no remote TLB
+  shootdown, no pinned-memory accounting) are recorded in the memory
+  subsystem note.
 
 ### Upper canonical memory layout
 
@@ -340,7 +346,7 @@ process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
 | `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Console handles (`0x100`–`0x102`) copy the user buffer in 4 KiB chunks to COM1 (max 16 MiB), then write `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Writable in-memory file handles append at the handle offset (`Information` = bytes written); initramfs handles return `STATUS_ACCESS_DENIED`; unknown handles return `STATUS_INVALID_HANDLE`. Event/APC/ByteOffset/Key ignored. |
 | `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs or writable in-memory file handle into the user buffer and fills `IO_STATUS_BLOCK`; a read at EOF succeeds with 0 bytes. `HANDLE_STDIN` reads COM2 (`0x2F8`) and blocks until the requested bytes arrive or a bounded timeout (~10 s on the PIT tick clock) elapses; on timeout it returns `STATUS_IO_ERROR` so the caller observes a failed read (`STDIN_FAIL`) rather than hanging. The automated QEMU test feeds bytes through the COM2 chardev socket. Event/APC/ByteOffset/Key ignored. |
 | `0x03` | `NtClose` | `(Handle)` | Closes kernel-created table handles (`0x200` and above); removing a slot advances its 16-bit generation so the closed handle value is permanently stale. The three standard handles are accepted and remain valid. Unknown/stale handles return `STATUS_INVALID_HANDLE`. Handle values with any bit 32..63 set are rejected as invalid aliases (TASK-06 review fix). Close-during-wait (deviation D10): closing a handle wakes every thread of the calling process blocked on a wait created from it with `STATUS_INVALID_HANDLE`. |
-| `0x04` | `NtAllocateVirtualMemory` | `(ProcessHandle, BaseAddress*, ZeroBits, RegionSize*, AllocationType, Protect)` | `CURRENT_PROCESS` only. Requires `ZeroBits <= 16`; `AllocationType` may be `MEM_RESERVE`, `MEM_COMMIT` or both (`0x3000`); other bits (`MEM_TOP_DOWN`, `MEM_RESET`, ...) return `STATUS_NOT_SUPPORTED` and an empty type returns `STATUS_INVALID_PARAMETER`. `MEM_COMMIT` without `MEM_RESERVE` requires an explicit base. `Protect` must be one of `PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`, `PAGE_EXECUTE_READ`, `PAGE_EXECUTE_READWRITE`. Size 1..=256 MiB rounded up to pages. Base 0 picks the first slot in `0x7000_0000..0x7F00_0000` (64 KiB granularity) free in the VMA list and the page tables; an explicit base must be page-aligned, free, and fit below the user limit. Reserve records the range without mapping; commit records demand-zero pages with the requested protection (a zeroed frame is materialized on first access). Writes back the aligned base and size. |
+| `0x04` | `NtAllocateVirtualMemory` | `(ProcessHandle, BaseAddress*, ZeroBits, RegionSize*, AllocationType, Protect)` | `CURRENT_PROCESS` only. Requires `ZeroBits <= 16`; `AllocationType` may be `MEM_RESERVE`, `MEM_COMMIT` or both (`0x3000`); other bits (`MEM_TOP_DOWN`, `MEM_RESET`, ...) return `STATUS_NOT_SUPPORTED` and an empty type returns `STATUS_INVALID_PARAMETER`. `MEM_COMMIT` without `MEM_RESERVE` requires an explicit base. `Protect` must be one of `PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`, `PAGE_EXECUTE_READ`, `PAGE_EXECUTE_READWRITE`; `PAGE_EXECUTE_READWRITE` is rejected because W^X holds for every user mapping. Size 1..=256 MiB rounded up to pages. Base 0 picks the first slot in `0x7000_0000..0x7F00_0000` (64 KiB granularity) free in the VMA list and the page tables; an explicit base must be page-aligned, free, and fit below the user limit. Reserve records the range without mapping; commit records demand-zero pages with the requested protection (a zeroed frame is materialized on first access). Writes back the aligned base and size. |
 | `0x05` | `NtFreeVirtualMemory` | `(ProcessHandle, BaseAddress*, RegionSize*, FreeType)` | `CURRENT_PROCESS` only. `MEM_RELEASE` (`0x8000`) requires `RegionSize == 0` and the base of an allocator-created reservation: unmaps committed pages, frees the frames and removes the whole reservation. `MEM_DECOMMIT` (`0x4000`) requires a non-zero size and releases the pages of the range while keeping the reservation. Other free types, unrecorded bases and fixed kernel regions return `STATUS_INVALID_PARAMETER`. |
 | `0x06` | `NtDelayExecution` | `(Alertable, DelayInterval*)` | Reads the signed 64-bit interval in 100 ns units. Negative = relative to now (rounded up to PIT ticks, at least one), positive = absolute tick count since boot, zero = return immediately. Blocks the calling thread with a deadline-only `WaitObject`, so another runnable thread or process runs while it sleeps; the scheduler halts around `HLT` until the nearest deadline only when no thread is runnable. `Alertable` is ignored (no APC delivery). |
 | `0x07` | `NtQueryPerformanceCounter` | `(Counter*, Frequency*)` | Either pointer may be null. Writes `TICKS * 100_000` as the counter and `10_000_000` (10 MHz virtual frequency) as the frequency. Resolution is limited by the 100 Hz PIT to 10 ms ticks. |

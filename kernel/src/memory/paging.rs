@@ -245,7 +245,18 @@ impl AddressSpace {
             }
             write_entry(table, index(va, 0), value);
         }
+        self.invalidate(va);
         Ok(())
+    }
+
+    /// Invalidate the local TLB entry for `va` when this address space is the
+    /// one loaded in CR3. Remote CPUs are not targeted: a process address
+    /// space is mutated only by its owning CPU or while it is not loaded
+    /// anywhere (see docs/internal/processing/task-14-phase-e-tlb-contract.md).
+    fn invalidate(&self, va: u64) {
+        if self.root == crate::arch::read_cr3() & ADDR_MASK {
+            crate::arch::invlpg(va);
+        }
     }
 
     /// Allocate a zeroed frame and map it at `va`.
@@ -326,14 +337,15 @@ impl AddressSpace {
             }
             write_entry(table, idx, (entry & ADDR_MASK) | leaf_flags | PAGE_PRESENT);
         }
-        crate::arch::invlpg(va);
+        self.invalidate(va);
         Ok(())
     }
 
     /// Unmap one owned 4 KiB leaf page and return the physical frame it
     /// referenced. Leaves without `PAGE_USER` (`PAGE_NOACCESS`) are still owned
     /// by the process and are unmapped; shared supervisor mappings return
-    /// `None` without touching any entry.
+    /// `None` without touching any entry. Intermediate tables that become
+    /// empty are released back to the frame allocator.
     pub fn unmap_page(&self, va: u64) -> Option<u64> {
         if va & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
             return None;
@@ -342,19 +354,62 @@ impl AddressSpace {
         let frame = unsafe {
             let (table, idx) = walk_user_leaf(self.root, va)?;
             let entry = read_entry(table, idx);
-            if entry & PAGE_PRESENT == 0 {
-                // An unresolved demand-zero marker is still owned: clear it
-                // so decommit/release really forget the range.
-                if entry & PAGE_DEMAND_ZERO != 0 {
-                    write_entry(table, idx, 0);
-                }
+            // An unresolved demand-zero marker is still owned: clear it so
+            // decommit/release really forget the range.
+            if entry & PAGE_PRESENT == 0 && entry & PAGE_DEMAND_ZERO == 0 {
                 return None;
             }
             write_entry(table, idx, 0);
-            entry & ADDR_MASK
+            if entry & PAGE_PRESENT == 0 {
+                None
+            } else {
+                Some(entry & ADDR_MASK)
+            }
         };
-        crate::arch::invlpg(va);
-        Some(frame)
+        self.invalidate(va);
+        // SAFETY: the leaf at `va` was just cleared and only private user
+        // tables reachable through user entries are reclaimed.
+        unsafe {
+            self.reclaim_empty_tables(va);
+        }
+        frame
+    }
+
+    /// Free intermediate tables left empty by clearing `va`'s leaf.
+    ///
+    /// Walks PML4 to PT through user-accessible entries only (a shared
+    /// supervisor table is never touched) and frees bottom-up while every
+    /// entry of a table is zero. Demand-zero markers count as entries, so a
+    /// table holding them is not reclaimed.
+    ///
+    /// # Safety
+    /// `va`'s leaf entry must have just been cleared in this address space and
+    /// the direct map must be active.
+    unsafe fn reclaim_empty_tables(&self, va: u64) {
+        let mut parents = [(0u64, 0usize); 3];
+        let mut tables = [0u64; 3];
+        let mut table = self.root & ADDR_MASK;
+        for level in (1..=3).rev() {
+            let idx = index(va, level);
+            let entry = read_entry(table, idx);
+            if entry & PAGE_PRESENT == 0 || entry & PAGE_USER == 0 || entry & PAGE_HUGE != 0 {
+                return;
+            }
+            parents[3 - level] = (table, idx);
+            tables[3 - level] = entry & ADDR_MASK;
+            table = entry & ADDR_MASK;
+        }
+        // tables = [PDPT, PD, PT]; parents = [PML4 entry, PDPT entry, PD entry].
+        for level in (0..3).rev() {
+            let child = tables[level];
+            let empty = (0..512).all(|idx| read_entry(child, idx) == 0);
+            if !empty {
+                break;
+            }
+            let (parent, parent_idx) = parents[level];
+            write_entry(parent, parent_idx, 0);
+            let _ = frame::free_frame(child);
+        }
     }
 
     /// Copy `data` into this address space at `va`, crossing page boundaries.
