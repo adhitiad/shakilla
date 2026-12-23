@@ -315,7 +315,20 @@ pub unsafe fn free_frame(pa: u64) -> Result<(), FreeError> {
 /// A zero count, a count larger than the free-frame total, or a fragmented
 /// bitmap with no run of `count` free frames returns `None`.
 pub fn reserve_contiguous(count: usize) -> Option<u64> {
-    if count == 0 || count > MAX_FRAMES {
+    reserve_contiguous_inner(count, MAX_FRAMES)
+}
+
+/// Reserve `count` physically contiguous frames whose first frame lies below
+/// `limit` bytes of physical address space (DMA buffers of address-limited
+/// devices). The whole run stays below the limit.
+pub fn reserve_contiguous_below(count: usize, limit: u64) -> Option<u64> {
+    let physical = (MAX_FRAMES as u64).saturating_mul(PAGE_SIZE);
+    let max_frame = (limit.min(physical) / PAGE_SIZE) as usize;
+    reserve_contiguous_inner(count, max_frame)
+}
+
+fn reserve_contiguous_inner(count: usize, max_frame: usize) -> Option<u64> {
+    if count == 0 || count > MAX_FRAMES || max_frame == 0 {
         BITMAP.lock().contiguous_failures += 1;
         return None;
     }
@@ -324,7 +337,7 @@ pub fn reserve_contiguous(count: usize) -> Option<u64> {
         bm.contiguous_failures += 1;
         return None;
     }
-    let limit = bm.scan_words * 64;
+    let limit = (bm.scan_words * 64).min(max_frame);
     let mut run_start = 0usize;
     let mut run_len = 0usize;
     for frame in 0..limit {

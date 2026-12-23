@@ -83,6 +83,68 @@ pub(crate) fn run_native_capture(
             ]);
         }
     }
+    // Scratch virtio-blk-pci disk for the virtio driver test.
+    if let Some(virtio) = &plan.virtio_disk {
+        if virtio.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "if=none,id=vblk,format=raw,file={},cache=writethrough",
+                    virtio.display()
+                ),
+                "-device",
+                "virtio-blk-pci,drive=vblk",
+            ]);
+        }
+    }
+    // Scratch SATA disk on an AHCI controller for the AHCI driver test.
+    if let Some(ahci) = &plan.ahci_disk {
+        if ahci.is_file() {
+            cmd.args([
+                "-device",
+                "ich9-ahci,id=ahci",
+                "-drive",
+                &format!(
+                    "if=none,id=sata0,format=raw,file={},cache=writethrough",
+                    ahci.display()
+                ),
+                "-device",
+                "ide-hd,bus=ahci.0,drive=sata0",
+            ]);
+        }
+    }
+    // Scratch NVMe namespace for the NVMe driver test.
+    if let Some(nvme) = &plan.nvme_disk {
+        if nvme.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "if=none,id=nvme0,format=raw,file={},cache=writethrough",
+                    nvme.display()
+                ),
+                "-device",
+                "nvme,drive=nvme0,serial=shakilla",
+            ]);
+        }
+    }
+    // Opt-in physical USB device for passthrough enumeration tests.
+    if let Some(specification) = &plan.usb_host {
+        cmd.args([
+            "-device",
+            &format!("usb-host,bus=uhci.0,{specification}"),
+        ]);
+    }
+    // AC'97 audio controller feeding a WAV backend so played samples are
+    // captured as evidence.
+    let audio_path = build::workspace_root().join("target").join("audio.wav");
+    cmd.args([
+        "-device",
+        "AC97,audiodev=snd0",
+        "-audiodev",
+        &format!("wav,id=snd0,path={}", audio_path.display()),
+    ]);
+    // QEMU teaching device: the one emulated PCI function that signals MSI.
+    cmd.args(["-device", "edu"]);
     cmd.args(&plan.extra_args);
     let err_file = std::fs::File::create(&err_path)
         .with_context(|| format!("failed to create {}", err_path.display()))?;
@@ -137,6 +199,54 @@ pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
             ]);
         }
     }
+    if let Some(virtio) = &plan.virtio_disk {
+        if virtio.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "if=none,id=vblk,format=raw,file={},cache=writethrough",
+                    virtio.display()
+                ),
+                "-device",
+                "virtio-blk-pci,drive=vblk",
+            ]);
+        }
+    }
+    if let Some(ahci) = &plan.ahci_disk {
+        if ahci.is_file() {
+            cmd.args([
+                "-device",
+                "ich9-ahci,id=ahci",
+                "-drive",
+                &format!(
+                    "if=none,id=sata0,format=raw,file={},cache=writethrough",
+                    ahci.display()
+                ),
+                "-device",
+                "ide-hd,bus=ahci.0,drive=sata0",
+            ]);
+        }
+    }
+    if let Some(nvme) = &plan.nvme_disk {
+        if nvme.is_file() {
+            cmd.args([
+                "-drive",
+                &format!(
+                    "if=none,id=nvme0,format=raw,file={},cache=writethrough",
+                    nvme.display()
+                ),
+                "-device",
+                "nvme,drive=nvme0,serial=shakilla",
+            ]);
+        }
+    }
+    let audio_path = build::workspace_root().join("target").join("audio.wav");
+    cmd.args([
+        "-device",
+        "AC97,audiodev=snd0",
+        "-audiodev",
+        &format!("wav,id=snd0,path={}", audio_path.display()),
+    ]);
     cmd.args(&plan.extra_args);
     let status = cmd.status().context("failed to spawn QEMU")?;
     if !status.success() {

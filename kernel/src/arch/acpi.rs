@@ -15,6 +15,7 @@
 //! declared in its header, and a malformed table yields `None` so the caller
 //! can fall back to single-CPU operation instead of panicking.
 
+use super::aml::{self, SleepStates};
 use super::MAX_CPUS;
 use crate::memory::frame::phys_to_virt;
 
@@ -245,9 +246,111 @@ fn parse_madt(madt: u64) -> Option<Topology> {
 /// when no valid MADT exists, in which case the caller must stay on the
 /// single-CPU PIC fallback.
 pub fn discover(rsdp_hint: Option<u64>) -> Option<Topology> {
-    let rsdp = rsdp_hint.and_then(valid_rsdp).or_else(scan_legacy_rsdp)?;
+    let rsdp = find_rsdp(rsdp_hint)?;
     let madt = find_table(rsdp, *b"APIC")?;
     parse_madt(madt)
+}
+
+// --- FADT / power management ---------------------------------------------------
+
+/// Subset of the ACPI Generic Address Structure used by power registers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GenericAddress {
+    /// Address space: 0 = memory, 1 = I/O, 2 = PCI configuration.
+    pub space: u8,
+    /// Register access size: 1 = byte, 2 = word, 3 = dword (0 = undefined).
+    pub access_size: u8,
+    /// Physical address or I/O port of the register.
+    pub address: u64,
+}
+
+/// Power-management facts from the FADT.
+#[derive(Clone, Copy)]
+pub struct PowerTables {
+    /// PM1a control register (sleep type + sleep enable live here).
+    pub pm1a_cnt: u16,
+    /// PM1b control register, or 0 when the platform has none.
+    pub pm1b_cnt: u16,
+    /// Reset register advertised by the FADT, when the RESET_REG flag is set.
+    pub reset_reg: Option<GenericAddress>,
+    /// Value written to the reset register.
+    pub reset_value: u8,
+    /// SCI interrupt line.
+    pub sci_irq: u16,
+    /// SLP_TYP values from the DSDT `\_S1_`..`\_S5_` packages (index 0..4).
+    pub sleep: SleepStates,
+}
+
+/// Locate the RSDP: the firmware hint first, then the legacy BIOS areas.
+fn find_rsdp(rsdp_hint: Option<u64>) -> Option<u64> {
+    rsdp_hint.and_then(valid_rsdp).or_else(scan_legacy_rsdp)
+}
+
+/// Discover FADT power-management fields (sleep control blocks and reset
+/// register). Sleep-state *types* (`\_S1_`..`\_S5_`) come from the DSDT AML and
+/// are not evaluated yet.
+pub fn discover_power(rsdp_hint: Option<u64>) -> Option<PowerTables> {
+    let rsdp = find_rsdp(rsdp_hint)?;
+    let fadt = find_table(rsdp, *b"FACP")?;
+    let mut tables = parse_fadt(fadt)?;
+    tables.sleep = match dsdt_range(rsdp) {
+        Some((base, length)) => aml::scan_sleep_states(base, length),
+        None => [None; 5],
+    };
+    Some(tables)
+}
+
+/// Payload range of the DSDT referenced by the FADT (header excluded).
+fn dsdt_range(rsdp: u64) -> Option<(u64, usize)> {
+    let fadt = find_table(rsdp, *b"FACP")?;
+    let length = read_u32(fadt + 4) as u64;
+    // Prefer the 64-bit X_DSDT field when the FADT is long enough.
+    let mut dsdt = read_u32(fadt + 40) as u64;
+    if length >= 148 {
+        let extended = read_u64(fadt + 140);
+        if extended != 0 {
+            dsdt = extended;
+        }
+    }
+    if dsdt == 0 || signature(dsdt) != *b"DSDT" {
+        return None;
+    }
+    let table_len = read_u32(dsdt + 4) as usize;
+    if table_len < 36 {
+        return None;
+    }
+    Some((dsdt + 36, table_len - 36))
+}
+
+fn parse_fadt(fadt: u64) -> Option<PowerTables> {
+    // The legacy PM1 block fields end at FLAGS (offset 112..116). RESET_REG
+    // (116..129) only exists in FADT revisions long enough to contain it.
+    let length = read_u32(fadt + 4) as u64;
+    if length < 116 {
+        return None;
+    }
+    let flags = read_u32(fadt + 112);
+    let pm1a_cnt = read_u32(fadt + 64) as u16;
+    if pm1a_cnt == 0 {
+        return None;
+    }
+    let reset_reg = if length >= 129 && flags & (1 << 10) != 0 {
+        Some(GenericAddress {
+            space: read_u8(fadt + 116),
+            access_size: read_u8(fadt + 119),
+            address: read_u64(fadt + 120),
+        })
+    } else {
+        None
+    };
+    Some(PowerTables {
+        pm1a_cnt,
+        pm1b_cnt: read_u32(fadt + 68) as u16,
+        reset_reg,
+        reset_value: if length >= 129 { read_u8(fadt + 128) } else { 0 },
+        sci_irq: read_u16(fadt + 46),
+        sleep: [None; 5],
+    })
 }
 
 /// This CPU's local APIC ID from CPUID.1:EBX[31:24].

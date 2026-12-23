@@ -1,14 +1,17 @@
 //! Low-level x86_64 helpers: port I/O, MSRs, control registers.
 
 pub mod acpi;
+pub mod aml;
 pub mod apic;
 pub mod fpu;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;
+pub mod msi;
 pub mod pci;
 pub mod smp;
 pub mod syscall;
+pub mod vector;
 
 use core::arch::asm;
 

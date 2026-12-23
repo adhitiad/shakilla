@@ -44,6 +44,11 @@ pub static TICKS: AtomicU64 = AtomicU64::new(0);
 /// Last keyboard scancode read from port 0x60.
 pub static LAST_SCANCODE: AtomicU64 = AtomicU64::new(0);
 
+/// Legacy IRQs that arrived with no handler claiming them.
+static UNHANDLED_IRQS: AtomicU64 = AtomicU64::new(0);
+
+pub use super::vector::{allocate_vector, free_vector, idle_once};
+
 /// Interrupt stack frame layout, from lowest to highest address.
 /// The stub pushes vector and error code before jumping to the common handler;
 /// the common handler then pushes the 15 general-purpose registers.
@@ -139,6 +144,22 @@ ISR_NOERR 44
 ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
+ISR_NOERR 80
+ISR_NOERR 81
+ISR_NOERR 82
+ISR_NOERR 83
+ISR_NOERR 84
+ISR_NOERR 85
+ISR_NOERR 86
+ISR_NOERR 87
+ISR_NOERR 88
+ISR_NOERR 89
+ISR_NOERR 90
+ISR_NOERR 91
+ISR_NOERR 92
+ISR_NOERR 93
+ISR_NOERR 94
+ISR_NOERR 95
 ISR_NOERR 64
 ISR_NOERR 255
 
@@ -216,6 +237,10 @@ declare_stubs!(
     40 => isr_40, 41 => isr_41, 42 => isr_42, 43 => isr_43,
     44 => isr_44, 45 => isr_45, 46 => isr_46, 47 => isr_47,
     64 => isr_64, 255 => isr_255,
+    80 => isr_80, 81 => isr_81, 82 => isr_82, 83 => isr_83,
+    84 => isr_84, 85 => isr_85, 86 => isr_86, 87 => isr_87,
+    88 => isr_88, 89 => isr_89, 90 => isr_90, 91 => isr_91,
+    92 => isr_92, 93 => isr_93, 94 => isr_94, 95 => isr_95,
 );
 
 fn exception_name(vector: u64) -> &'static str {
@@ -285,6 +310,37 @@ fn eoi(irq: u64) {
     }
 }
 
+/// Unmask one 8259 PIC line (0..16), unmasking the cascade when needed.
+pub fn pic_unmask(irq: u8) {
+    if irq >= 16 {
+        return;
+    }
+    // SAFETY: fixed PIC I/O ports; read-modify-write of the mask register.
+    unsafe {
+        if irq < 8 {
+            outb(0x21, inb(0x21) & !(1 << irq));
+        } else {
+            outb(0xA1, inb(0xA1) & !(1 << (irq - 8)));
+            outb(0x21, inb(0x21) & !(1 << 2));
+        }
+    }
+}
+
+/// Mask one 8259 PIC line again.
+pub fn pic_mask(irq: u8) {
+    if irq >= 16 {
+        return;
+    }
+    // SAFETY: as `pic_unmask`.
+    unsafe {
+        if irq < 8 {
+            outb(0x21, inb(0x21) | (1 << irq));
+        } else {
+            outb(0xA1, inb(0xA1) | (1 << (irq - 8)));
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
     let vector = frame.vector;
@@ -300,6 +356,11 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
     }
     if vector == 255 {
         // Local APIC spurious interrupt: no EOI, nothing to acknowledge.
+        return;
+    }
+
+    if super::vector::is_dynamic(vector as u8) {
+        super::vector::dispatch_dynamic(vector as u8);
         return;
     }
 
@@ -320,12 +381,27 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
                 return;
             }
             1 => {
-                // Read the scancode so the controller can raise the next IRQ.
-                let scancode = unsafe { inb(0x60) };
-                LAST_SCANCODE.store(scancode as u64, Ordering::Relaxed);
-                crate::input::irq1(scancode);
+                // The registered PS/2 driver reads port 0x60 and translates
+                // the scancode; dispatching keeps IRQ ownership in the driver
+                // framework instead of the arch stub.
+                crate::drivers::framework::irq::dispatch(1);
             }
-            _ => {}
+            other => {
+                // Any other line is delivered to the drivers registered on it
+                // (for example the AHCI legacy INTx line). A line that nobody
+                // claims is still EOIed below (the PIC must be released), but
+                // it is masked so an unclaimed level source cannot storm.
+                let handled = crate::drivers::framework::irq::dispatch(other as u8);
+                if handled == 0 {
+                    let count = UNHANDLED_IRQS.fetch_add(1, Ordering::Relaxed) + 1;
+                    pic_mask(other as u8);
+                    crate::kprintln!(
+                        "[irq] unhandled interrupt on line {} ({} total), masked",
+                        other,
+                        count
+                    );
+                }
+            }
         }
         eoi(irq);
         return;
