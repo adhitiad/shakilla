@@ -165,6 +165,11 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 - Agent rules, skills and the Five Coder Review / PR merge gate workflow.
 - Public/internal documentation split with ADR, subsystem, debugging and
   release-checklist notes.
+- TASK-12 status and evidence dashboard: `docs/internal/status.md` is now the
+  subsystem-level status source (vocabulary, evidence links, last verified
+  commit, review cadence), synchronized from the README, architecture
+  overview, API matrix and roadmap. The application workload register records
+  a filled evidence record for the in-repo `hello.exe` fixture.
 
 ### Changed
 

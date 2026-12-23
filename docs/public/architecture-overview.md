@@ -17,6 +17,10 @@ the current status.
 | 3. NT/Win32 compatibility | `crates/wincompat/ntdll`, `crates/wincompat/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x1C`, console/files/thread/memory/TLS/event/VEH/process APIs, generation-tagged handle tables and process/thread lifecycle (TASK-06). `kernelbase`, APCs, object reference counting and most Win32 surface are missing. |
 | 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind and full PEB coverage are missing; TLS-callback invocation is verified end-to-end (TASK-04 fixture image, `TLS_CALLBACK_OK` marker). |
 
+Per-subsystem status with its evidence, last verified commit and review cadence
+is tracked in [docs/internal/status.md](../internal/status.md); the layer
+statuses above must agree with it.
+
 ## Boot flow
 
 1. `bootloader` 0.11.17 builds a BIOS or UEFI disk image containing the kernel

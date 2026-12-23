@@ -32,6 +32,9 @@ Evidence rules:
   [Application Compatibility Workload Register](../internal/application-compatibility-workloads.md),
   not by this matrix. Mapping a PE image is not execution; execution is not
   conformance.
+- Subsystem-level status (boot, memory, scheduler, syscall, PE, filesystem,
+  input, USB, userland, release) with its evidence and review cadence lives in
+  [status.md](../internal/status.md); this matrix remains the per-API contract.
 - The previous vocabulary (`Working` / `Implemented (untested)`) maps to
   `Tested` / `Implemented` here. `Working` was retired because it did not
   distinguish "code exists" from "test proves it".

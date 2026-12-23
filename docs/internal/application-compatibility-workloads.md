@@ -30,7 +30,7 @@ A stage is not inferred from the next lower stage. In particular, **Loaded is no
 
 | Program / source | Type | Current stage | Decision and next step |
 | --- | --- | --- | --- |
-| `Apps/hello.exe` in this repository | Controlled Shakilla smoke-test + conformance PE (built by xtask from `userland/samples/hello.c`, `conformance.c`, `conformance_fs.c`) | Baseline fixture — executed and conformance-tested for the in-repo API scope; fresh CI verification required for a pushed commit | TASK-03 (2026-12-21) ran the BIOS and UEFI workflows on branch `task-03-windows-compatibility-contract`: all 20 required markers including `CONFORM_ALL_OK` (117 named conformance checks after the PR review iteration) and `WAIT_MULTI_OK`, QEMU exit code 33 on both firmwares; verified artifact SHA-256, build commands and logs recorded in the [TASK-03 task file](in-progress/TASK-03-windows-compatibility-contract.md) evidence section. Confirm the CI workflows for the pushed commit and retain serial logs, exit code, and commit SHA before reporting a current pass. |
+| `Apps/hello.exe` in this repository | Controlled Shakilla smoke-test + conformance PE (built by xtask from `userland/samples/hello.c`, `conformance.c`, `conformance_fs.c`) | Baseline fixture — executed and conformance-tested for the in-repo API scope | Verified at `b7d226d` (main, 2026-12-23) by CI run [51271255337](https://github.com/adhitiad/shakilla/actions/runs/51271255337) on BIOS and UEFI: all required markers including `CONFORM_ALL_OK` and `USER_EXIT_OK`, QEMU exit code 33. The `v0.0.1-alpha` release bundle holds the published binary identities. Evidence record below. |
 | [HuhDept/WinRust](https://github.com/HuhDept/WinRust) (v0.8.8) | Windows shell replacement: taskbar, file manager, search, task manager, disk cleanup | Candidate — default-app candidate (role: shell) | Default-app candidate for TASK-22. The repo moved from `The-Rustceeans/WinRust`; do not use the full shell or installer as an early test. Identify one small, independently runnable binary, inspect imports and required OS facilities, then decide whether to promote it to Candidate. |
 | [Storytold / Craft Anything](https://github.com/storytold/craft-anything) | Rust desktop application and CLI | Reference / unassessed candidate — also covered by the ArtCraft suite row below | Inspect the Windows-target binary and dependencies before selecting a workload. Desktop execution is blocked until the necessary windowing, graphics, input, and related APIs exist; do not assume the CLI is independent of host services. |
 | [Storytold / craft-libs](https://github.com/storytold/craft-libs) | Shared Rust library workspace | Reference only | Use selected testing patterns for parser hardening; it is not a standalone application workload. |
@@ -40,6 +40,23 @@ A stage is not inferred from the next lower stage. In particular, **Loaded is no
 | [RSCode](https://github.com/rokartur/rscode) (v1.151.0.4; VS Code 1.151.0 port, GPUI) | Windows GUI code editor (Rust) | Candidate — default-app candidate (role: editor) | Default-app candidate for TASK-22. Upstream Windows support is manually gated (CI paused); static inspection of the PE subsystem and the VS Code runtime dependencies is required before any execution attempt; execution is blocked until windowing/input and file-I/O facilities exist. |
 
 No third-party row above is marked Loaded, Executed, or Conformance-tested. This is intentional until guest-side evidence exists.
+
+### Evidence record: `Apps/hello.exe` (in-repo fixture)
+
+| Required field | Recorded value |
+| --- | --- |
+| Upstream project / revision | In-repo fixture: no upstream project. Source commit `b7d226d` (main, 2026-12-23). |
+| Executable identity | `Apps/hello.exe` in the initramfs, built by `xtask` from `userland/samples/hello.c` + `conformance*.c` against `kernel32`; x86_64 PE32+, console subsystem. Published bundle: 42,129 bytes, SHA-256 `08712683ab703338c30532072defaa3c369600d2ff98e9b8ccd0fce5ba764d0a` (in the `v0.0.1-alpha` `SHA256SUMS`). PE `TimeDateStamp` makes every build's hash unique — see [reproducibility.md](reproducibility.md). |
+| Target architecture | x86_64, PE32+ |
+| Firmware / environment | QEMU 10.2.1 under BIOS and UEFI (OVMF 2025.11); rustc 1.103.0-nightly (2026-12-22), Ubuntu 26.04 host — read from the `v0.0.1-alpha` `MANIFEST.txt` |
+| Imports / required facilities | The `kernel32.dll` exports declared in `userland/samples/conformance.h` (console, file, memory, thread, wait, event, TLS, process, QPC); reaches the kernel through `ntdll.dll` stubs. No third-party DLLs. |
+| Shakilla commit and commands | `b7d226d`; `cargo run -p xtask -- build`, then `cargo run -p xtask -- test [--firmware uefi] [--release]` |
+| Scenario | Boot to ring 3, run the smoke test and the conformance suite, inject one stdin byte through COM2, exit through `ExitProcess(0)`. |
+| Expected result / exit status | All 30 required markers, no failure markers, QEMU isa-debug-exit code 33. |
+| Negative cases | The conformance suite asserts API rejection paths (`CONFORM_FAIL <name>` on failure). `xtask test` rejects every failure marker. The nonzero process-exit channel (`USER_EXIT_FAILURE`) is not exercised by passing runs. |
+| Guest evidence | CI run [51271255337](https://github.com/adhitiad/shakilla/actions/runs/51271255337) at `b7d226d`; release run [51267504611](https://github.com/adhitiad/shakilla/actions/runs/51267504611) at `v0.0.1-alpha` with `serial-bios.log` and `serial-uefi.log` in the bundle. |
+| Repeatability | Runs on every CI boot test and every release; the marker contract is enforced by `xtask`, not by inspection. |
+| Classification | Executed and Conformance-tested for the in-repo documented scope; not a third-party compatibility claim. |
 
 ## Required record for every execution attempt
 

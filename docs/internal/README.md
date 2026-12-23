@@ -14,6 +14,7 @@ This directory contains engineering plans, audit evidence, active tasks, and pro
 - [Application compatibility workload register](application-compatibility-workloads.md) — external programs, test stages, blockers, and execution evidence.
 - [Processing notes](processing/) — migration and implementation design notes.
 - [Debugging guide](debugging-guide.md) — QEMU debugging, GDB stub and binary inspection.
+- [Status and evidence](status.md) — subsystem status with its evidence, last verified commit and review cadence.
 - [Release checklist](release-checklist.md) — gates before opening or merging a release PR.
 - [Reproducibility](reproducibility.md) — deterministic vs non-deterministic build inputs and how release artifacts are identified.
 - [Version naming](versioning.md) — the `vMAJOR.MINOR.PATCH[-PRERELEASE]` convention for tags, CHANGELOG, artifacts and crate versions.
