@@ -6,9 +6,16 @@ For any kernel, ABI or userland change:
 
 1. `cargo run -p xtask -- lint` passes (500-line rule, hygiene, and the
    no-`unwrap`/`expect` guard for kernel and compatibility code).
-2. `cargo run -p xtask -- test` passes: the image boots in QEMU, reaches the success
+2. `cargo check -p shakilla-kernel --target x86_64-unknown-none` passes with **0 warnings** and **0 errors**.
+3. `cargo run -p xtask -- test` passes: the image boots in QEMU, reaches the success
    marker on the serial console and exits with QEMU isa-debug-exit code 33.
-3. Report the real observed serial output or exit code in the final answer.
+4. Report the real observed serial output or exit code in the final answer.
+
+**⚠️ HARUS 0 WARNING DAN 0 ERROR**
+
+- Warning count harus **nol** sebelum claim selesai
+- Error count harus **nol** sebelum claim selesai
+- Tidak boleh mengorbankan warning untuk "performance" atau "security" - warning harus diperbaiki dengan teknik yang tepat (hapus kode yang tidak terpakai, tambahkan underscore prefix untuk variabel yang disengaja, atau gunakan attribute yang tepat seperti `#[allow(dead_code)]` hanya untuk kode yang memang belum dipakai tapi dijadwalkan untuk Task masa depan)
 
 Never say "it boots", "it runs" or "it works" based only on compilation.
 
