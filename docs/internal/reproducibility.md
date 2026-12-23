@@ -16,8 +16,9 @@ A build is identified by its bundle, never by "I rebuilt it and it matched":
   commands and a copy of `rust-toolchain.toml`.
 - `SHA256SUMS` lists the SHA-256 of every shipped file. The release workflow
   verifies it (`sha256sum -c`) before publishing.
-- The release is published only after `xtask lint`, Clippy with
-  `-D warnings`, and BIOS and UEFI boot tests of the release images pass.
+- The release is published only after `xtask lint`, Clippy, and BIOS and UEFI
+  boot tests of the release images pass. The workflow builds once and boots the
+  built files with `--no-build`, so the staged artifacts are the tested ones.
 
 ## Deterministic inputs
 

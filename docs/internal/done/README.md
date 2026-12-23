@@ -94,7 +94,7 @@ evidence and the date it passed the PR merge gate.
   [`in-progress/TASK-10-memory-management-invariants.md`](../in-progress/TASK-10-memory-management-invariants.md).
 - **TASK-11 — Release and build reproducibility** (2026-12-23, PR #14 merged
   into `main`, merge commit `482620c`). The release workflow now gates on lint,
-  Clippy and release-mode BIOS + UEFI boot tests of the shipped images, records
+  Clippy and release-mode BIOS + UEFI boot tests, records
   `MANIFEST.txt` provenance, verifies `SHA256SUMS`, publishes atomically
   through a draft release, and derives notes from the exact `CHANGELOG.md`
   section. `xtask test` gained `--release`, and the WSL QEMU path tolerates a
