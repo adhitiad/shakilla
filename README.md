@@ -25,6 +25,9 @@ to distinguish candidates from programs that have been loaded, executed, or
 conformance-tested. Compatibility claims must stay within the exact binary,
 API surface, scenario, firmware, and test environment that passed.
 
+Subsystem-level status, its evidence and the last verified commit are kept in
+[docs/internal/status.md](docs/internal/status.md).
+
 ## Current status
 
 Milestone 0 documents the baseline boot-to-user-mode execution path under QEMU.
