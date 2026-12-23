@@ -6,9 +6,11 @@
 - Depends on: TASK-05
 
 ## Objective
+
 Define a safe filesystem abstraction and persistent writable storage path without confusing initramfs reads with general Windows filesystem support.
 
 ## Scope
+
 - Separate immutable initramfs from writable/persistent storage.
 - Define VFS node, file handle, directory, path, seek, and error contracts.
 - Define path normalization, case behavior, drive mapping, and traversal protection.
@@ -16,6 +18,7 @@ Define a safe filesystem abstraction and persistent writable storage path withou
 - Keep registry, pipes, memory mapping, and full NTFS support explicitly out of scope unless separately designed.
 
 ## Checklist
+
 - [ ] Write storage/VFS design decision with trade-offs.
 - [ ] Define path normalization and access policy.
 - [ ] Add tests for traversal, separators, case, invalid UTF-16/ANSI paths, and long paths.
@@ -27,7 +30,9 @@ Define a safe filesystem abstraction and persistent writable storage path withou
 - [ ] Run lint and BIOS/UEFI tests.
 
 ## Acceptance criteria
+
 The filesystem contract is explicit, path traversal is blocked, and any claimed write support persists across reboot tests.
 
 ## Out of scope
+
 Claiming NTFS compatibility or implementing the Windows registry in this task.

@@ -59,3 +59,12 @@ evidence and the date it passed the PR merge gate.
   [`audit/2026-12-21-task02-documentation-verification.md`](../audit/2026-12-21-task02-documentation-verification.md).
   The task file was archived here from `in-progress/`; links in the audit
   records and the in-progress index were updated to the new location.
+- **TASK-04 — PE Loader Hardening** (2026-12-22, PR #8 merged into `main`,
+  merge commit `d8ceeb4`; post-merge fix `1b7d1e0`). Implemented comprehensive
+  PE32/PE32+ parser validation and kernel loader hardening: threat model with
+  invariants, deterministic malformed-header fixtures, overflow/overlap/directory
+  tests, W^X enforcement (parse-time rejection + page-level gate), TLS callback
+  end-to-end verification with `tls_fixture.exe`, 22 parser tests, lint OK (121
+  files), QEMU BIOS + UEFI exit code 33 with `TLS_CALLBACK_OK` marker. Evidence:
+  `docs/internal/done/TASK-04-pe-loader-hardening.md`; log files at
+  `E:\opencode\tmp\task04/`.

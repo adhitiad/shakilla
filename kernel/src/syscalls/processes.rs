@@ -284,6 +284,8 @@ pub fn create_process(
             veh_stack_ptr: 0,
             veh_pointers_va: 0,
             writable_fs: WritableFs::new(),
+            volume: None,
+            volume_files: Vec::new(),
             registry: Registry::new(),
         },
     });

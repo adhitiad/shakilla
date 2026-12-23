@@ -24,7 +24,7 @@ pub(crate) fn distro() -> String {
 }
 
 /// Translate `E:\code\shakilla\...` into `/mnt/e/code/shakilla/...` for WSL.
-fn to_wsl_path(path: &Path) -> Result<String> {
+pub(crate) fn to_wsl_path(path: &Path) -> Result<String> {
     let text = path.to_string_lossy().replace('\\', "/");
     let bytes = text.as_bytes();
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
@@ -112,6 +112,11 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
     reset_artifacts();
     let distro = distro();
     let image = to_wsl_path(&plan.image)?;
+    let disk = plan
+        .disk
+        .as_ref()
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
     let extra = plan
         .extra_args
         .iter()
@@ -123,14 +128,21 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
     } else {
         String::new()
     };
+    let disk_prepare = match &disk {
+        Some(d) => format!("cp {} /tmp/shakilla-disk.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let disk_drive = match &disk {
+        Some(_) => {
+            " -drive format=raw,file=/tmp/shakilla-disk.img,cache=writethrough".to_string()
+        }
+        None => String::new(),
+    };
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
     let stdin_chardev = stdin::chardev_arg();
     let send_keys = format!(
         r#"python3 - <<'PY'
 import os, socket, time, sys
-# Wait until the guest is blocked in the stdin read before injecting the key.
-# The wait must cover slow TCG boots under WSL (observed up to ~25 s), but stay
-# below the QEMU timeout that starts after this script returns.
 for _ in range(1200):
     try:
         if b"STDIN_READY" in open("/tmp/shakilla-serial.log", "rb").read():
@@ -151,9 +163,6 @@ for _ in range(100):
 else:
     sys.exit(1)
 sock.sendall(b"h\n")
-# Wait briefly for the guest to consume the key. Some QEMU chardev setups
-# only hand buffered data over when the socket closes, so the wait is bounded
-# and the socket is always closed well before the QEMU test timeout.
 for _ in range(100):
     try:
         if b"STDIN_OK" in open("/tmp/shakilla-serial.log", "rb").read():
@@ -166,9 +175,11 @@ sock.close()
 PY
 "#
     );
+    let host_disk_wsl = disk.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
     let script = format!(
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n\
+         {disk_prepare}\
          {prepare}\
          rm -f /tmp/shakilla-serial.log\n\
          setsid {WSL_QEMU} -machine pc -m 256M -smp 1 -display none \\\n\
@@ -176,12 +187,11 @@ PY
          -chardev {stdin_chardev} \\\n\
          -device piix3-usb-uhci,id=uhci \\\n\
          -device usb-kbd,bus=uhci.0 \\\n\
-         -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args} {extra} \\\n\
+         -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive} {extra} \\\n\
          </dev/null >/tmp/shakilla-qemu.err 2>&1 &\n\
          qemu_pid=$!\n\
          sleep 2\n\
          {send_keys}\
-         # Wait for QEMU to exit (up to {timeout_secs}s)\n\
          deadline=$(( $(date +%s) + {timeout_secs} ))\n\
          rc=-1\n\
          while [ $(date +%s) -lt $deadline ]; do\n\
@@ -192,17 +202,21 @@ PY
              fi\n\
              sleep 0.1\n\
          done\n\
-         # Never leave a stale QEMU behind: it would keep the chardev port\n\
-         # bound and break every following run.\n\
          if kill -0 $qemu_pid 2>/dev/null; then\n\
              kill $qemu_pid 2>/dev/null\n\
              wait $qemu_pid 2>/dev/null\n\
-         fi\n\
-         cat /tmp/shakilla-serial.log 2>/dev/null\n\
-         if [ -s /tmp/shakilla-qemu.err ]; then cat /tmp/shakilla-qemu.err >&2; fi\n\
-         echo\n\
-         echo '{EXIT_MARKER}'$rc\n",
-        shell_quote(&image)
+          fi\n\
+          cat /tmp/shakilla-serial.log 2>/dev/null\n\
+          if [ -s /tmp/shakilla-qemu.err ]; then cat /tmp/shakilla-qemu.err >&2; fi\n\
+          # Tunggu agar QEMU benar-benar melepaskan file disk dan WSL\n\
+          # men-flush page cache ke disk sebelum menyalin kembali ke host.\n\
+          sleep 2\n\
+          sync; sync\n\
+          cp /tmp/shakilla-disk.img {} 2>/dev/null\n\
+          echo\n\
+          echo '{EXIT_MARKER}'$rc\n",
+        shell_quote(&image),
+        host_disk_wsl
     );
     let script_wsl = write_wsl_script("run-qemu-test.sh", &script)?;
     let output = wsl_script(&distro, &script_wsl)
@@ -210,8 +224,6 @@ PY
         .context("failed to launch QEMU through WSL (is WSL + Ubuntu installed?)")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // Keep the same host-side artifacts as the native path so failure
-    // diagnosis works identically on both execution paths.
     let target_dir = build::workspace_root().join("target");
     let _ = std::fs::write(target_dir.join("qemu-stderr.log"), stderr.as_bytes());
     if !output.status.success() {
@@ -227,16 +239,26 @@ PY
     Ok((log, code))
 }
 
-/// Boot the image interactively through WSL with the serial console attached.
-/// The COM2 chardev is attached so the guest sees the same hardware as in
-/// tests, but no stdin byte is injected automatically.
 pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
     let distro = distro();
     let image_wsl = to_wsl_path(&plan.image)?;
+    let disk_wsl = plan
+        .disk
+        .as_ref()
+        .map(|d| to_wsl_path(d))
+        .transpose()?;
     let prepare = if plan.firmware {
         format!("{}\n", uefi_copy_snippet())
     } else {
         String::new()
+    };
+    let disk_prepare = match &disk_wsl {
+        Some(d) => format!("cp {} /tmp/shakilla-disk.img || exit 1\n", shell_quote(d)),
+        None => String::new(),
+    };
+    let disk_drive = match &disk_wsl {
+        Some(_) => " -drive format=raw,file=/tmp/shakilla-disk.img,cache=writethrough".to_string(),
+        None => String::new(),
     };
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
     let extra = plan
@@ -246,13 +268,19 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     let stdin_chardev = stdin::chardev_arg();
+    let host_disk_wsl = disk_wsl.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
     let script = format!(
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || exit 1\n\
+         {disk_prepare}\
          {prepare}\
          exec {WSL_QEMU} -m 256M -smp 1 -serial stdio \
-         -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args} {extra}\n",
-        shell_quote(&image_wsl)
+         -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive} {extra}\n\
+         sleep 2\n\
+         sync; sync\n\
+         cp /tmp/shakilla-disk.img {} 2>/dev/null\n",
+        shell_quote(&image_wsl),
+        host_disk_wsl
     );
     let script_wsl = write_wsl_script("run-qemu.sh", &script)?;
     let status = wsl_script(&distro, &script_wsl)

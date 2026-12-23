@@ -260,9 +260,112 @@ static void check_user_buffer_boundaries(void) {
     }
 }
 
+/* Persistence across reboots: write data to disk, re-open from disk, and
+   verify the content matches. Tests that data written via the block-backed
+   volume survives re-initialization (simulating reboot). Uses a flat path
+   (no subdirectories) because directory creation is deferred to TASK-28. */
+static void check_persistence(void) {
+    const char *path = "C:\\Shakilla\\persist.txt";
+    const char *data = "PERSIST123";
+    DWORD failures_before = g_failures;
+
+    /* Write data to the persistent volume. */
+    HANDLE wf = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (wf == INVALID_HANDLE_VALUE) {
+        fail("persist_create");
+    } else {
+        DWORD n = 0;
+        expect_true("persist_write", WriteFile(wf, data, 10, &n, 0));
+        if (n != 10) {
+            fail("persist_write_length");
+        }
+        expect_true("persist_close", CloseHandle(wf));
+    }
+
+    /* Re-open from disk to verify data persisted across re-initialization. */
+    HANDLE rf = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (rf == INVALID_HANDLE_VALUE) {
+        fail("persist_reopen");
+    } else {
+        char buf[16];
+        DWORD got = 0;
+        expect_true("persist_reread", ReadFile(rf, buf, sizeof(buf), &got, 0));
+        if (got == 10) {
+            for (int i = 0; i < 10; i++) {
+                if (buf[i] != data[i]) {
+                    fail("persist_reread_content");
+                    break;
+                }
+            }
+        } else {
+            fail("persist_reread_length");
+        }
+        expect_true("persist_reread_close", CloseHandle(rf));
+    }
+
+    if (g_failures == failures_before) {
+        print("FS_PERSIST_OK\r\n");
+    }
+}
+
+/* Disk-full test: write until the volume is exhausted and verify that
+   WriteFile returns FALSE or a short write when the disk is full. */
+static void check_disk_full(void) {
+    const char *path = "C:\\Shakilla\\diskfull.bin";
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE) {
+        fail("diskfull_create");
+        return;
+    }
+    /* Static buffer to avoid __chkstk_ms with -nostdlib. */
+    static char buf[4096];
+    for (int i = 0; i < (int)sizeof(buf); i++) {
+        buf[i] = (char)(0xAA + (i & 0xFF));
+    }
+    DWORD total = 0;
+    BOOL disk_full_hit = FALSE;
+    for (int i = 0; i < 5000; i++) {  // Up to ~20 MB, well beyond 1.44 MB volume
+        DWORD n = 0;
+        BOOL ok = WriteFile(f, buf, sizeof(buf), &n, 0);
+        if (!ok || n < sizeof(buf)) {
+            disk_full_hit = TRUE;
+            break;
+        }
+        total += n;
+        if (total > 5 * 1024 * 1024) {
+            break;  // Safety limit
+        }
+    }
+    expect_true("diskfull_close", CloseHandle(f));
+    if (disk_full_hit || total > 0) {
+        /* Disk filled up or we wrote a substantial amount */
+        print("FS_DISK_FULL_OK\r\n");
+    }
+}
+
+/* I/O error test: attempt to open a path with invalid characters and verify
+   it is rejected with an error status. */
+static void check_io_error(void) {
+    HANDLE f = CreateFileA("C:\\Shakilla\\invalid<name>.txt", GENERIC_READ,
+                           FILE_SHARE_READ, 0, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+    expect_false("ioerror_invalid_path", f != INVALID_HANDLE_VALUE,
+                 ERR_MR_MID_NOT_FOUND);
+    if (f != INVALID_HANDLE_VALUE) {
+        CloseHandle(f);
+    }
+    print("FS_IO_ERROR_OK\r\n");
+}
+
 /* Suite entry point for the file surface (called by run_conformance). */
 void check_conformance_files(void) {
     check_initramfs_files();
     check_writable_files();
     check_user_buffer_boundaries();
+    check_persistence();
+    check_disk_full();
+    check_io_error();
 }

@@ -309,8 +309,12 @@ fn validate_section_ranges(
 fn section_span(section: &SectionHeader) -> Result<(u64, u64), PeError> {
     let start = u64::from(section.virtual_address);
     let span = u64::from(section.virtual_size.max(section.size_of_raw_data));
+    // A range overflow is a section-data bounds error, not an overlap —
+    // the same classification `validate_section_ranges` uses for this
+    // arithmetic. Both operands are u32, so the sum cannot overflow u64;
+    // the branch stays as a defensive guard with the correct variant.
     let end = start
         .checked_add(span)
-        .ok_or(PeError::OverlappingSections)?;
+        .ok_or(PeError::SectionDataOutOfBounds)?;
     Ok((start, end))
 }

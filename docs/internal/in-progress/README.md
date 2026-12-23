@@ -9,7 +9,7 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-01](TASK-01-ci-boot-test-recovery.md) | P0 | Done — PR #1 merged | Restore BIOS/UEFI CI boot tests |
 | [TASK-02](../done/TASK-02-internal-documentation-integrity.md) | P1 | Done — PR #2 merged | Repair internal docs and roadmap |
 | [TASK-03](TASK-03-windows-compatibility-contract.md) | P1 | Implemented and verified; awaiting PR review and merge | Windows compatibility contract and conformance |
-| [TASK-04](TASK-04-pe-loader-hardening.md) | P1 | Not started | PE loader validation and hardening |
+| [TASK-04](../done/TASK-04-pe-loader-hardening.md) | P1 | Done — PR #8 merged | PE loader validation and hardening |
 | [TASK-05](TASK-05-syscall-boundary-and-user-memory-audit.md) | P1 | Implemented and verified; awaiting PR review and merge | Syscall and user-memory safety |
 | [TASK-06](TASK-06-process-thread-and-handle-lifecycle.md) | P1 | Implemented and verified; awaiting PR review and merge | Process/thread/handle lifecycle |
 | [TASK-07](TASK-07-filesystem-and-storage-foundation.md) | P2 | Not started | VFS and writable storage design |

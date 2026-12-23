@@ -88,6 +88,8 @@ pub const STATUS_OBJECT_NAME_NOT_FOUND: i32 = 0xC000_0034u32 as i32;
 pub const STATUS_OBJECT_NAME_COLLISION: i32 = 0xC000_0035u32 as i32;
 pub const STATUS_END_OF_FILE: i32 = 0xC000_0011u32 as i32;
 pub const STATUS_UNSUCCESSFUL: i32 = 0xC000_0001u32 as i32;
+pub const STATUS_DISK_FULL: i32 = 0xC000_007Eu32 as i32;
+pub const STATUS_IO_ERROR: i32 = 0xC000_001Bu32 as i32;
 
 // ---------------------------------------------------------------------------
 // Exception disposition values (returned by exception handlers)

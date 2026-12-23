@@ -361,10 +361,15 @@ static void check_close_during_wait(void) {
         return;
     }
     /* The cooperative scheduler runs the worker as soon as the parent yields;
-       the worker's first syscall is the blocking wait. */
-    SwitchToThread();
+       the worker's first syscall is the blocking wait. Add a small yield loop
+       to ensure the worker has reached the wait call before we close. */
+    int attempts = 0;
+    while (!g_close_started && attempts < 100) {
+        SwitchToThread();
+        attempts++;
+    }
     if (!g_close_started) {
-        fail("lifecycle_close_worker_not_started");
+        fail("lifecycle_close_worker_not_started after yield loop");
     }
     expect_true("lifecycle_close_close_handle", CloseHandle(event));
     if (WaitForSingleObject(worker, INFINITE) != WAIT_OBJECT_0) {

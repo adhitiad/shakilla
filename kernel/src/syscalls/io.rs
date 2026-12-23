@@ -2,6 +2,7 @@
 
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
+use crate::drivers::block::BlockError;
 use shakilla_abi::*;
 
 const MAX_WRITE: u64 = 16 * 1024 * 1024;
@@ -75,6 +76,30 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                             }
                             ht::FileBacking::Initramfs(_) => {
                                 return Outcome::Status(STATUS_ACCESS_DENIED);
+                            }
+                            ht::FileBacking::Volume(index) => {
+                                let Some(volume) = state.volume.as_mut() else {
+                                    return Outcome::Status(STATUS_INVALID_HANDLE);
+                                };
+                                match volume.write(
+                                    &mut state.volume_files[*index],
+                                    f.offset,
+                                    &chunk[..count],
+                                ) {
+                                    Ok(written) => {
+                                        f.offset += written as u64;
+                                        total_written += written as u64;
+                                    }
+                                    Err(BlockError::NotReady) => {
+                                        return Outcome::Status(STATUS_DISK_FULL);
+                                    }
+                                    Err(BlockError::DeviceError)
+                                    | Err(BlockError::Timeout)
+                                    | Err(BlockError::OutOfRange)
+                                    | Err(BlockError::DataError) => {
+                                        return Outcome::Status(STATUS_IO_ERROR);
+                                    }
+                                }
                             }
                         },
                         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
@@ -198,6 +223,30 @@ pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     file_offset,
                     &mut buffer,
                 );
+                file.offset += count as u64;
+                count
+            }
+            ht::FileBacking::Volume(index) => {
+                let Some(volume) = state.volume.as_mut() else {
+                    return Outcome::Status(STATUS_INVALID_HANDLE);
+                };
+                let file_offset = file.offset;
+                let count = match volume.read(
+                    &mut state.volume_files[*index],
+                    file_offset,
+                    &mut buffer,
+                ) {
+                    Ok(c) => c,
+                    Err(BlockError::NotReady) => {
+                        return Outcome::Status(STATUS_DISK_FULL);
+                    }
+                    Err(BlockError::DeviceError)
+                    | Err(BlockError::Timeout)
+                    | Err(BlockError::OutOfRange)
+                    | Err(BlockError::DataError) => {
+                        return Outcome::Status(STATUS_IO_ERROR);
+                    }
+                };
                 file.offset += count as u64;
                 count
             }
