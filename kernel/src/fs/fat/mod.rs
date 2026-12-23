@@ -15,7 +15,7 @@ pub mod lfn;
 pub mod table;
 
 pub use bpb::{cluster_to_sector, FatGeometry, parse_bpb, FAT_EOC};
-pub use dir::{DirEntry, DirEntryLocation, find_dir_slot, find_entry, find_entry_location, read_directory};
+pub use dir::{DirEntry, find_dir_slot, find_entry_location};
 pub use file::read_file;
 pub use lfn::{lfn_checksum, needs_lfn, to_83, write_dir_entry_83, write_lfn_entry};
 pub use table::{find_free_cluster, read_fat_entry, write_fat_entry};

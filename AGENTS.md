@@ -27,8 +27,14 @@ editing code:
 4. **Real Windows compatibility.** `ntdll.dll` is the syscall layer; higher DLLs call
    `ntdll` like on Windows. Never fake compatibility or claim something runs when it
    has not been booted and verified in QEMU.
-5. **Verify before claiming done.** `cargo run -p xtask -- test` must pass for kernel
-   or userland changes; show the real serial output and the QEMU exit status.
+5. **Zero warnings, zero errors.** `cargo check -p shakilla-kernel --target x86_64-unknown-none`
+   must pass with **0 warnings** and **0 errors**. `cargo run -p xtask -- test` must pass
+   for kernel or userland changes; show the real serial output and the QEMU exit status.
+   Warning and error counts must be zero before claiming completion; never sacrifice
+   performance or security to remove a warning. Fix warnings properly (delete unused code,
+   add an underscore prefix to intentionally unused variables, or use an item-level
+   `#[allow(dead_code)]` only for code that is genuinely unused but scheduled for a future
+   task). Do not use module-wide blanket attributes such as `#![allow(unused)]`.
 6. **Temp files on E:.** Put all temporary files under `E:\opencode\tmp`
    (`/mnt/e/opencode/tmp` in WSL), never under `C:` or system `/tmp`. See
    [`.agents/rules/07-temp-directory.md`](.agents/rules/07-temp-directory.md).

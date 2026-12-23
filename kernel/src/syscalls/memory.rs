@@ -39,7 +39,7 @@ pub(crate) fn unmap_and_free(space: &crate::memory::paging::AddressSpace, base: 
             // the failing syscall's own allocation path and is now
             // unreachable from any virtual address.
             unsafe {
-                frame::free_frame(pa);
+                let _ = frame::free_frame(pa);
             }
         }
         offset += PAGE_SIZE;

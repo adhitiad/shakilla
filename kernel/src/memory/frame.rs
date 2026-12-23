@@ -1,8 +1,19 @@
 //! Physical frame allocator (4 KiB pages) backed by a bitmap.
 //!
-//! The bitmap is sized for 64 GiB of physical memory (2 MiB of BSS), which is
-//! far beyond the current QEMU target but keeps the allocator simple: no
-//! dynamic metadata, no dependency on the heap.
+//! The bitmap is sized for 64 GiB of physical memory (4 MiB of BSS across the
+//! allocation and usable bitmaps), which is far beyond the current QEMU target
+//! but keeps the allocator simple: no dynamic metadata, no dependency on the
+//! heap.
+//!
+//! Invariants:
+//! - `bits` has a set bit for every frame that is not free (reserved or
+//!   allocated); `usable` has a set bit only for frames released from a
+//!   bootloader `Usable` region above the low-memory reservation.
+//! - A frame can be freed only if it is usable and currently allocated;
+//!   reserved, unaligned, out-of-range and double frees are rejected and
+//!   counted.
+//! - `alloc_frame` returns a zeroed frame and is the only path that clears
+//!   stale contents before handing a frame to a new owner.
 
 use bootloader_api::info::{MemoryRegion, MemoryRegionKind};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -18,27 +29,90 @@ const WORDS: usize = MAX_FRAMES / 64;
 
 static PHYS_OFFSET: AtomicU64 = AtomicU64::new(0);
 
+/// Reason a `free_frame` request was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreeError {
+    /// Physical address is not 4 KiB aligned.
+    Unaligned,
+    /// Physical address is outside the 64 GiB bitmap window.
+    OutOfRange,
+    /// Frame is below 1 MiB or was never released as usable by the boot map.
+    Reserved,
+    /// Frame is usable but already free (double free or invalid ownership).
+    DoubleFree,
+}
+
+/// Allocator counters and capacity snapshot used for diagnostics and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameStats {
+    /// Frames released as usable by `init`.
+    pub total_frames: usize,
+    /// Frames currently free.
+    pub free_frames: usize,
+    /// Frames currently owned by the heap or by allocations.
+    pub used_frames: usize,
+    /// Highest `used_frames` observed since `init`.
+    pub peak_used_frames: usize,
+    /// Successful single-frame allocations.
+    pub alloc_count: u64,
+    /// Failed single-frame allocations (exhaustion).
+    pub alloc_failures: u64,
+    /// Successful `free_frame` calls.
+    pub free_count: u64,
+    /// Rejected `free_frame` calls on already-free frames.
+    pub double_free_rejections: u64,
+    /// Rejected `free_frame` calls for unaligned, reserved or out-of-range frames.
+    pub invalid_free_rejections: u64,
+    /// Successful `reserve_contiguous` calls.
+    pub contiguous_reservations: u64,
+    /// Failed `reserve_contiguous` calls.
+    pub contiguous_failures: u64,
+}
+
 struct Bitmap {
-    /// Set bit = frame is in use. Initialized to all-ones (reserved).
+    /// Set bit = frame is not free (reserved or allocated).
     bits: [u64; WORDS],
+    /// Set bit = frame came from a usable bootloader region.
+    usable: [u64; WORDS],
     /// Next word index to start scanning from (round-robin).
     next_word: usize,
+    /// Number of words covering the highest usable frame.
+    scan_words: usize,
+    total: usize,
     free: usize,
+    peak_used: usize,
+    alloc_count: u64,
+    alloc_failures: u64,
+    free_count: u64,
+    double_free: u64,
+    invalid_free: u64,
+    contiguous_reservations: u64,
+    contiguous_failures: u64,
 }
 
 impl Bitmap {
-    /// Create a new bitmap with all bits set (all frames reserved).
+    /// Create a new bitmap with all frames reserved.
     ///
-    /// This constructs a 2 MiB `[u64; WORDS]` array. That is intentional: the
-    /// bitmap is a fixed-size metadata structure used for the lifetime of the
-    /// kernel, and it is only built once during static initialization, so the
-    /// transient stack usage is bounded and safe.
+    /// This constructs two 2 MiB `[u64; WORDS]` arrays. That is intentional:
+    /// the bitmap is fixed-size metadata used for the lifetime of the kernel,
+    /// and it is only built once during static initialization.
     #[allow(clippy::large_unopt_stack_frames)]
     const fn new() -> Self {
         Self {
             bits: [u64::MAX; WORDS],
+            usable: [0u64; WORDS],
             next_word: 0,
+            scan_words: 0,
+            total: 0,
             free: 0,
+            peak_used: 0,
+            alloc_count: 0,
+            alloc_failures: 0,
+            free_count: 0,
+            double_free: 0,
+            invalid_free: 0,
+            contiguous_reservations: 0,
+            contiguous_failures: 0,
         }
     }
 }
@@ -74,11 +148,23 @@ const fn align_down(value: u64, align: u64) -> u64 {
 /// Release all usable memory regions reported by the bootloader into the bitmap.
 pub fn init(regions: &[MemoryRegion]) {
     let mut bm = BITMAP.lock();
-    // Reset in place: constructing `Bitmap::new()` as a temporary would place a
-    // 2 MiB array on the kernel stack.
+    // Reset in place: constructing `Bitmap::new()` as a temporary would place
+    // the 4 MiB arrays on the kernel stack.
     bm.bits.fill(u64::MAX);
+    bm.usable.fill(0);
     bm.next_word = 0;
+    bm.scan_words = 0;
+    bm.total = 0;
     bm.free = 0;
+    bm.peak_used = 0;
+    bm.alloc_count = 0;
+    bm.alloc_failures = 0;
+    bm.free_count = 0;
+    bm.double_free = 0;
+    bm.invalid_free = 0;
+    bm.contiguous_reservations = 0;
+    bm.contiguous_failures = 0;
+    let mut highest = 0usize;
     for region in regions {
         if region.kind != MemoryRegionKind::Usable {
             continue;
@@ -87,15 +173,22 @@ pub fn init(regions: &[MemoryRegion]) {
         let end = align_down(region.end, PAGE_SIZE);
         let first = (start / PAGE_SIZE) as usize;
         let last = ((end / PAGE_SIZE) as usize).min(MAX_FRAMES);
+        if first >= last {
+            continue;
+        }
+        highest = highest.max(last);
         for frame in first..last {
             let mask = 1u64 << (frame % 64);
-            let word = &mut bm.bits[frame / 64];
-            if *word & mask != 0 {
-                *word &= !mask;
-                bm.free += 1;
+            let word = frame / 64;
+            if bm.usable[word] & mask == 0 {
+                bm.usable[word] |= mask;
+                bm.total += 1;
             }
+            bm.bits[word] &= !mask;
         }
     }
+    bm.free = bm.total;
+    bm.scan_words = (highest + 63) / 64;
 }
 
 fn mark_used(bm: &mut Bitmap, frame: usize) {
@@ -103,28 +196,42 @@ fn mark_used(bm: &mut Bitmap, frame: usize) {
     if bm.bits[frame / 64] & mask == 0 {
         bm.bits[frame / 64] |= mask;
         bm.free -= 1;
+        let used = bm.total - bm.free;
+        if used > bm.peak_used {
+            bm.peak_used = used;
+        }
     }
+}
+
+/// Find the first free frame in the round-robin scan window.
+fn find_free(bm: &mut Bitmap) -> Option<usize> {
+    let words = bm.scan_words;
+    if words == 0 {
+        return None;
+    }
+    let start = bm.next_word % words;
+    for offset in 0..words {
+        let word_index = (start + offset) % words;
+        let free_mask = bm.usable[word_index] & !bm.bits[word_index];
+        if free_mask != 0 {
+            let bit = free_mask.trailing_zeros() as usize;
+            bm.next_word = (word_index + 1) % words;
+            return Some(word_index * 64 + bit);
+        }
+    }
+    None
 }
 
 /// Allocate one zeroed 4 KiB frame. Returns its physical address.
 pub fn alloc_frame() -> Option<u64> {
     let mut bm = BITMAP.lock();
-    let start = bm.next_word % WORDS;
-    let mut found = None;
-    for offset in 0..WORDS {
-        let word_index = (start + offset) % WORDS;
-        let word = bm.bits[word_index];
-        if word != u64::MAX {
-            let bit = word.trailing_ones() as usize;
-            let frame = word_index * 64 + bit;
-            bm.next_word = (word_index + 1) % WORDS;
-            mark_used(&mut bm, frame);
-            found = Some(frame);
-            break;
-        }
-    }
+    let Some(frame) = find_free(&mut bm) else {
+        bm.alloc_failures += 1;
+        return None;
+    };
+    mark_used(&mut bm, frame);
+    bm.alloc_count += 1;
     drop(bm);
-    let frame = found?;
     let pa = frame as u64 * PAGE_SIZE;
     // SAFETY: The frame is allocated and the direct physical map is active.
     unsafe {
@@ -135,28 +242,60 @@ pub fn alloc_frame() -> Option<u64> {
 
 /// Return a frame to the allocator.
 ///
+/// Returns `Err` without changing allocator state when the address is
+/// unaligned, outside the bitmap, reserved, or already free. Rejections are
+/// counted in [`stats`].
+///
 /// # Safety
 /// The caller must ensure the frame is no longer mapped or referenced anywhere.
-pub unsafe fn free_frame(pa: u64) {
+pub unsafe fn free_frame(pa: u64) -> Result<(), FreeError> {
+    if pa & (PAGE_SIZE - 1) != 0 {
+        BITMAP.lock().invalid_free += 1;
+        return Err(FreeError::Unaligned);
+    }
     let frame = (pa / PAGE_SIZE) as usize;
-    if frame >= MAX_FRAMES || frame as u64 * PAGE_SIZE < LOW_MEMORY_RESERVED {
-        return;
+    if frame >= MAX_FRAMES {
+        BITMAP.lock().invalid_free += 1;
+        return Err(FreeError::OutOfRange);
     }
     let mut bm = BITMAP.lock();
+    let word = frame / 64;
     let mask = 1u64 << (frame % 64);
-    if bm.bits[frame / 64] & mask != 0 {
-        bm.bits[frame / 64] &= !mask;
-        bm.free += 1;
+    if bm.usable[word] & mask == 0 {
+        bm.invalid_free += 1;
+        return Err(FreeError::Reserved);
     }
+    if bm.bits[word] & mask == 0 {
+        bm.double_free += 1;
+        return Err(FreeError::DoubleFree);
+    }
+    bm.bits[word] &= !mask;
+    bm.free += 1;
+    bm.free_count += 1;
+    Ok(())
 }
 
 /// Reserve `count` physically contiguous frames (used for the kernel heap).
+///
+/// A zero count, a count larger than the free-frame total, or a fragmented
+/// bitmap with no run of `count` free frames returns `None`.
 pub fn reserve_contiguous(count: usize) -> Option<u64> {
+    if count == 0 || count > MAX_FRAMES {
+        BITMAP.lock().contiguous_failures += 1;
+        return None;
+    }
     let mut bm = BITMAP.lock();
+    if count > bm.free {
+        bm.contiguous_failures += 1;
+        return None;
+    }
+    let limit = bm.scan_words * 64;
     let mut run_start = 0usize;
     let mut run_len = 0usize;
-    for frame in 0..MAX_FRAMES {
-        let free = bm.bits[frame / 64] & (1u64 << (frame % 64)) == 0;
+    for frame in 0..limit {
+        let word = frame / 64;
+        let mask = 1u64 << (frame % 64);
+        let free = bm.usable[word] & mask != 0 && bm.bits[word] & mask == 0;
         if free {
             if run_len == 0 {
                 run_start = frame;
@@ -166,12 +305,14 @@ pub fn reserve_contiguous(count: usize) -> Option<u64> {
                 for f in run_start..run_start + count {
                     mark_used(&mut bm, f);
                 }
+                bm.contiguous_reservations += 1;
                 return Some(run_start as u64 * PAGE_SIZE);
             }
         } else {
             run_len = 0;
         }
     }
+    bm.contiguous_failures += 1;
     None
 }
 
@@ -180,9 +321,20 @@ pub fn free_frames() -> usize {
     BITMAP.lock().free
 }
 
-/// Highest usable physical address (exclusive) as reported at init time.
-/// Exported for potential external use; not called within the kernel crate.
-#[allow(dead_code)]
-pub fn total_frames() -> usize {
-    MAX_FRAMES
+/// Copy the allocator counters and capacity snapshot.
+pub fn stats() -> FrameStats {
+    let bm = BITMAP.lock();
+    FrameStats {
+        total_frames: bm.total,
+        free_frames: bm.free,
+        used_frames: bm.total - bm.free,
+        peak_used_frames: bm.peak_used,
+        alloc_count: bm.alloc_count,
+        alloc_failures: bm.alloc_failures,
+        free_count: bm.free_count,
+        double_free_rejections: bm.double_free,
+        invalid_free_rejections: bm.invalid_free,
+        contiguous_reservations: bm.contiguous_reservations,
+        contiguous_failures: bm.contiguous_failures,
+    }
 }

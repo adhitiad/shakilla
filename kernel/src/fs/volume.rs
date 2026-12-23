@@ -8,7 +8,7 @@
 
 use crate::drivers::block::{AtaPio, BlockDevice, BlockError, SECTOR_SIZE};
 use crate::fs::fat::{
-    cluster_to_sector, find_dir_slot, find_entry_location, read_directory,
+    cluster_to_sector, find_dir_slot, find_entry_location,
     read_fat_entry, read_file, needs_lfn, to_83, write_dir_entry_83, write_fat_entry,
     write_lfn_entry, FAT_EOC, lfn_checksum, FatGeometry,
 };
@@ -131,7 +131,7 @@ impl Volume<AtaPio> {
             file.first_cluster = cluster;
         }
 
-        let mut skip_clusters = offset / (sector_bytes as u64);
+        let skip_clusters = offset / (sector_bytes as u64);
         let mut cur_cluster = cluster;
         for _ in 0..skip_clusters {
             if cur_cluster < 2 {
@@ -216,7 +216,8 @@ impl Volume<AtaPio> {
         Ok(written)
     }
 
-    /// Ukuran berkas.
+    /// File size in bytes.
+    #[allow(dead_code)] // Retained for file-size queries in TASK-28.
     pub fn size(&self, file: &OpenFile) -> u64 {
         file.size as u64
     }
@@ -253,7 +254,7 @@ impl Volume<AtaPio> {
         };
 
         let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty()).collect();
-        let (parent_cluster, base_name) = if parts.len() > 1 {
+        let (parent_cluster, _) = if parts.len() > 1 {
             let parent_path = parts[..parts.len() - 1].join("/");
             let parent_loc = find_entry_location(&mut self.device, &self.geometry, &parent_path)?;
             match parent_loc {

@@ -86,8 +86,6 @@ pub struct ExceptionPointers {
 
 /// User-mode address of the exception-return trampoline page.
 pub const EXCEPTION_TRAMPOLINE_ADDR: usize = 0xFFF0_0000;
-/// Size of the trampoline page.
-pub const EXCEPTION_TRAMPOLINE_SIZE: usize = 0x1000;
 
 // ---------------------------------------------------------------------------
 // VEH registration syscalls

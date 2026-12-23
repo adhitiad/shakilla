@@ -3,6 +3,8 @@
 //! Parses USB device, configuration, interface, and endpoint descriptors
 //! from raw bytes received from USB devices during enumeration.
 
+#![allow(dead_code)] // Constants for TASK-15 driver framework
+
 use crate::usb::hid::{HidDevice, HID_DEVICES};
 use crate::usb::uhci_interrupt::uhci_interrupt_init;
 
@@ -90,8 +92,19 @@ pub struct EndpointDescriptor {
 
 /// Parse a USB device descriptor from raw bytes.
 pub(crate) fn parse_device_descriptor(buf: &[u8]) -> Result<DeviceDescriptor, &'static str> {
+    // USB device descriptor must be at least 18 bytes (standard size).
     if buf.len() < 18 {
         return Err("device descriptor too short");
+    }
+    // Verify bLength field indicates at least 18 bytes (per USB spec).
+    let b_length = buf[0];
+    if b_length < 18 {
+        return Err("device descriptor too short");
+    }
+    // Verify bDescriptorType is USB_DT_DEVICE (0x01).
+    let b_descriptor_type = buf[1];
+    if b_descriptor_type != 0x01 {
+        return Err("invalid device descriptor type");
     }
     Ok(DeviceDescriptor {
         b_length: buf[0],
@@ -145,8 +158,6 @@ pub(crate) fn parse_configuration_descriptor(
 
         if b_descriptor_type == USB_DESCRIPTOR_INTERFACE {
             let b_interface_number = buf[offset + 2];
-            let b_alternate_setting = buf[offset + 3];
-            let b_num_endpoints = buf[offset + 4];
             let b_interface_class = buf[offset + 5];
             let b_interface_sub_class = buf[offset + 6];
             let b_interface_protocol = buf[offset + 7];
@@ -192,5 +203,96 @@ pub(crate) fn parse_configuration_descriptor(
         }
     }
 
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// USB Descriptor Parsing Tests (malformed fixtures for verification)
+// ---------------------------------------------------------------------------
+
+/// Malformed device descriptor fixtures for testing error paths.
+/// Each entry: (name, buffer, expected_error).
+pub(crate) static MALFORMED_DEVICE_DESCRIPTORS: &[(&str, &[u8], &str)] = &[
+    (
+        "empty",
+        &[],
+        "device descriptor too short",
+    ),
+    (
+        "too_short_8_bytes",
+        &[0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40], // only first 8 bytes, bLength=0x12 needs 18
+        "device descriptor too short",
+    ),
+    (
+        "zero_length",
+        &[0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+        "device descriptor too short",
+    ),
+    (
+        "invalid_length_0x10",
+        &[
+            0x10, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40,
+            0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0,
+            0x00, 0x00, 0x00, 0x00, // 16 bytes instead of 18
+        ],
+        "device descriptor too short",
+    ),
+];
+
+/// Malformed configuration descriptor fixtures for testing parsing edge cases.
+pub(crate) static MALFORMED_CONFIG_DESCRIPTORS: &[(&str, &[u8], &str)] = &[
+    (
+        "empty",
+        &[],
+        "configuration descriptor too short",
+    ),
+    (
+        "header_only_truncated",
+        &[0x09, 0x02, 0x12, 0x00, 0x01, 0x01, 0x80, 0x32], // missing wTotalLength high byte
+        "configuration descriptor too short",
+    ),
+];
+
+/// Self-test for descriptor parsing (called during USB initialization).
+pub(crate) fn usb_descriptor_selftest() -> Result<(), &'static str> {
+    crate::kprintln!("[USB] Running descriptor parsing self-test...");
+
+    // Test malformed device descriptors.
+    for (name, buf, expected_err) in MALFORMED_DEVICE_DESCRIPTORS {
+        match parse_device_descriptor(buf) {
+            Err(e) if e == *expected_err => { /* expected */ }
+            Err(e) => {
+                crate::kprintln!(
+                    "[USB] Device descriptor '{}': unexpected error: {}",
+                    name, e
+                );
+                return Err("device descriptor parsing self-test failed");
+            }
+            Ok(_) => {
+                crate::kprintln!("[USB] Device descriptor '{}': expected error but parsed OK", name);
+                return Err("device descriptor parsing self-test failed");
+            }
+        }
+    }
+
+    // Test malformed configuration descriptors.
+    for (name, buf, expected_err) in MALFORMED_CONFIG_DESCRIPTORS {
+        match parse_configuration_descriptor(buf, 0, 0) {
+            Err(e) if e == *expected_err => { /* expected */ }
+            Err(e) => {
+                crate::kprintln!(
+                    "[USB] Config descriptor '{}': unexpected error: {}",
+                    name, e
+                );
+                return Err("config descriptor parsing self-test failed");
+            }
+            Ok(()) => {
+                crate::kprintln!("[USB] Config descriptor '{}': expected error but parsed OK", name);
+                return Err("config descriptor parsing self-test failed");
+            }
+        }
+    }
+
+    crate::kprintln!("[USB] Descriptor parsing self-test passed.");
     Ok(())
 }

@@ -57,11 +57,6 @@ impl WritableFs {
         self.files.iter().position(|(n, _)| n == name)
     }
 
-    /// Find a file by normalized path (mutable).
-    fn find_index_mut(&mut self, name: &str) -> Option<usize> {
-        self.files.iter().position(|(n, _)| n == name)
-    }
-
     /// Create or open a file.
     ///
     /// Returns `(index, created)` where `created` is true when a new file was
@@ -151,10 +146,5 @@ impl WritableFs {
     /// Number of files.
     pub fn len(&self) -> usize {
         self.files.len()
-    }
-
-    /// True when empty.
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
     }
 }

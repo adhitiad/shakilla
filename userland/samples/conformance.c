@@ -477,6 +477,7 @@ void run_conformance(HANDLE stdout_handle) {
     check_tls();
     check_clock_and_termination();
     check_conformance_proc();
+    check_conformance_memory();
     if (g_failures == 0) {
         print("CONFORM_ALL_OK\r\n");
     }

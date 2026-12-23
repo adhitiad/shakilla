@@ -31,7 +31,7 @@ pub const CONFIG: BootloaderConfig = {
 
 entry_point!(kernel_main, config = &CONFIG);
 
-fn init_failed(message: &str) -> ! {
+pub(crate) fn init_failed(message: &str) -> ! {
     kprintln!("KERNEL INIT FAILED: {}", message);
     qemu::exit_qemu(qemu::QEMU_EXIT_FAILURE);
 }
@@ -66,6 +66,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         physical_memory_offset,
         memory::frame::free_frames()
     );
+    memory::print_snapshot("boot");
+    if let Err(check) = memory::selftest::run() {
+        kprintln!("MEM_SELFTEST_FAIL {}", check);
+        qemu::exit_qemu(qemu::QEMU_EXIT_FAILURE);
+    }
+    kprintln!("MEM_SELFTEST_OK");
+    memory::print_snapshot("after_selftest");
 
     process::start();
 }

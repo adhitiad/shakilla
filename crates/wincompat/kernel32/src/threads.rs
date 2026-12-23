@@ -1,4 +1,4 @@
-﻿//! Thread and wait Win32 APIs: `CreateThread`, `ExitThread`,
+//! Thread and wait Win32 APIs: `CreateThread`, `ExitThread`,
 //! `WaitForSingleObject`, `SwitchToThread`.
 
 use shakilla_abi::*;
@@ -224,8 +224,9 @@ pub unsafe extern "system" fn CreateProcessA(
     }
 
     // Convert the ANSI image path to the UTF-16 contract `NtCreateProcess`
-    // expects. Uses CP-1252 mapping for proper character transcoding, not
-    // simple zero-extension which would misrepresent non-ASCII characters.
+    // expects. Bytes are zero-extended to UTF-16; the initramfs image-path
+    // contract accepts ASCII only, so non-ASCII bytes are rejected by the
+    // kernel.
     let mut image_buffer = core::mem::MaybeUninit::<[u16; 260]>::uninit();
     let buffer = image_buffer.as_mut_ptr() as *mut u16;
     let image_ptr: *const u16 = if application_name.is_null() {
@@ -242,7 +243,7 @@ pub unsafe extern "system" fn CreateProcessA(
         }
         // Reject overlong paths instead of silently truncating them into a
         // different image name.
-        if *application_name.add(length) as u8 != 0 {
+        if *application_name.add(length) != 0 {
             set_last_error_raw(ERROR_FILENAME_EXCED_RANGE);
             return 0;
         }

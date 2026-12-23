@@ -4,6 +4,8 @@
 //! at their own pace. When the buffer is full the oldest frame is dropped and
 //! counted, so producers never block or grow memory without bound.
 
+#![allow(dead_code)] // Structs for TASK-15 driver framework
+
 use alloc::vec::Vec;
 
 use crate::usb::uvc_payload::UvcFrame;

@@ -1,7 +1,7 @@
 //! LFN (Long File Name) support and 8.3 conversion.
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use crate::drivers::block::{BlockError, SECTOR_SIZE};
 use crate::fs::fat::bpb::{ATTR_ARCHIVE, ATTR_DIRECTORY, ATTR_LFN, PATH_SEP};
