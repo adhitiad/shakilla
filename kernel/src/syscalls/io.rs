@@ -1,5 +1,6 @@
 //! File and console syscalls: NtWriteFile, NtReadFile, NtClose.
 
+use core::sync::atomic::Ordering;
 use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::drivers::block::BlockError;
@@ -8,6 +9,13 @@ use shakilla_abi::*;
 const MAX_WRITE: u64 = 16 * 1024 * 1024;
 const IO_STATUS_BLOCK_SIZE: usize = 16;
 const CHUNK_SIZE: usize = 4096;
+
+/// PIT ticks (100 Hz) to wait for stdin input before failing the read.
+/// ~10 seconds. Prevents `read_stdin` from waiting forever (repeated `hlt()`)
+/// when the QEMU test injector never delivers a byte, so the test stays
+/// deterministic: fail fast with `STDIN_FAIL` instead of dying to the
+/// uncontrolled global QEMU timeout.
+const STDIN_READ_TIMEOUT_TICKS: u64 = 1000;
 
 fn is_std_handle(handle: u64) -> bool {
     handle == HANDLE_STDIN as u64
@@ -296,6 +304,7 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
 
     let mut buffer = alloc::vec![0u8; length as usize];
     let mut read = 0usize;
+    let start_tick = crate::arch::interrupts::TICKS.load(Ordering::Relaxed);
     // SAFETY: COM2 is a fixed legacy port; reading LSR/RDR is safe. IRQ0 is
     // enabled so the PIT tick keeps running while we halt waiting for input.
     unsafe {
@@ -305,6 +314,23 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 buffer[read] = byte;
                 read += 1;
             } else {
+                let now = crate::arch::interrupts::TICKS.load(Ordering::Relaxed);
+                if now.wrapping_sub(start_tick) >= STDIN_READ_TIMEOUT_TICKS {
+                    // Input never arrived within the bound: fail the read
+                    // quickly (STATUS_IO_ERROR) so `ReadFile` fails and the
+                    // guest prints the detectable `STDIN_FAIL` marker instead
+                    // of waiting until the global QEMU timeout kills the
+                    // machine. This makes the stdin test deterministic across
+                    // both QEMU execution paths.
+                    core::arch::asm!("cli", options(nomem, nostack));
+                    crate::kprintln!(
+                        "[stdin] read timeout after {} ticks, {} of {} bytes read",
+                        STDIN_READ_TIMEOUT_TICKS,
+                        read,
+                        buffer.len()
+                    );
+                    return Outcome::Status(STATUS_IO_ERROR);
+                }
                 crate::arch::hlt();
             }
         }

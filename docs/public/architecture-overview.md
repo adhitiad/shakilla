@@ -142,12 +142,16 @@ serial.
 `input::init` enables the PS/2 controller and the keyboard, then clears any
 firmware leftovers. IRQ1 pushes translated bytes into a 256-byte ring buffer.
 The US layout table covers letters, digits, punctuation, space, Enter and
-Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin blocks until
-the requested number of bytes are available; it reads COM2, not the PS/2
-buffer. The automated QEMU test exposes COM2 as a TCP chardev socket (identical
-on the native and WSL execution paths) and injects the test byte through it
-after the guest prints `STDIN_READY`; stdin is covered by a passing end-to-end
-test on both firmwares (CI run 50759500108).
+Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin reads COM2
+(`0x2F8`), not the PS/2 buffer, and blocks until the requested bytes arrive or
+a bounded timeout elapses (~10 s, measured on the PIT tick clock). The timeout
+exists so the QEMU stdin test never hangs forever when the injector does not
+deliver a byte: it fails fast and the guest reports `STDIN_FAIL`, which the
+test harness treats as a failure marker. The automated QEMU test exposes COM2
+as a TCP chardev socket (identical on the native and WSL execution paths,
+default port `45458`, overridable with `SHAKILLA_STDIN_PORT`) and injects the
+test byte through it after the guest prints `STDIN_READY`; the guest
+acknowledges with `STDIN_OK`.
 
 ### UVC streaming negotiation (`usb/uvc_negotiate.rs`, `usb/uvc_stream.rs`)
 
@@ -259,7 +263,7 @@ process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
 | --- | --- | --- | --- |
 | `0x00` | `NtTerminateProcess` | `(ProcessHandle, ExitStatus)` | Only `CURRENT_PROCESS` (`usize::MAX`). Terminates **only the calling process** (K3): its threads become Exited, waiters on its process/thread handles wake system-wide via `sched::wake::wake_waiters`, and if another process has a runnable thread the scheduler switches to it — the parent run continues after a child's `ExitProcess`. With no other process to run, the whole run ends: status 0 prints `USER_EXIT_OK` and exits QEMU with `0x10` (host code 33); nonzero prints `USER_EXIT_FAILURE` and exits with `0x11` (host code 35). |
 | `0x01` | `NtWriteFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Console handles (`0x100`–`0x102`) copy the user buffer in 4 KiB chunks to COM1 (max 16 MiB), then write `Status = STATUS_SUCCESS` and `Information = Length` into the user `IO_STATUS_BLOCK` (16 bytes). Writable in-memory file handles append at the handle offset (`Information` = bytes written); initramfs handles return `STATUS_ACCESS_DENIED`; unknown handles return `STATUS_INVALID_HANDLE`. Event/APC/ByteOffset/Key ignored. |
-| `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs or writable in-memory file handle into the user buffer and fills `IO_STATUS_BLOCK`; a read at EOF succeeds with 0 bytes. `HANDLE_STDIN` blocks on COM2 (`0x2F8`) until the requested bytes arrive; the automated QEMU test feeds them through the COM2 chardev socket. Event/APC/ByteOffset/Key ignored. |
+| `0x02` | `NtReadFile` | `(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, Key)` | Reads from an opened initramfs or writable in-memory file handle into the user buffer and fills `IO_STATUS_BLOCK`; a read at EOF succeeds with 0 bytes. `HANDLE_STDIN` reads COM2 (`0x2F8`) and blocks until the requested bytes arrive or a bounded timeout (~10 s on the PIT tick clock) elapses; on timeout it returns `STATUS_IO_ERROR` so the caller observes a failed read (`STDIN_FAIL`) rather than hanging. The automated QEMU test feeds bytes through the COM2 chardev socket. Event/APC/ByteOffset/Key ignored. |
 | `0x03` | `NtClose` | `(Handle)` | Closes kernel-created table handles (`0x200` and above); removing a slot advances its 16-bit generation so the closed handle value is permanently stale. The three standard handles are accepted and remain valid. Unknown/stale handles return `STATUS_INVALID_HANDLE`. Handle values with any bit 32..63 set are rejected as invalid aliases (TASK-06 review fix). Close-during-wait (deviation D10): closing a handle wakes every thread of the calling process blocked on a wait created from it with `STATUS_INVALID_HANDLE`. |
 | `0x04` | `NtAllocateVirtualMemory` | `(ProcessHandle, BaseAddress*, ZeroBits, RegionSize*, AllocationType, Protect)` | `CURRENT_PROCESS` only. Requires `ZeroBits <= 16` and `AllocationType == MEM_RESERVE | MEM_COMMIT` (`0x3000`); other combinations return `STATUS_NOT_SUPPORTED`. `Protect` must be one of `PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`, `PAGE_EXECUTE_READ`, `PAGE_EXECUTE_READWRITE`. Size 1..=256 MiB rounded up to pages. Base 0 picks the first free 64 KiB-aligned slot in `0x7000_0000..0x7F00_0000`; an explicit base must be page-aligned, free, and fit below the user limit. Maps zeroed user pages with the requested flags, writes back the aligned base and size, and records the allocation for later release. |
 | `0x05` | `NtFreeVirtualMemory` | `(ProcessHandle, BaseAddress*, RegionSize*, FreeType)` | `CURRENT_PROCESS` only. Supports `MEM_RELEASE` (`0x8000`) with `RegionSize == 0` for a previously recorded allocation: unmaps every page, frees the frames and returns success. `MEM_DECOMMIT` returns `STATUS_NOT_SUPPORTED`. |
@@ -526,11 +530,16 @@ The QEMU runner (`xtask/src/qemu/mod.rs`, with `native.rs`, `wsl.rs` and
 `stdin.rs`) executes
 `qemu-system-x86_64 -m 256M -smp 1 -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04`
 with `-display none`, COM1 serial to a log file and COM2 attached as the
-`charstdin` TCP chardev socket on both execution paths. If no native QEMU is
-found, it writes a bash script under `target/`, translates paths to
+`charstdin` TCP chardev socket on both execution paths. The socket port is
+`45458` by default and overridable with `SHAKILLA_STDIN_PORT`. The stdin
+injector polls the serial log for the guest's `STDIN_READY` marker, connects
+to the chardev socket, sends the test byte and waits for the `STDIN_OK`
+acknowledgement — every wait is bounded by the QEMU deadline. If no native
+QEMU is found, it writes a bash script under `target/`, translates paths to
 `/mnt/<drive>/...`, copies the image to `/tmp/shakilla-boot.img` inside WSL
 (direct boot from drvfs failed) and runs QEMU there; the serial log and QEMU
-exit code are echoed back through the WSL stdout. Both paths leave
+exit code are echoed back through the WSL stdout. QEMU is killed when the
+deadline passes so the socket port is released. Both paths leave
 `target/serial.log` and `target/qemu-stderr.log` behind as failure artifacts.
 
 Kernel dependencies: `bootloader_api` (boot ABI/BootInfo), `linked_list_allocator`
