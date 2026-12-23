@@ -1,8 +1,8 @@
 # TASK-16 — CPU Feature Detection, Cache Locality, SIMD and Multi-Core Acceleration
 
 - Priority: P2
-- Status: Not started
-- Evidence: `docs/public/architecture-overview.md` (Boot flow; Scheduler and threads; QEMU configuration)
+- Status: In progress — Phases A-F done; open checklist items gated on TASK-13/TASK-17 and physical hardware
+- Evidence: `docs/public/architecture-overview.md` (Boot flow; Scheduler and threads; CPU capability discovery; Fast memory fill/copy), `docs/internal/subsystems/cpu.md`
 - Depends on: TASK-10, TASK-13, TASK-14
 
 ## Objective
@@ -17,7 +17,64 @@ This task covers CPU-side optimization. GPU/display acceleration belongs to the 
 
 ## Current baseline and gap
 
-The architecture documentation says SSE/x87 is enabled during boot, but FPU/SSE state is not currently saved/restored between threads. QEMU test runs are configured with one virtual CPU. No verified CPUID-based feature-dispatch framework or performance evidence for optimized SIMD kernel routines is documented.
+SSE/x87 is enabled during boot, and per-thread x87/SSE state is already swapped with FXSAVE/FXRSTOR on every context switch (verified by the `FPU_OK` sample marker). What is still missing: XSAVE/AVX-family state enablement and gating, a documented FPU ownership/exception policy, and isolation tests across CPUs. `xtask` defaults to one virtual CPU but already supports `--smp N` (`[smp]` markers are enforced for N > 1). A raw `cpuid` helper exists, but there was no capability/topology framework or per-CPU capability record until phase A added `arch/cpu/`.
+
+## Phases
+
+Work is split so each phase is verifiable on its own:
+
+| Phase | Focus | Evidence |
+| --- | --- | --- |
+| A | CPU capability & topology discovery (`arch/cpu/`) | `CPU_INFO_OK`, `[cpuN]` blocks under `--smp N` |
+| B | FPU/SIMD context correctness (policy, XSAVE gating, isolation tests) | `FPU_OK` for MXCSR and x87 CW across threads, on 1 and 2 CPUs |
+| C | Benchmark baseline harness (minimal until TASK-17 lands) | `[bench]` min/median/mean/max lines + `BENCH_SELFTEST_OK` |
+| D | Cache/memory-aware optimization with scalar + SIMD variants | `FASTMEM_OK`; SSE2 ~2x scalar in QEMU |
+| E | Multi-core scaling measurement | `SMP_SCALE` cycles for 1/2/4 workers; intra-process speedup ≈1.0 under `--smp 2` |
+| F | Documentation and acceptance evidence | checklist complete |
+
+Phases A-F are done. Remaining open checklist items are gated: context-switch latency on TASK-17's high-resolution timer, cache-locality quantification on real hardware (QEMU TCG has no cache model), and multi-core scaling on TASK-13's ownership policy. Measurement work coordinates with TASK-17, which owns the timer contract, machine-readable schema and regression bands; `kernel/src/bench.rs` is intentionally a small harness TASK-17 can absorb.
+
+Phase C baselines (single-CPU, before SMP start): `fxsave`, `fxrstor`,
+`memset 16 KiB`, `memcpy 16 KiB` and an uncontended spinlock acquire+release,
+each with warm-up and 15 samples summarized as min/median/mean/max. Context
+switch and syscall round-trip latency are explicitly not measured yet: the
+PIT-backed clock is 10 ms, so any sub-millisecond number would be fabricated
+until TASK-17 provides a high-resolution monotonic timer.
+
+Phase D added `memory::fastmem`: scalar reference, SSE2 and ERMS string
+variants for page fill/copy, dispatched once per boot from CPU 0's capability
+record. The frame allocator now zeroes every page through it, and the
+differential suite covers aligned/unaligned, zero-length, boundary and
+pseudo-random contents with guard bytes, and verifies that the SSE2 variants
+preserve XMM0 (`FASTMEM_OK`). Measured in QEMU
+(`qemu64` and `-cpu max`): SSE2 is about 2x faster than the scalar reference
+for 4 KiB zero/copy and faster than `rep stosb`/`movsb` in both
+configurations, so SSE2 is preferred and ERMS is only a fallback. Per-CPU
+scheduler counters are cache-line padded; quantitative false-sharing
+validation stays in phase E.
+
+Phase E measured multi-core scaling with a userland workload
+(`userland/samples/smp_scale.c`, TSC-timed, results verified): a CPU-bound
+loop and a 32 KiB byte copy with 1, 2 and 4 workers. On `--smp 2` the 2-worker
+runs take about as long as two 1-worker runs (compute 54.3M -> 106.5M cycles,
+copy 72.7M -> 142.9M), so intra-process speedup is about 1.0. The scheduler
+serializes a process across CPUs (`ProcessState.owner` lets a process run on at
+most one CPU at a time), so SMP parallelism currently comes from different
+processes, not from threads of one process. The workload classifies as
+scheduler-serialization-bound, not bandwidth- or lock-bound; closing that gap
+belongs to TASK-13. QEMU TCG timing is also not representative of physical
+hardware, and these numbers remain provisional while TASK-13 is in progress.
+
+Phase B also fixed a context-switch defect the multi-thread FPU test exposed:
+a thread switched to inside another thread's syscall was resumed through
+`SYSRET`, which overwrites RCX with RIP and R11 with RFLAGS. Threads scheduled
+from the syscall path now resume through `IRETQ`
+(`arch::smp::resume_user_frame`).
+
+XSAVE/AVX enablement is intentionally deferred: it needs an XSAVE-sized
+per-thread area and `XSTATE_BV` initialization, and until a measured AVX
+consumer exists (phase D) it would add risk without benefit. The feature gate
+already prevents AVX use while `CR4.OSXSAVE` is clear.
 
 ## Scope
 
@@ -48,20 +105,20 @@ The architecture documentation says SSE/x87 is enabled during boot, but FPU/SSE 
 
 ## Checklist
 
-- [ ] Document CPUID feature and cache/topology discovery, including unavailable/virtualized feature behavior.
-- [ ] Add safe feature checks and scalar fallback for all optional instruction paths.
-- [ ] Expose per-CPU core/thread counts and logical-processor IDs to TASK-13 (scheduler) and TASK-20 (parallel runtime); verify mapping under QEMU -smp N.
-- [ ] Implement safe multi-thread context handling: verify no state corruption across threads on different CPUs, correct interrupt semantics, and explicit spinlock/memory-ordering for scheduler-shared structures.
-- [ ] Implement per-thread FPU/SSE context save/restore and verify thread isolation.
-- [ ] Gate AVX/AVX2/AVX-512 code on both hardware features and required OS-managed state.
-- [ ] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads.
-- [ ] Add scalar reference and optimized SIMD variants for measured hot paths only.
-- [ ] Add differential tests over aligned, unaligned, zero-length, boundary and randomized inputs.
-- [ ] Measure cache locality, false sharing, lock contention and memory-bandwidth effects.
-- [ ] Test on QEMU CPU models with restricted features and on named physical CPUs where available.
-- [ ] Record compiler flags, CPU model, microcode/virtualization state, frequency policy, sample count and variance.
-- [ ] Require repeatable performance gains without correctness or worst-case latency regression.
-- [ ] Document GPU acceleration separately under TASK-15; do not label CPU SIMD as GPU acceleration.
+- [x] Document CPUID feature and cache/topology discovery, including unavailable/virtualized feature behavior.
+- [x] Add safe feature checks and scalar fallback for all optional instruction paths.
+- [x] Expose per-CPU core/thread counts and logical-processor IDs to TASK-13 (scheduler) and TASK-20 (parallel runtime); verify mapping under QEMU -smp N.
+- [x] Implement safe multi-thread context handling: verify no state corruption across threads on different CPUs, correct interrupt semantics, and explicit spinlock/memory-ordering for scheduler-shared structures.
+- [x] Implement per-thread FPU/SSE context save/restore and verify thread isolation.
+- [x] Gate AVX/AVX2/AVX-512 code on both hardware features and required OS-managed state.
+- [ ] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads. (memory zero/copy, FXSAVE/FXRSTOR and spinlock baselines done in Phase C; context-switch latency waits for TASK-17's high-resolution timer)
+- [x] Add scalar reference and optimized SIMD variants for measured hot paths only.
+- [x] Add differential tests over aligned, unaligned, zero-length, boundary and randomized inputs.
+- [ ] Measure cache locality, false sharing, lock contention and memory-bandwidth effects. (per-CPU scheduler counters are cache-line padded and the scaling test covers scheduler serialization; quantitative cache measurements need physical hardware because QEMU TCG does not model caches)
+- [x] Test on QEMU CPU models with restricted features and on named physical CPUs where available. (`qemu64` and `-cpu max`; no physical CPU available in this environment)
+- [ ] Record compiler flags, CPU model, microcode/virtualization state, frequency policy, sample count and variance. (CPU model, sample count and min/median/mean/max are in the serial log; QEMU version, frequency policy and machine-readable metadata belong to TASK-17)
+- [x] Require repeatable performance gains without correctness or worst-case latency regression. (SSE2 beats scalar on min/median/max in every recorded run; formal tolerance bands arrive with TASK-17)
+- [x] Document GPU acceleration separately under TASK-15; do not label CPU SIMD as GPU acceleration. (no GPU claim made; display/GPU acceleration stays with TASK-15/TASK-19)
 
 ## Acceptance criteria
 
@@ -70,6 +127,38 @@ The architecture documentation says SSE/x87 is enabled during boot, but FPU/SSE 
 - Each optimized routine has a scalar reference, differential correctness tests and feature-safe fallback.
 - Benchmarks are reproducible and show a material improvement on at least one documented workload without regression outside the agreed tolerance.
 - Cache and multi-core claims are backed by measurements, not merely by using aligned structures or enabling more QEMU CPUs.
+
+## Acceptance evidence
+
+Environment: QEMU via WSL (`qemu-system-x86_64`, `-m 256M`), default `qemu64`
+CPU and `-cpu max`, `--smp 1` and `--smp 2`. Commit SHA and machine-readable
+metadata are recorded by the TASK-17 release workflow; the results below are
+from the working tree that implements phases A-F.
+
+Verification commands:
+
+- `cargo check -p shakilla-kernel --target x86_64-unknown-none` -> 0 warnings,
+  0 errors.
+- `cargo run -p xtask -- lint` -> 193 source files OK (500-line rule and
+  hygiene).
+- `cargo run -p xtask -- test` -> QEMU exit 33; markers include `CPU_INFO_OK`,
+  `FASTMEM_OK`, `BENCH_SELFTEST_OK`, `FPU_OK`, `SMP_SCALE_OK`.
+- `cargo run -p xtask -- test --smp 2` -> QEMU exit 33; `[cpu1]` capability
+  block present, `2 logical cpu(s) mapped onto 2 core(s)`.
+- `cargo run -p xtask -- test -- -cpu max` -> QEMU exit 33; the CPU reports
+  SSE4.2/FMA/XSAVE/ERMS but no AVX/OSXSAVE, proving the OS-state gate.
+
+| Acceptance criterion | Evidence |
+| --- | --- |
+| No optional instruction without capability and OS state | `FeatureSet` only sets AVX-family bits when OSXSAVE is set and XCR0 enables the state (`-cpu max` shows XSAVE but no AVX); `fastmem` dispatch checks SSE2/ERMS and keeps the scalar path. |
+| FPU/SIMD isolated across switches, migration, multi-core | `FPU_OK` from four concurrent workers each owning MXCSR and x87 CW, on `--smp 1` and `--smp 2`, plus a main-thread state check after joins. |
+| Scalar reference, differential tests, feature-safe fallback per optimized routine | `memory::fastmem` has scalar, SSE2 and ERMS variants; `FASTMEM_OK` covers lengths 0..8192, offsets 0..8, guard bytes and pseudo-random content against the scalar reference; dispatch falls back to scalar. |
+| Reproducible material improvement, no regression | `[bench] fastmem ...` in three runs: SSE2 ~2x faster than scalar for 4 KiB zero (13.3k vs 30.3k cycles) and copy (18.6k vs 38.9k), with lower min, median and max. |
+| Cache and multi-core claims backed by measurement | No cache-performance claim is made: QEMU TCG has no cache model, so only the structural cache-line padding is applied. Multi-core scaling is measured (`SMP_SCALE`) and reported honestly as ~1.0 intra-process, attributed to `ProcessState.owner` (TASK-13). |
+
+Known limits: no physical hardware is available in this environment; TSC is
+uncalibrated; QEMU TCG timing is not representative; context-switch/syscall
+latency and formal regression bands wait for TASK-17.
 
 ## Out of scope
 

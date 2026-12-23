@@ -18,6 +18,10 @@ use std::path::PathBuf;
 /// Serial markers the `test` command requires, in addition to exit code 33.
 const REQUIRED_MARKERS: &[&str] = &[
     "KERNEL_OK",
+    "CPU_INFO_OK",
+    "BENCH_SELFTEST_OK",
+    "FASTMEM_OK",
+    "SMP_SCALE_OK",
     "MEM_SELFTEST_OK",
     "HELLO_PE_OK",
     "MEM_STRESS_OK",
@@ -304,6 +308,11 @@ pub fn run_test(
             let ipi = format!("[smp] cpu{cpu} ipi ok");
             if !clean.contains(&ipi) {
                 bail!("serial log is missing SMP marker: {ipi}{diag}");
+            }
+            // Per-CPU capability discovery must cover every started AP.
+            let capabilities = format!("[cpu{cpu}]");
+            if !clean.contains(&capabilities) {
+                bail!("serial log is missing CPU marker: {capabilities}{diag}");
             }
         }
     }

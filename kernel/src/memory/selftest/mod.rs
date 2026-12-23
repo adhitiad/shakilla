@@ -26,6 +26,8 @@ use alloc::vec::Vec;
 /// Run every memory invariant and stress check. Returns the first failing
 /// check name, or `Ok(())` when the baseline frame accounting is restored.
 pub fn run() -> Result<(), &'static str> {
+    super::fastmem::run_selftest()?;
+    super::fastmem::run_benchmark();
     frames::basic_checks()?;
     paging::isolation_and_permissions()?;
     vm::region_semantics()?;

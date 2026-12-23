@@ -232,6 +232,18 @@ fn boot_root() -> u64 {
     BOOT_ROOT.load(Ordering::SeqCst)
 }
 
+/// Resume a thread that a syscall switched to through the interrupt return
+/// path.
+///
+/// `SYSRET` takes the return RIP from RCX and RFLAGS from R11, so it cannot
+/// restore a thread that was preempted asynchronously: its live RCX/R11 would
+/// be replaced by the resume point's RIP/RFLAGS. `iretq` restores the full
+/// saved register context instead.
+pub fn resume_user_frame(root: u64, user: &SyscallFrame, cpu: usize, teb: u64) -> ! {
+    super::syscall::set_irq_return_state(cpu, teb);
+    enter_user_frame(root, user)
+}
+
 /// Enter ring 3 with a saved thread context from a kernel context that has no
 /// interrupt frame to reuse (the idle loop). Never returns.
 ///
@@ -303,6 +315,9 @@ fn ipi_selftest(online: usize) {
 /// tables loaded. Initializes everything that is per-CPU, then idles.
 pub extern "C" fn ap_entry(cpu: u64) -> ! {
     let cpu = cpu as usize;
+    // Publish this AP's capabilities before any per-CPU code runs; the BSP
+    // prints the table after every started AP has reported.
+    super::cpu::init_this_cpu(cpu);
     // Clear CR0.CD/NW inherited from real mode and enable write protection,
     // matching the BSP's bootloader-configured state closely enough to run
     // the same kernel code with caching enabled.

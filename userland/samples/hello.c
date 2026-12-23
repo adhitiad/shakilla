@@ -123,63 +123,6 @@ static DWORD __stdcall preempt_worker(void *parameter) {
     ExitThread(0);
 }
 
-/* FPU state: every thread owns its MXCSR rounding mode. The main thread
-   re-asserts its mode before every yield, so without per-thread
-   FXSAVE/FXRSTOR the worker would observe the main thread's mode when it
-   finishes its loop. */
-static volatile unsigned long fpu_started;
-static volatile unsigned long fpu_stop;
-static volatile unsigned long fpu_worker_mode;
-
-#define MXCSR_ROUND_DOWN 0x3F80u /* default 0x1F80 with RC = round down */
-#define MXCSR_ROUND_UP 0x5F80u   /* default 0x1F80 with RC = round up */
-
-static unsigned int read_mxcsr(void) {
-    unsigned int value;
-    __asm__ __volatile__("stmxcsr %0" : "=m"(value));
-    return value;
-}
-
-static void write_mxcsr(unsigned int value) {
-    __asm__ __volatile__("ldmxcsr %0" : : "m"(value));
-}
-
-static DWORD __stdcall fpu_worker(void *parameter) {
-    unsigned long work = 0;
-    (void)parameter;
-    write_mxcsr(MXCSR_ROUND_DOWN);
-    fpu_started = 1;
-    while (!fpu_stop && work < 1000000000UL) {
-        work++;
-    }
-    fpu_worker_mode = read_mxcsr();
-    ExitThread(0);
-}
-
-static void run_fpu_test(HANDLE out) {
-    DWORD tid = 0;
-    int i;
-    fpu_started = 0;
-    fpu_stop = 0;
-    fpu_worker_mode = 0;
-    HANDLE worker = CreateThread(0, 0, fpu_worker, 0, 0, &tid);
-    if (!worker || worker == INVALID_HANDLE_VALUE) {
-        print(out, "FPU_FAIL\r\n");
-        return;
-    }
-    for (i = 0; i < 1000 && !fpu_started; i++) {
-        SwitchToThread();
-    }
-    for (i = 0; i < 3; i++) {
-        write_mxcsr(MXCSR_ROUND_UP);
-        SwitchToThread();
-    }
-    fpu_stop = 1;
-    WaitForSingleObject(worker, INFINITE);
-    print(out, fpu_worker_mode == MXCSR_ROUND_DOWN ? "FPU_OK\r\n" : "FPU_FAIL\r\n");
-    CloseHandle(worker);
-}
-
 /* Concurrent thread stress: create many threads at once, let them run and
    exit across CPUs, wait for all of them, and verify every one completed.
    The elapsed PIT tick count is printed as coarse throughput evidence
@@ -304,6 +247,10 @@ static void run_preempt_test(HANDLE out) {
     CloseHandle(worker);
 }
 
+/* Implemented in fpu_test.c and smp_scale.c, linked into hello.exe. */
+void run_fpu_test(void *out);
+void run_smp_scale_test(void *out);
+
 void entry(void) {
     HANDLE out = GetStdHandle((DWORD)-11); /* STD_OUTPUT_HANDLE */
     print(out, "HELLO_PE_OK\r\n");
@@ -424,6 +371,7 @@ void entry(void) {
 
     run_preempt_test(out);
     run_fpu_test(out);
+    run_smp_scale_test(out);
     run_priority_test(out);
     run_thread_stress(out);
 

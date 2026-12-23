@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod arch;
+mod bench;
 mod console;
 mod drivers;
 mod fs;
@@ -64,6 +65,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
     arch::syscall::init(0);
     arch::enable_sse();
+    // Record what this CPU can actually do before any optional instruction
+    // path could be selected. AVX-family features stay off until the OS
+    // enables the matching XSAVE state.
+    arch::cpu::init_this_cpu(0);
     arch::pci::pci_init();
     usb::usb_init();
     usb::usb_enumerate_devices();
@@ -104,12 +109,19 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("MEM_SELFTEST_OK");
     memory::print_snapshot("after_selftest");
 
+    // Phase C baselines run before SMP start so the numbers are single-CPU and
+    // deterministic; context-switch/syscall latency waits for TASK-17's timer.
+    bench::run();
+
     // Discover the interrupt-controller topology before user mode starts.
     // Absent or malformed firmware tables keep the system on the single-CPU
     // PIC fallback instead of failing the boot.
     if let Some(topology) = topology {
         arch::smp::start(&topology);
     }
+    // Every started CPU has reported by now (APs publish before going
+    // online); print the capability table and the logical-to-core mapping.
+    arch::cpu::print_summary();
 
     // ACPI power-management registers: sleep/reset control blocks for a later
     // sleep path, and the reset register for restart.

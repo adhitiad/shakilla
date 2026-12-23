@@ -22,6 +22,12 @@ pub mod wake;
 pub const QUANTUM_TICKS: u64 = 3;
 
 /// Per-CPU scheduler counters for diagnostics and race analysis.
+///
+/// Each entry is padded to a full cache line: every CPU increments its own
+/// counters on every dispatch and preemption, so without padding two CPUs'
+/// counters would share one line and bounce it between cores. Quantitative
+/// validation belongs to TASK-16 Phase E.
+#[repr(align(64))]
 pub struct SchedulerStats {
     /// Context loads performed by the scheduler.
     pub dispatches: AtomicU64,

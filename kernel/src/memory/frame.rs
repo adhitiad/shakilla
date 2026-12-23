@@ -268,9 +268,10 @@ fn alloc_frame_inner(max_frame: usize) -> Option<u64> {
     bm.alloc_count += 1;
     drop(bm);
     let pa = frame as u64 * PAGE_SIZE;
-    // SAFETY: The frame is allocated and the direct physical map is active.
+    // SAFETY: The frame is allocated and the direct physical map is active;
+    // fastmem::zero writes exactly PAGE_SIZE bytes.
     unsafe {
-        core::ptr::write_bytes(phys_to_virt(pa) as *mut u8, 0, PAGE_SIZE as usize);
+        super::fastmem::zero(phys_to_virt(pa) as *mut u8, PAGE_SIZE as usize);
     }
     Some(pa)
 }

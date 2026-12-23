@@ -9,6 +9,7 @@ limitations. Public high-level documentation lives in
 | --- | --- |
 | [kernel.md](kernel.md) | Boot flow, trap/exception model, syscall ABI and dispatch, module map |
 | [memory.md](memory.md) | Physical frame bitmap, kernel heap, 4-level paging, address spaces |
+| [cpu.md](cpu.md) | CPU capability probing, FPU context policy, fast memory routines, benchmark harness |
 | [scheduler.md](scheduler.md) | Threads, stacks/TEBs, context switches, blocking and waits |
 | [drivers.md](drivers.md) | COM1 serial, PIT/PIC, PS/2 keyboard, IRQ handling |
 | [filesystem.md](filesystem.md) | Initramfs (`SHAKFS01`), read-only NT file syscalls, planned write support |
