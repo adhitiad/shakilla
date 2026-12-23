@@ -28,6 +28,7 @@ The documented timer currently exposes a PIT-backed counter with 10 ms resolutio
 - Record warm-up, iteration count, sample count, median, p95/p99 where statistically meaningful, variance, throughput and error rate.
 - Record exact commit, build profile, compiler/toolchain, CPU model/features, logical-core/thread count, total RAM, detected VRAM banks and sizes, storage device count and models (NVMe/SATA/virtio-blk with selected boot device), virtualization/QEMU configuration, timer source and workload parameters.
 - Detect and report multiple memory banks (RAM) and multiple VRAM banks/GPUs if present; report each separately rather than aggregating into a single capacity number.
+- Record current date/time and configured time zone with every benchmark/telemetry result so results are aligned to the current wall-clock time and reproducible across time zones.
 - Provide machine-readable output (versioned JSON or another documented stable schema) and a human-readable summary.
 - Compare results only when hardware, configuration and workload are sufficiently equivalent. Mark non-comparable results rather than normalizing away material differences.
 
