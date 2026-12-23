@@ -61,7 +61,7 @@ pub(crate) fn run_native_capture(
         .args(["-device", "piix3-usb-uhci,id=uhci"])
         .args(["-device", "usb-kbd,bus=uhci.0"])
         // COM2 test-input chardev, identical to the WSL path (see stdin.rs).
-        .args(["-chardev", &stdin::chardev_arg()])
+        .args(["-chardev", &stdin::chardev_arg(stdin::stdin_port())])
         .args(["-serial", &format!("file:{}", log_path.display())])
         .args(["-serial", "chardev:charstdin"]);
     if plan.firmware {
@@ -120,7 +120,7 @@ pub(crate) fn run_native_capture(
 pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
     let mut cmd = Command::new(qemu);
     cmd.args(["-m", "256M", "-smp", "1", "-serial", "stdio"]);
-    cmd.args(["-chardev", &stdin::chardev_arg()])
+    cmd.args(["-chardev", &stdin::chardev_arg(stdin::stdin_port())])
         .args(["-serial", "chardev:charstdin"]);
     if plan.firmware {
         cmd.args(uefi_drive_args()?);

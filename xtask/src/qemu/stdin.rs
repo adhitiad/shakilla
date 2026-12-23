@@ -15,15 +15,26 @@ use std::time::{Duration, Instant};
 /// COM2 chardev socket endpoint shared by the native and WSL QEMU command
 /// lines. QEMU binds it at startup (`server=on,wait=off`).
 pub(crate) const STDIN_SOCK_HOST: &str = "127.0.0.1";
-pub(crate) const STDIN_SOCK_PORT: u16 = 45458;
+/// Default COM2 chardev socket port. Overridable with `SHAKILLA_STDIN_PORT`
+/// so parallel runs or hosts with a port conflict do not collide (TASK-08).
+pub(crate) const STDIN_SOCK_PORT_DEFAULT: u16 = 45458;
+
+/// Resolve the stdin socket port from the environment, falling back to the
+/// default.
+pub(crate) fn stdin_port() -> u16 {
+    std::env::var("SHAKILLA_STDIN_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(STDIN_SOCK_PORT_DEFAULT)
+}
 
 /// The single byte the baseline test injects; `hello.exe` accepts `h` or `H`.
 const TEST_STDIN_BYTE: &[u8] = b"h\n";
 
 /// QEMU `-chardev` argument exposing COM2 as the test-input TCP socket.
-pub(crate) fn chardev_arg() -> String {
+pub(crate) fn chardev_arg(port: u16) -> String {
     format!(
-        "socket,host={STDIN_SOCK_HOST},port={STDIN_SOCK_PORT},server=on,wait=off,id=charstdin"
+        "socket,host={STDIN_SOCK_HOST},port={port},server=on,wait=off,id=charstdin"
     )
 }
 
@@ -45,10 +56,11 @@ pub(crate) fn inject_stdin_byte(log_path: &Path, deadline: Instant) {
         eprintln!("[xtask] stdin injection: STDIN_READY not observed before the deadline");
         return;
     }
+    let port = stdin_port();
     let mut stream = None;
     let connect_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < connect_deadline {
-        match TcpStream::connect((STDIN_SOCK_HOST, STDIN_SOCK_PORT)) {
+        match TcpStream::connect((STDIN_SOCK_HOST, port)) {
             Ok(sock) => {
                 stream = Some(sock);
                 break;
@@ -59,7 +71,7 @@ pub(crate) fn inject_stdin_byte(log_path: &Path, deadline: Instant) {
     let Some(mut stream) = stream else {
         eprintln!(
             "[xtask] stdin injection: could not connect to {}:{}",
-            STDIN_SOCK_HOST, STDIN_SOCK_PORT
+            STDIN_SOCK_HOST, port
         );
         return;
     };

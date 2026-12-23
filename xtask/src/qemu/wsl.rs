@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use std::path::Path;
 use std::process::Command;
 
-use super::stdin::{self, STDIN_SOCK_HOST, STDIN_SOCK_PORT};
+use super::stdin::{self, STDIN_SOCK_HOST};
 use super::{strip_carriage_returns, QemuPlan};
 use crate::build;
 
@@ -139,7 +139,8 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
         None => String::new(),
     };
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
-    let stdin_chardev = stdin::chardev_arg();
+    let stdin_port = stdin::stdin_port();
+    let stdin_chardev = stdin::chardev_arg(stdin_port);
     let send_keys = format!(
         r#"python3 - <<'PY'
 import os, socket, time, sys
@@ -152,7 +153,7 @@ for _ in range(1200):
     time.sleep(0.05)
 else:
     sys.exit(1)
-path = ("{STDIN_SOCK_HOST}", {STDIN_SOCK_PORT})
+path = ("{STDIN_SOCK_HOST}", {stdin_port})
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 for _ in range(100):
     try:
@@ -190,7 +191,6 @@ PY
          -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive} {extra} \\\n\
          </dev/null >/tmp/shakilla-qemu.err 2>&1 &\n\
          qemu_pid=$!\n\
-         sleep 2\n\
          {send_keys}\
          deadline=$(( $(date +%s) + {timeout_secs} ))\n\
          rc=-1\n\
@@ -267,7 +267,8 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         .map(|arg| shell_quote(arg))
         .collect::<Vec<_>>()
         .join(" ");
-    let stdin_chardev = stdin::chardev_arg();
+    let stdin_port = stdin::stdin_port();
+    let stdin_chardev = stdin::chardev_arg(stdin_port);
     let host_disk_wsl = disk_wsl.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
     let script = format!(
         "#!/bin/bash\n\

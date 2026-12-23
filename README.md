@@ -167,6 +167,7 @@ Environment variables:
 | `QEMU` | auto-detected | Path to a native `qemu-system-x86_64` binary |
 | `SHAKILLA_WSL_DISTRO` | `Ubuntu` | WSL distribution used when QEMU is not native |
 | `SHAKILLA_QEMU_TIMEOUT` | `30` | Non-interactive QEMU timeout in seconds |
+| `SHAKILLA_STDIN_PORT` | `45458` | COM2 chardev socket port used to inject the stdin test byte |
 | `SHAKILLA_OVMF_CODE` | `C:\Program Files\qemu\share\OVMF_CODE_4M.fd` | Native UEFI code image |
 | `SHAKILLA_OVMF_VARS` | `C:\Program Files\qemu\share\OVMF_VARS_4M.fd` | Native UEFI variables template |
 

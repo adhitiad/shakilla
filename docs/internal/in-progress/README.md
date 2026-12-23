@@ -13,7 +13,7 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-05](TASK-05-syscall-boundary-and-user-memory-audit.md) | P1 | Implemented and verified; awaiting PR review and merge | Syscall and user-memory safety |
 | [TASK-06](TASK-06-process-thread-and-handle-lifecycle.md) | P1 | Implemented and verified; awaiting PR review and merge | Process/thread/handle lifecycle |
 | [TASK-07](TASK-07-filesystem-and-storage-foundation.md) | P2 | Not started | VFS and writable storage design |
-| [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | Not started | Deterministic input and QEMU tests |
+| [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | In progress | Deterministic input and QEMU tests |
 | [TASK-09](TASK-09-usb-driver-validation.md) | P2 | Not started | USB driver validation |
 | [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Not started | Memory invariants and stress tests |
 | [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Not started | Release gates and build provenance |
