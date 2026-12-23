@@ -8,8 +8,6 @@
 //!   0x80000000 | (bus << 16) | (device << 11) | (function << 8) | (offset & 0xFC)
 //! to CONFIG_ADDR, then read/write CONFIG_DATA.
 
-#![allow(unused)] // Constants for future PCI features
-
 use crate::arch::{inl, outl};
 
 const PCI_CONFIG_ADDR: u16 = 0xCF8;
@@ -18,15 +16,12 @@ const PCI_CONFIG_DATA: u16 = 0xCFC;
 pub const PCI_REG_VENDOR_ID: u16 = 0x00;
 pub const PCI_REG_DEVICE_ID: u16 = 0x02;
 pub const PCI_REG_COMMAND: u16 = 0x04;
-pub const PCI_REG_STATUS: u16 = 0x06;
-pub const PCI_REG_REVISION_ID: u16 = 0x08;
 pub const PCI_REG_PROG_IF: u16 = 0x09;
 pub const PCI_REG_SUBCLASS: u16 = 0x0A;
 pub const PCI_REG_BASE_CLASS: u16 = 0x0B;
 pub const PCI_REG_HEADER_TYPE: u16 = 0x0E;
 pub const PCI_REG_BAR0: u16 = 0x10;
 
-pub const PCI_COMMAND_IO_SPACE: u16 = 0x0001;
 pub const PCI_COMMAND_MEMORY_SPACE: u16 = 0x0002;
 pub const PCI_COMMAND_BUS_MASTER: u16 = 0x0004;
 
@@ -121,12 +116,6 @@ fn pci_enable_bus_master(bus: u8, device: u8, function: u8) {
     if new_command != command {
         pci_write_word(bus, device, function, PCI_REG_COMMAND, new_command);
     }
-}
-
-/// Read vendor ID and device ID from a PCI device.
-fn pci_read_ids(bus: u8, device: u8, function: u8) -> (u16, u16) {
-    let value = pci_read_dword(bus, device, function, PCI_REG_VENDOR_ID);
-    (value as u16, (value >> 16) as u16)
 }
 
 /// Read base class, subclass, and programming interface from a PCI device.

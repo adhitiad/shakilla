@@ -11,13 +11,16 @@ For any kernel, ABI or userland change:
    marker on the serial console and exits with QEMU isa-debug-exit code 33.
 4. Report the real observed serial output or exit code in the final answer.
 
-**⚠️ HARUS 0 WARNING DAN 0 ERROR**
+**⚠️ ZERO WARNINGS AND ZERO ERRORS REQUIRED**
 
-- Warning count harus **nol** sebelum claim selesai
-- Error count harus **nol** sebelum claim selesai
-- **Usahakan wajib 0 warning dengan tidak menurunkan performa dan security** - warning tidak boleh di-ab-abikan tanpa perbaikan yang tepat
-- Perbaiki dengan teknik yang tepat (hapus kode yang tidak terpakai, tambahkan underscore prefix untuk variabel yang disengaja, atau gunakan attribute yang tepat seperti `#[allow(dead_code)]` hanya untuk kode yang memang belum dipakai tapi dijadwalkan untuk Task masa depan)
-- **Pernah** menurunkan performa atau security hanya untuk menghilangkan warning - selalu cari solusi yang menjaga integritas kode
+- Warning count must be **zero** before claiming completion.
+- Error count must be **zero** before claiming completion.
+- Fix warnings with the right technique (delete unused code, prefix intentionally unused
+  variables with `_`, or use an item-level `#[allow(dead_code)]` only for code that is
+  genuinely unused but scheduled for a future task). Do not silence them with module-wide
+  blanket attributes such as `#![allow(unused)]`.
+- **Never** sacrifice performance or security just to remove a warning — always look for a
+  solution that preserves code integrity.
 
 Never say "it boots", "it runs" or "it works" based only on compilation.
 

@@ -90,11 +90,15 @@ Each claimed USB capability has a repeatable device-level test. Unsupported path
 - **QEMU Exit Code**: 33 (success marker)
 
 ### Compiler Warnings
-- **All warnings resolved**: 0 warnings, 0 errors
-- Added `#![allow(dead_code)]` to USB module files for TASK-15 driver framework preparation
-- Added `#![allow(static_mut_refs)]` for kernel-wide static mut globals (USB_DEVICES, HID_DEVICES)
-- Added `#![allow(unused_unsafe)]` for necessary unsafe blocks accessing static mut
+- **All warnings resolved**: 0 warnings, 0 errors (`cargo check -p shakilla-kernel --target x86_64-unknown-none`)
+- Removed the blanket `#![allow(unused)]`, `#![allow(unused_imports)]` and `#![allow(unused_unsafe)]` attributes and fixed every underlying warning: unused imports deleted, unnecessary `unsafe` blocks removed, unnecessary `mut` and unused bindings dropped, dead helpers deleted
+- Remaining module-level allows are narrow and justified: `#![allow(dead_code)]` on USB modules for scaffolding consumed by TASK-15, and `#![allow(static_mut_refs)]` for the kernel-wide `static mut` USB globals pending the TASK-15 interior-mutability refactor
+
+### Test Contract
+- `USB_DESCRIPTOR_SELFTEST_OK` and `USB_ENUMERATION_OK` are entries of `REQUIRED_MARKERS` in `xtask/src/qemu/mod.rs`; `USB_DESCRIPTOR_SELFTEST_FAIL` is a failure marker
+- A descriptor self-test failure calls `init_failed`, so the kernel exits QEMU with the failure code instead of continuing boot
+- `USB_DEVICE_COUNT` is incremented only after a device is fully parsed and stored; `USB_ENUMERATION_OK` is printed only when at least one device was stored
 
 ### Rules Updated
-- Updated `.agents/rules/05-verification.md` dan `AGENTS.md` untuk menerapkan hard rule: **WAJIB 0 warning, 0 error** sebelum claim selesai
-- Warning tidak boleh di-ab-abikan tanpa perbaikan yang tepat
+- Updated `.agents/rules/05-verification.md` and `AGENTS.md` with the hard rule: **zero warnings, zero errors** before claiming completion
+- Warnings are never silenced without a proper fix; module-wide blanket attributes such as `#![allow(unused)]` are forbidden

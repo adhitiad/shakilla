@@ -4,9 +4,7 @@
 //! enumerating USB devices connected to UHCI controllers.
 
 #![allow(dead_code)] // Constants and structs for TASK-15 driver framework
-#![allow(unused_unsafe)] // Static mut refs needed for kernel-wide USB globals
 
-use crate::arch::{inb, outb, outl};
 use crate::usb::uhci::{PORTSC0, PORTSC1, PORTSC_CCS, uhci_controller};
 use crate::usb::uhci_interrupt::uhci_interrupt_poll;
 use crate::usb::uhci_transfer::uhci_control_transfer;
@@ -96,26 +94,22 @@ pub fn usb_enumerate_devices() {
     crate::kprintln!("[USB] Enumerating USB devices...");
 
     for port in 0..2 {
-        let port_connected = unsafe {
-            if let Some(ref mut ctrl) = uhci_controller() {
-                ctrl.poll_ports();
-                // Check if device is present on this port
-                let port_reg = if port == 0 { PORTSC0 } else { PORTSC1 };
-                let val = ctrl.read_reg(port_reg);
-                val & PORTSC_CCS != 0
-            } else {
-                false
-            }
+        let port_connected = if let Some(ref mut ctrl) = uhci_controller() {
+            ctrl.poll_ports();
+            // Check if device is present on this port
+            let port_reg = if port == 0 { PORTSC0 } else { PORTSC1 };
+            let val = ctrl.read_reg(port_reg);
+            val & PORTSC_CCS != 0
+        } else {
+            false
         };
 
         if port_connected {
             // A UHCI port must be reset before the attached device can be
             // addressed; the reset also enables the port.
-            let reset_result = unsafe {
-                match uhci_controller() {
-                    Some(ctrl) => ctrl.reset_port(port),
-                    None => Err("no UHCI controller"),
-                }
+            let reset_result = match uhci_controller() {
+                Some(ctrl) => ctrl.reset_port(port),
+                None => Err("no UHCI controller"),
             };
             match reset_result {
                 Ok(()) => enumerate_device(port),
@@ -165,13 +159,10 @@ fn enumerate_device(port: u8) {
         descriptor_buf[7]
     );
 
-    // Step 2: Assign device address.
-    let device_address = unsafe {
-        USB_DEVICE_COUNT + 1
-    };
-    unsafe {
-        USB_DEVICE_COUNT += 1;
-    }
+    // Step 2: Assign device address. The address is reserved for this device
+    // until enumeration succeeds; USB_DEVICE_COUNT is incremented only when
+    // the fully parsed device is stored below.
+    let device_address = unsafe { USB_DEVICE_COUNT + 1 };
 
     if let Err(e) = usb_set_address(device_address) {
         crate::kprintln!(
@@ -306,13 +297,22 @@ fn enumerate_device(port: u8) {
         descriptor: Some(full_desc),
     };
 
+    let mut stored = false;
     unsafe {
         for i in 0..USB_DEVICES.len() {
             if USB_DEVICES[i].is_none() {
                 USB_DEVICES[i] = Some(device);
+                USB_DEVICE_COUNT += 1;
+                stored = true;
                 break;
             }
         }
+    }
+    if !stored {
+        crate::kprintln!(
+            "[USB] No free device slot for address {}",
+            device_address
+        );
     }
 }
 
@@ -396,10 +396,8 @@ pub fn usb_enumerate_all() {
 /// USB device enumeration and HID input polling alive.
 #[allow(dead_code)] // Used by TASK-15 driver framework
 pub fn usb_poll() {
-    unsafe {
-        if let Some(ref mut ctrl) = uhci_controller() {
-            ctrl.poll_ports();
-        }
+    if let Some(ref mut ctrl) = uhci_controller() {
+        ctrl.poll_ports();
     }
     uhci_interrupt_poll();
     crate::usb::uvc_stream::uvc_poll();

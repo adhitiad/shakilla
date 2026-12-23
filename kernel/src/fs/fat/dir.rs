@@ -1,8 +1,5 @@
 //! Directory listing, traversal, and entry location.
 
-#![allow(unused)] // Constants and fields for future TASK-28 features
-#![allow(unused_imports)]
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -13,6 +10,7 @@ use crate::fs::fat::table::read_fat_entry;
 /// Entri direktori yang telah diurai.
 #[derive(Debug, Clone)]
 pub struct DirEntry {
+    #[allow(dead_code)] // Retained for directory listing in TASK-28.
     pub name: String,
     pub directory: bool,
     pub first_cluster: u32,
@@ -26,7 +24,8 @@ pub struct DirEntryLocation {
     pub entry: DirEntry,
 }
 
-/// Baca seluruh isi direktori (root atau subdirectory) sebagai daftar entri.
+/// Read a whole directory (root or subdirectory) as a list of entries.
+#[allow(dead_code)] // Retained for directory listing in TASK-28.
 pub fn read_directory<B: BlockDevice>(
     dev: &mut B,
     geometry: &FatGeometry,
@@ -108,7 +107,8 @@ pub fn read_directory<B: BlockDevice>(
     Ok(entries)
 }
 
-/// Ekstrak bagian nama LFN dari entri 32 byte.
+/// Extract the long-file-name part from a 32-byte entry.
+#[allow(dead_code)] // Used by read_directory for TASK-28 directory listing.
 fn lfn_part(entry: &[u8]) -> Option<String> {
     if entry.len() < 32 || entry[11] != crate::fs::fat::bpb::ATTR_LFN {
         return None;
@@ -141,7 +141,8 @@ fn name83_to_string(entry: &[u8]) -> String {
     if ext_str.is_empty() { base } else { format!("{}.{}", base, ext_str) }
 }
 
-/// Cari entri dengan nama `target` (case-insensitive).
+/// Find an entry by name (case-insensitive).
+#[allow(dead_code)] // Retained for directory lookup in TASK-28.
 pub fn find_entry<'a>(entries: &'a [DirEntry], target: &str) -> Option<&'a DirEntry> {
     entries.iter().find(|e| e.name.eq_ignore_ascii_case(target))
 }

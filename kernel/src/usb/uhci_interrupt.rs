@@ -8,10 +8,9 @@
 //! data to `hid_process_input()`.
 
 #![allow(dead_code)] // Functions and consts for TASK-15 driver framework
-#![allow(unused_unsafe)] // Static mut refs needed for kernel-wide USB globals
 
 use crate::memory::frame::{alloc_frame, phys_to_virt};
-use crate::usb::hid::{hid_process_input, HID_DEVICES};
+use crate::usb::hid::hid_process_input;
 use crate::usb::uhci::{
     FRAME_LIST_SIZE, UhciController, uhci_controller,
 };
@@ -205,6 +204,10 @@ pub fn uhci_interrupt_init(
 /// When a qTD completes with data, the data is copied and delivered to
 /// `hid_process_input()`, then the qTD is re-submitted for the next poll.
 pub fn uhci_interrupt_poll() {
+    // SAFETY: single-CPU kernel; `INTERRUPT_TRANSFERS` entries are created by
+    // `uhci_interrupt_init` and never freed, and `qtd_virt`/`data_virt` point
+    // into those persistent DMA buffers, so the raw accesses stay valid for
+    // the transfer's lifetime.
     unsafe {
         for i in 0..INTERRUPT_TRANSFERS.len() {
             let transfer = match INTERRUPT_TRANSFERS[i].as_mut() {
@@ -216,7 +219,7 @@ pub fn uhci_interrupt_poll() {
             }
 
             // Check qTD completion (Active bit cleared by HC).
-            let status = unsafe { read_volatile(&(*transfer.qtd_virt).status) };
+            let status = read_volatile(&(*transfer.qtd_virt).status);
             if status & QTD_STATUS_ACTIVE != 0 {
                 // Not yet completed; HC will process when it reaches this slot.
                 continue;
@@ -240,10 +243,8 @@ pub fn uhci_interrupt_poll() {
             if actual_length > 0 && actual_length <= INTERRUPT_MAX_PACKET {
                 // Copy data from DMA buffer.
                 let mut data = [0u8; INTERRUPT_MAX_PACKET];
-                unsafe {
-                    for j in 0..actual_length {
-                        data[j] = transfer.data_virt.add(j).read();
-                    }
+                for j in 0..actual_length {
+                    data[j] = transfer.data_virt.add(j).read();
                 }
 
                 // Toggle data PID for next transaction.

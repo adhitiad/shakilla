@@ -9,15 +9,6 @@ use shakilla_abi::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// `FILE_NAMES_INFORMATION` entry header (variable length).
-#[repr(C)]
-pub struct FileNamesInformation {
-    pub next_entry_offset: u32,
-    pub file_index: u32,
-    pub file_name_length: u32,
-    pub file_name: [u16; 1],
-}
-
 /// `NtQueryDirectoryFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN,
 ///                       PUNICODE_STRING, PVOID, ULONG, FILE_INFORMATION_CLASS,
 ///                       BOOLEAN)`

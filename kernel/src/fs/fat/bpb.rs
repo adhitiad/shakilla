@@ -1,7 +1,5 @@
 //! BPB (BIOS Parameter Block) parsing and volume geometry.
 
-#![allow(unused)] // Constants and fields for future TASK-28 features
-
 use crate::drivers::block::{BlockError, SECTOR_SIZE};
 
 /// End-of-chain marker (FAT12/16).
@@ -25,8 +23,10 @@ pub struct FatGeometry {
     pub bytes_per_sector: u16,
     pub sectors_per_cluster: u8,
     pub reserved_sectors: u16,
+    #[allow(dead_code)] // Parsed BPB geometry field retained for TASK-28 validation.
     pub num_fats: u8,
     pub root_entry_count: u16,
+    #[allow(dead_code)] // Parsed BPB geometry field retained for TASK-28 validation.
     pub sectors_per_fat: u16,
     pub first_data_sector: u64,
     pub first_root_sector: u64,

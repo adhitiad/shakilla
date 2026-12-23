@@ -126,6 +126,7 @@ UVC_CONSUMER_OK
 [USB] Found HID interface: class=0x3 subclass=0x0001 protocol=0x01
 [USB INT] Interrupt IN polling: dev=1, ep=0x81, slot=1, interval=10
 [USB] Enumeration complete: 1 device(s) found.
+USB_ENUMERATION_OK
 [xtask] QEMU exit code: 33
 ```
 

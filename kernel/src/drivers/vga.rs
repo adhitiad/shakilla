@@ -9,8 +9,6 @@
 //!   CRT controller index port: 0x3D4, data port: 0x3D5
 //!   Cursor registers: index 0x0A (start), 0x0B (end), 0x0E/0x0F (position)
 
-#![allow(unused)] // Functions for console output (TASK-05)
-
 use crate::arch::outb;
 use crate::memory::frame::phys_offset;
 use core::ptr::{read_volatile, write_volatile};
@@ -74,8 +72,6 @@ const DEFAULT_ATTRIBUTE: VgaAttribute = VgaAttribute::new(VgaColor::LightGray, V
 /// CRT controller registers for cursor control.
 const CRT_INDEX: u16 = 0x3D4;
 const CRT_DATA: u16 = 0x3D5;
-const REG_CURSOR_START: u8 = 0x0A;
-const REG_CURSOR_END: u8 = 0x0B;
 const REG_CURSOR_HIGH: u8 = 0x0E;
 const REG_CURSOR_LOW: u8 = 0x0F;
 
@@ -118,66 +114,6 @@ fn set_cursor(row: usize, col: usize) {
     }
 }
 
-/// Read the current cursor position.
-fn cursor_pos() -> (usize, usize) {
-    let guard = CURSOR.lock();
-    *guard
-}
-
-/// Scroll the screen up by one row, clearing the last row.
-fn scroll_up() {
-    for row in 1..VGA_HEIGHT {
-        for col in 0..VGA_WIDTH {
-            let ch = read_cell(row, col);
-            write_cell(row - 1, col, ch);
-        }
-    }
-    for col in 0..VGA_WIDTH {
-        write_cell(VGA_HEIGHT - 1, col, VgaChar {
-            ascii: b' ',
-            attribute: DEFAULT_ATTRIBUTE,
-        });
-    }
-}
-
-/// Write a single character at the current cursor position, advancing the
-/// cursor and scrolling if necessary.
-fn put_char_at_cursor(byte: u8) {
-    let mut cursor = CURSOR.lock();
-    let (mut row, mut col) = *cursor;
-    drop(cursor);
-
-    match byte {
-        b'\n' => {
-            row += 1;
-            col = 0;
-        }
-        b'\r' => {
-            col = 0;
-        }
-        byte => {
-            write_cell(row, col, VgaChar {
-                ascii: byte,
-                attribute: DEFAULT_ATTRIBUTE,
-            });
-            col += 1;
-        }
-    }
-
-    if col >= VGA_WIDTH {
-        col = 0;
-        row += 1;
-    }
-    if row >= VGA_HEIGHT {
-        scroll_up();
-        row = VGA_HEIGHT - 1;
-    }
-
-    let mut cursor = CURSOR.lock();
-    *cursor = (row, col);
-    set_cursor(row, col);
-}
-
 /// Clear the entire screen with spaces and reset cursor to (0, 0).
 pub fn clear() {
     for row in 0..VGA_HEIGHT {
@@ -192,13 +128,6 @@ pub fn clear() {
     *cursor = (0, 0);
     drop(cursor);
     set_cursor(0, 0);
-}
-
-/// Write a string to the VGA text buffer at the current cursor position.
-pub fn write_str(s: &str) {
-    for byte in s.bytes() {
-        put_char_at_cursor(byte);
-    }
 }
 
 /// CGA-compatible 16-colour palette used by the RGB preview sink.

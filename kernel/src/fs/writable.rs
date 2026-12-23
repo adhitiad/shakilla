@@ -5,8 +5,6 @@
 //! like `C:/Shakilla/Dir/file.txt` is stored under the full normalized name,
 //! and directory enumeration lists entries by splitting on `/`.
 
-#![allow(unused)] // Methods for future TASK-28 features
-
 use alloc::{string::String, vec::Vec};
 use core::cmp::min;
 use shakilla_abi::*;
@@ -56,11 +54,6 @@ impl WritableFs {
 
     /// Find a file by normalized path.
     fn find_index(&self, name: &str) -> Option<usize> {
-        self.files.iter().position(|(n, _)| n == name)
-    }
-
-    /// Find a file by normalized path (mutable).
-    fn find_index_mut(&mut self, name: &str) -> Option<usize> {
         self.files.iter().position(|(n, _)| n == name)
     }
 
@@ -153,10 +146,5 @@ impl WritableFs {
     /// Number of files.
     pub fn len(&self) -> usize {
         self.files.len()
-    }
-
-    /// True when empty.
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
     }
 }
