@@ -21,7 +21,7 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | In progress | Timer preemption, SMP and per-CPU scheduling |
 | [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | In progress — Phases A-F done; VRAM discovery gated on TASK-15 | Virtual memory, page faults, allocator and reclamation maturity |
 | [TASK-15](TASK-15-driver-framework-and-hardware-support-matrix.md) | P1 | In progress | Driver model and staged hardware coverage |
-| [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | Not started | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
+| [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | In progress — Phases A-F done; open items gated on TASK-13/TASK-17 | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
 | [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md) | P1 | Not started | Performance telemetry and reproducible benchmarks |
 | [TASK-18](TASK-18-storage-io-optimization.md) | P1 | Not started | Block I/O queues, caching and storage performance |
 | [TASK-19](TASK-19-graphics-pipeline-and-gpu-acceleration.md) | P2 | Not started | Software composition and staged GPU acceleration |

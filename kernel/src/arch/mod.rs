@@ -3,6 +3,7 @@
 pub mod acpi;
 pub mod aml;
 pub mod apic;
+pub mod cpu;
 pub mod fpu;
 pub mod gdt;
 pub mod idt;
@@ -141,6 +142,47 @@ pub fn rdtsc() -> u64 {
         asm!("rdtsc", out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
     }
     ((high as u64) << 32) | low as u64
+}
+
+/// Serializing timestamp read: LFENCE retires prior instructions before the
+/// counter is read, which removes most reordering noise from short
+/// measurements. The TSC is still uncalibrated against wall time; cycles are
+/// comparable within one run only.
+#[inline]
+pub fn rdtsc_ordered() -> u64 {
+    let low: u32;
+    let high: u32;
+    unsafe {
+        asm!(
+            "lfence",
+            "rdtsc",
+            out("eax") low,
+            out("edx") high,
+            options(nostack, preserves_flags),
+        );
+    }
+    ((high as u64) << 32) | low as u64
+}
+
+/// Read extended control register `index` (XCR0 = 0).
+///
+/// Only valid when CR4.OSXSAVE is set; callers check CPUID.1:ECX.OSXSAVE
+/// (`arch::cpu::probe::Feature::Osxsave`) first.
+#[inline]
+pub fn xgetbv(index: u32) -> u64 {
+    let (eax, edx): (u32, u32);
+    // SAFETY: the caller guarantees CR4.OSXSAVE; XGETBV reads XCR[index]
+    // without touching memory.
+    unsafe {
+        asm!(
+            "xgetbv",
+            in("ecx") index,
+            out("eax") eax,
+            out("edx") edx,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    ((edx as u64) << 32) | eax as u64
 }
 
 /// Write to CR3 (page-table base). Exported for arch-level use; called via

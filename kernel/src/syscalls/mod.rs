@@ -377,6 +377,10 @@ pub fn dispatch(frame: &mut SyscallFrame) {
     };
 
     let mut idle = false;
+    // PML4 root to resume through iretq when schedule() switched threads.
+    // SYSRET would clobber the resumed thread's RCX/R11 (see
+    // `arch::smp::resume_user_frame`).
+    let mut resume: Option<u64> = None;
     match outcome {
         Outcome::Status(status) => {
             // Windows x64 syscall contract: the NTSTATUS returns in RAX. The
@@ -390,21 +394,30 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             state.threads[state.current].frame.rax = frame.rax;
             if preempt && crate::sched::has_other_ready(state) {
                 match crate::sched::schedule(&mut processes, &mut current_idx, frame, cpu) {
-                    crate::sched::ScheduleResult::Switched(root) => unsafe {
-                        crate::arch::write_cr3(root);
-                    },
+                    crate::sched::ScheduleResult::Switched(root) => {
+                        // SAFETY: `root` is the target process's PML4 root and
+                        // the kernel is mapped in every address space.
+                        unsafe { crate::arch::write_cr3(root) };
+                        resume = Some(root);
+                    }
                     crate::sched::ScheduleResult::Idle => idle = true,
-                    crate::sched::ScheduleResult::Same => {}
+                    crate::sched::ScheduleResult::Same => {
+                        resume = Some(crate::arch::read_cr3());
+                    }
                 }
             }
         }
         Outcome::Scheduled => {
             match crate::sched::schedule(&mut processes, &mut current_idx, frame, cpu) {
-                crate::sched::ScheduleResult::Switched(root) => unsafe {
-                    crate::arch::write_cr3(root);
-                },
+                crate::sched::ScheduleResult::Switched(root) => {
+                    // SAFETY: as in the Status arm.
+                    unsafe { crate::arch::write_cr3(root) };
+                    resume = Some(root);
+                }
                 crate::sched::ScheduleResult::Idle => idle = true,
-                crate::sched::ScheduleResult::Same => {}
+                crate::sched::ScheduleResult::Same => {
+                    resume = Some(crate::arch::read_cr3());
+                }
             }
         }
         // The handler already wrote the live frame (VEH context restoration);
@@ -430,5 +443,15 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         // purpose: the next syscall entry restarts from its top.
         drop(processes);
         crate::arch::smp::idle_this_cpu(cpu);
+    }
+
+    if let Some(root) = resume {
+        // A different thread was scheduled: resume it through iretq so its
+        // full register context (including RCX/R11) is restored. The syscall
+        // stack is abandoned on purpose; the next entry restarts from its top.
+        let state = &processes[current_idx].state;
+        let teb = state.threads[state.current].teb;
+        drop(processes);
+        crate::arch::smp::resume_user_frame(root, frame, cpu, teb);
     }
 }

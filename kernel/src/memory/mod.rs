@@ -1,6 +1,7 @@
 //! Memory management: physical frames, kernel heap, per-process paging,
 //! teardown and boot-time invariant self-tests.
 
+pub mod fastmem;
 pub mod frame;
 pub mod heap;
 pub mod paging;

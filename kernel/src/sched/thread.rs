@@ -79,6 +79,11 @@ impl FxSaveArea {
     }
 }
 
+// FXSAVE writes exactly 512 bytes to a 16-byte aligned area; these hold for
+// every build configuration.
+const _: () = assert!(core::mem::size_of::<FxSaveArea>() == 512);
+const _: () = assert!(core::mem::align_of::<FxSaveArea>() >= 16);
+
 /// One schedulable user thread.
 pub struct Thread {
     /// Base scheduling priority in the Windows 0..=31 space (higher runs

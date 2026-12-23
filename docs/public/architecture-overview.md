@@ -35,6 +35,9 @@ statuses above must agree with it.
      kernel heap (`memory::heap::init`);
    - program syscall MSRs and EFER.NXE (`arch::syscall::init`);
    - enable SSE/x87 in CR0/CR4 (`arch::enable_sse`);
+   - probe the calling CPU's features, topology and cache geometry
+     (`arch::cpu::init_this_cpu`; AVX-family features stay off until the OS
+     enables the matching XSAVE state);
    - enumerate PCI and initialize USB (`arch::pci::pci_init`, `usb::usb_init`,
      `usb::usb_enumerate_devices`);
    - bring up the driver framework (`drivers::framework::init`): the framework
@@ -46,7 +49,9 @@ statuses above must agree with it.
      `MEM_SELFTEST_OK` or `MEM_SELFTEST_FAIL <check>` and exits QEMU on
      failure;
    - discover the ACPI interrupt topology (`arch::acpi::discover`) and start
-     application processors, then discover the ACPI power registers
+     application processors, print the per-CPU capability table and the
+     logical-to-core mapping (`arch::cpu::print_summary`, `CPU_INFO_OK`), then
+     discover the ACPI power registers
      (`power::init`: FADT PM1 control blocks, reset register and the DSDT
      `\_Sx_` sleep types);
    - hand control to `process::start`.
@@ -94,6 +99,21 @@ reports total, used and free bytes; the heap is fixed for the kernel lifetime
 under the documented capacity policy (TASK-14 Phase C): the workload peaks at
 ~8.5 MiB of 32 MiB, per-process caps bound growth, and the revisit trigger is
 sustained use above ~16 MiB.
+
+### Fast memory fill/copy (`memory/fastmem/`)
+
+Every frame handed out is zeroed through `fastmem::zero`, so one page-sized
+fill sits on every allocation path (including demand-zero faults). Three
+implementations share one contract: a scalar reference, an SSE2 `movdqu`
+variant (XMM0 saved/restored around use, since the kernel borrows the running
+thread's FPU registers) and ERMS `rep stosb`/`movsb` string instructions.
+Dispatch is decided once per boot from the CPU capability record: SSE2 is
+preferred because QEMU measurements show it about 2x the scalar reference and
+faster than `rep` with and without ERMS; ERMS is only the fallback when SSE2
+is not reported, and the scalar path remains authoritative when nothing is
+reported. A differential suite checks every variant against the scalar
+reference for aligned/unaligned, zero-length, boundary and pseudo-random
+contents with guard bytes (`FASTMEM_OK`).
 
 ### Paging (`memory/paging.rs`)
 
@@ -491,6 +511,12 @@ FILE_END). All other information classes return
   priority ready thread always wins, and equal priorities rotate. A
   lower-priority thread never preempts a higher-priority one; there is no
   aging or priority boost yet, so strict priority can starve low priorities.
+- A process runs on at most one CPU at a time (`ProcessState.owner`): the
+  cross-CPU scheduler paths only take processes nobody else owns. SMP
+  parallelism therefore comes from different processes; threads of one
+  process are time-sliced on a single CPU. TASK-16 Phase E measures
+  intra-process speedup of about 1.0 on `--smp 2`; changing the ownership
+  policy belongs to TASK-13.
 - Context switches copy the selected thread's saved frame into the current
   `SyscallFrame`; the syscall entry stub then restores it and executes `SYSRET`.
   `set_next_user_gs` prepares `GS_BASE`/`KERNEL_GS_BASE` so the epilogue
@@ -498,6 +524,21 @@ FILE_END). All other information classes return
   instead returns through the interrupt stub's `IRETQ`: the handler rewrites
   the saved `InterruptFrame` with the scheduled thread's context and writes the
   TEB directly (the IRQ path has no `swapgs`).
+- A syscall that switches to another thread resumes it through `IRETQ`
+  (`arch::smp::resume_user_frame`), not `SYSRET`: `SYSRET` takes RIP from RCX
+  and RFLAGS from R11, which would overwrite an asynchronously preempted
+  thread's saved RCX/R11. A syscall that keeps running the calling thread
+  still returns through `SYSRET`.
+- x87/SSE state is per thread: every context switch runs `FXSAVE` on the
+  outgoing thread and `FXRSTOR` on the incoming one (eager switching; CR0.TS
+  is never set, so there is no lazy `#NM` ownership protocol). New threads
+  start from the architectural defaults (x87 CW `0x037F`, MXCSR `0x1F80`).
+  The kernel itself is soft-float and must not execute SSE while user state is
+  live, since interrupt entry deliberately does not save the registers again.
+  XSAVE/AVX stays disabled (`CR4.OSXSAVE` clear) until the per-thread area is
+  XSAVE-sized; the CPU capability layer already refuses to report AVX without
+  that OS state. `FPU_OK` verifies MXCSR and x87 CW isolation across
+  concurrent threads, including on `--smp N`.
 - New threads enter through `ntdll!RtlUserThreadStartThunk`, which moves the
   parameter from `R10` into `RCX` and jumps to the start address in `R8`
   (`SYSRET` clobbers `RCX` with the user RIP). When the thread function
@@ -527,6 +568,27 @@ FILE_END). All other information classes return
   exited non-current process's address space (`memory/teardown.rs`), modules,
   allocations and handles, then drops the zombie table entry once no handle or
   blocked wait target still names its PID.
+
+## CPU capability discovery (`arch/cpu/`)
+
+- Every logical CPU probes itself with CPUID during bring-up (the BSP in
+  `kernel_main`, each AP in `smp::ap_entry`) and publishes the result into its
+  own write-once slot. Queries are lock-free: the owner stores with Release and
+  readers load with Acquire; `CpuInfo` is `Copy`, so readers get a snapshot.
+- `arch/cpu/probe` decodes vendor, family/model/stepping, feature bits
+  (leaves 1, 7 and 0x80000001), package topology (leaf 0x1F/0xB, AMD
+  0x80000008/0x8000001E, CPUID.1 fallback) and cache geometry (leaf 4,
+  AMD 0x8000001D or legacy 0x80000005/6).
+- Feature bits mean "safe to use now": AVX/AVX2/AVX-512F are only reported
+  when CPUID.1:ECX.OSXSAVE is set and XCR0 enables the required state.
+  `XGETBV` is never executed otherwise, and `arch::cpu::has` returns false for
+  a CPU that has not reported, keeping scalar fallbacks authoritative.
+- The registry exposes `topology`, `core_of` and `siblings_of` for the
+  scheduler (TASK-13) and the parallel compute runtime (TASK-20). Core ids are
+  system-wide (derived from the APIC id), not package-relative, so cores in
+  different packages never collide.
+- `xtask test` requires `CPU_INFO_OK` and, with `--smp N`, a `[cpuN]` block
+  for every started AP.
 
 ## PE loader (`loader/`)
 

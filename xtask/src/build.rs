@@ -107,6 +107,8 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     let gcc = find_tool("gcc")?;
     let samples = root.join("userland").join("samples");
     let sample_source = samples.join("hello.c");
+    let fpu_source = samples.join("fpu_test.c");
+    let smp_scale_source = samples.join("smp_scale.c");
     let conformance_source = samples.join("conformance.c");
     let conformance_fs_source = samples.join("conformance_fs.c");
     let conformance_proc_source = samples.join("conformance_proc.c");
@@ -127,6 +129,8 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     ])
     .arg(&sample_exe)
     .arg(&sample_source)
+    .arg(&fpu_source)
+    .arg(&smp_scale_source)
     .arg(&conformance_source)
     .arg(&conformance_fs_source)
     .arg(&conformance_proc_source)
