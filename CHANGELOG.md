@@ -57,6 +57,10 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     from the firmware memory map, a DMA32 frame limit (`alloc_frame_below`)
     for UHCI, and a documented decision to keep the bitmap allocator and the
     fixed 32 MiB heap with explicit capacity policy and revisit triggers.
+  - TASK-14 Phase D memory accounting: `VmStats` reserved/committed/resident/
+    private/fixed per process, `[vm]` snapshots at boot, exit and reap, with
+    pinned/reclaimable tracking explicitly deferred to the DMA-ownership and
+    page-cache tasks.
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,

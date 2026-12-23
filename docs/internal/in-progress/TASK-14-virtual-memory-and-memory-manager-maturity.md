@@ -6,7 +6,8 @@
 - Depends on: TASK-05, TASK-10
 - Design notes: [Phase A](../processing/task-14-phase-a-vm-regions.md),
   [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md),
-  [Phase C](../processing/task-14-phase-c-allocator-decision.md)
+  [Phase C](../processing/task-14-phase-c-allocator-decision.md),
+  [Phase D](../processing/task-14-phase-d-accounting.md)
 
 ## Objective
 
@@ -107,6 +108,18 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
   markers; `[bench]` lines are informational.
 
+### Phase D (2026-12-23) — memory accounting and snapshots
+
+- `VmStats` now reports `areas`, `reserved_bytes`, `committed_bytes`,
+  `resident_bytes` (counted from the page tables), `private_bytes` and
+  `fixed_bytes`. `[vm]` snapshots are printed at boot, process exit and reap.
+- Pinned and reclaimable memory are explicitly not tracked: DMA buffers are
+  single-owner (TASK-15) and no reclaim policy exists (TASK-18). This is
+  documented in [the Phase D note](../processing/task-14-phase-d-accounting.md)
+  instead of reporting fake zeros.
+- Evidence: kernel check 0 warnings, lint OK, BIOS/UEFI QEMU exit 33 with all
+  markers.
+
 ## Checklist
 
 - [x] Document VMA, physical-frame, page-table and backing-store invariants.
@@ -116,7 +129,7 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [x] Test stack guard pages, bounded growth and stack overflow behavior.
 - [x] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
 - [x] Choose and justify the physical allocator and kernel heap growth strategy.
-- [ ] Add memory accounting and diagnostic snapshots per process and globally.
+- [x] Add memory accounting and diagnostic snapshots per process and globally.
 - [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
 - [ ] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
 - [ ] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.

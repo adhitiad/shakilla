@@ -61,6 +61,8 @@ pub fn terminate_current_process(
 ) -> Outcome {
     {
         let process = &mut processes[current_idx];
+        let stats = process.state.vm.stats(&process.state.space);
+        crate::memory::print_vm_snapshot("exit", process.pid, stats);
         process.exit_code = status;
         for thread in &mut process.state.threads {
             thread.state = ThreadState::Exited;

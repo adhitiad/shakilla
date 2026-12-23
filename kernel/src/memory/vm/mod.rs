@@ -33,7 +33,7 @@ pub use stack::{StackBounds, StackFault, STACK_GUARD_SIZE};
 
 use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::{
-    PAGE_NX, PAGE_USER, PAGE_WRITABLE, USER_LIMIT,
+    AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE, USER_LIMIT,
 };
 use alloc::vec::Vec;
 use shakilla_abi::{
@@ -127,8 +127,16 @@ impl VmArea {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VmStats {
     pub areas: usize,
+    /// Bytes owned without being committed (reservations and guard regions).
     pub reserved_bytes: u64,
+    /// Bytes in committed areas (private demand-zero plus fixed regions).
     pub committed_bytes: u64,
+    /// Committed pages that currently have a backing frame.
+    pub resident_bytes: u64,
+    /// Committed bytes owned by the user allocator (`Private`).
+    pub private_bytes: u64,
+    /// Committed bytes owned by kernel-created fixed regions.
+    pub fixed_bytes: u64,
 }
 
 /// Sorted, non-overlapping list of areas of one process.
@@ -152,17 +160,40 @@ impl VmList {
         self.areas.clear();
     }
 
-    /// Aggregate reserved/committed byte counts.
-    pub fn stats(&self) -> VmStats {
+    /// Aggregate reserved/committed/resident byte counts. Resident bytes are
+    /// counted by walking the committed areas' page tables, so the call is
+    /// O(committed pages) and belongs in diagnostics, not hot paths.
+    ///
+    /// `pinned` and `reclaimable` are not reported: DMA buffers are owned
+    /// exclusively by their driver (no shared pinning yet, TASK-15) and no
+    /// page-reclaim policy exists (no swap or page cache, TASK-18).
+    pub fn stats(&self, space: &AddressSpace) -> VmStats {
         let mut stats = VmStats {
             areas: self.areas.len(),
             reserved_bytes: 0,
             committed_bytes: 0,
+            resident_bytes: 0,
+            private_bytes: 0,
+            fixed_bytes: 0,
         };
         for area in &self.areas {
             match area.state {
                 VmState::Reserved => stats.reserved_bytes += area.size,
-                VmState::Committed => stats.committed_bytes += area.size,
+                VmState::Committed => {
+                    stats.committed_bytes += area.size;
+                    if area.kind == VmKind::Private {
+                        stats.private_bytes += area.size;
+                    } else {
+                        stats.fixed_bytes += area.size;
+                    }
+                    let mut page = area.base;
+                    while page < area.end() {
+                        if space.translate(page).is_some() {
+                            stats.resident_bytes += PAGE_SIZE;
+                        }
+                        page += PAGE_SIZE;
+                    }
+                }
             }
         }
         stats

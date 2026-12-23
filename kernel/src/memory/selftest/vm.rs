@@ -92,8 +92,11 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     if query(space.root, base).is_some() {
         return Err("vm: reserve mapped a page");
     }
-    let stats = list.stats();
-    if stats.reserved_bytes != 0x10000 || stats.committed_bytes != 0 {
+    let stats = list.stats(space);
+    if stats.reserved_bytes != 0x10000
+        || stats.committed_bytes != 0
+        || stats.resident_bytes != 0
+    {
         return Err("vm: reserve stats wrong");
     }
 
@@ -125,6 +128,13 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     }
     if frame::free_frames() != free_before {
         return Err("vm: commit consumed frames eagerly");
+    }
+    let unbacked = list.stats(space);
+    if unbacked.committed_bytes != 0x2000
+        || unbacked.resident_bytes != 0
+        || unbacked.private_bytes != 0x2000
+    {
+        return Err("vm: demand-zero accounting wrong before touch");
     }
 
     // First touch materializes exactly one zeroed page.
@@ -174,6 +184,10 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     if !resolve_demand_zero(space, base + 0x1000, false, false) {
         return Err("vm: read did not resolve the marker");
     }
+    let resident = list.stats(space);
+    if resident.resident_bytes != 0x2000 || resident.committed_bytes != 0x2000 {
+        return Err("vm: resident accounting wrong after touch");
+    }
 
     // Protect transitions on a present page change the leaf.
     list.protect(space, base, 0x1000, PAGE_READONLY)
@@ -198,7 +212,7 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     if frame::free_frames() != free_before {
         return Err("vm: decommit did not return frames");
     }
-    if list.stats().reserved_bytes != 0x10000 {
+    if list.stats(space).reserved_bytes != 0x10000 {
         return Err("vm: decommit dropped the reservation");
     }
     // Decommitting already reserved pages is a documented no-op.

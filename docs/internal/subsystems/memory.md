@@ -178,6 +178,14 @@ release clear markers; teardown skips them because they own no frame.
   `[mem] <tag> frames total=... banks=... free=... used=... peak=... alloc_ok=...
   alloc_fail=... free_ok=... double_free=... invalid_free=... contig_ok=...
   contig_fail=... | heap total=... used=... free=...`.
+- Per-process accounting: `VmList::stats(&space)` yields `areas`,
+  `reserved_bytes`, `committed_bytes`, `resident_bytes` (present leaves
+  counted from the page tables), `private_bytes` and `fixed_bytes`;
+  `memory::print_vm_snapshot(tag, pid, stats)` prints one `[vm]` line at
+  `boot`, process `exit` and `reap` (just before teardown). `unbacked` is the
+  derived committed-minus-resident demand-zero remainder. Pinned and
+  reclaimable memory are not tracked yet: DMA buffers are single-owner
+  (TASK-15) and there is no reclaim policy (no swap/page cache, TASK-18).
 - Snapshots are emitted at `boot`, `after_selftest` and `exit`
   (`syscalls/process.rs::exit_process`). There is no diagnostic syscall.
 - `memory::selftest::run()` runs once after `arch::syscall::init()` (EFER.NXE)
@@ -236,8 +244,10 @@ that was never made current.
 - **Reclamation:** intermediate tables are freed only on rollback or teardown,
   not when the last leaf is unmapped. Exited thread stacks/TEBs are released
   only at process teardown; zombie process address spaces are released after
-  the next scheduler CR3 switch. No per-frame reference counts, per-process
-  memory accounting, 5-level paging or cross-core TLB shootdown (SMP protocol
-  is TASK-13).
+  the next scheduler CR3 switch. No per-frame reference counts, 5-level paging
+  or cross-core TLB shootdown (SMP protocol is TASK-13); per-process VMA
+  accounting exists but pinned/reclaimable memory is not tracked.
 - **Diagnostics:** global serial-only counters at boot, after self-test and at
-  exit; no user-queryable accounting or historical sampling.
+  exit, plus per-process `[vm]` accounting (reserved/committed/resident/
+  private/fixed) at boot, exit and reap; no user-queryable accounting and no
+  pinned/reclaimable tracking yet.

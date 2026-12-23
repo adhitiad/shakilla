@@ -72,6 +72,8 @@ pub fn finish_syscall(processes: &mut Vec<Process>, current_idx: &mut usize) {
         {
             continue;
         }
+        let stats = process.state.vm.stats(&process.state.space);
+        crate::memory::print_vm_snapshot("reap", process.pid, stats);
         teardown::destroy_space(&process.state.space);
         process.state.vm.clear();
         process.state.modules.clear();

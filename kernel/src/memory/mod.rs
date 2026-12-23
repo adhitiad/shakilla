@@ -50,3 +50,21 @@ pub fn print_snapshot(tag: &str) {
         heap.free_bytes
     );
 }
+
+/// Print one line of per-process virtual-memory accounting with a stable
+/// `[vm]` tag. `unbacked` is committed-but-not-resident memory (demand-zero
+/// pages that have not been touched yet).
+pub fn print_vm_snapshot(tag: &str, pid: u32, stats: vm::VmStats) {
+    crate::kprintln!(
+        "[vm] {} pid={} areas={} reserved={} committed={} resident={} unbacked={} private={} fixed={}",
+        tag,
+        pid,
+        stats.areas,
+        stats.reserved_bytes,
+        stats.committed_bytes,
+        stats.resident_bytes,
+        stats.committed_bytes.saturating_sub(stats.resident_bytes),
+        stats.private_bytes,
+        stats.fixed_bytes
+    );
+}

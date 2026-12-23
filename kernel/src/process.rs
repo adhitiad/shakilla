@@ -235,6 +235,8 @@ pub fn start() -> ! {
         }
     };
 
+    let vm_stats = vm.stats(&space);
+    crate::memory::print_vm_snapshot("boot", PID as u32, vm_stats);
     install_first(Process {
         pid: PID as u32,
         exit_code: 0,
