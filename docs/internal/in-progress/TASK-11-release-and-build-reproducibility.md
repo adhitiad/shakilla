@@ -1,7 +1,7 @@
 # TASK-11 — Release and Build Reproducibility
 
 - Priority: P2
-- Status: Implemented and verified (local boot tests + green tag run 51267504611); awaiting PR merge
+- Status: Done — PR #14 merged
 - Audit: A-11
 - Depends on: TASK-01, TASK-02
 - Design note: [processing/task-11-release-and-build-reproducibility.md](../processing/task-11-release-and-build-reproducibility.md)

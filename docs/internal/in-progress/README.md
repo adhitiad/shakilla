@@ -16,7 +16,7 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | Done — PR #11 merged | Deterministic input and QEMU tests |
 | [TASK-09](TASK-09-usb-driver-validation.md) | P2 | Done — PR #12 merged | USB driver validation |
 | [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Done — PR #13 merged | Memory invariants and stress tests |
-| [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | In progress — workflow and tag run verified; awaiting PR review and merge | Release gates and build provenance |
+| [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Done — PR #14 merged | Release gates and build provenance |
 | [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Not started | Evidence-based project status |
 | [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | Not started | Timer preemption, SMP and per-CPU scheduling |
 | [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | Not started | Virtual memory, page faults, allocator and reclamation maturity |

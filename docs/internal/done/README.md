@@ -68,3 +68,15 @@ evidence and the date it passed the PR merge gate.
   files), QEMU BIOS + UEFI exit code 33 with `TLS_CALLBACK_OK` marker. Evidence:
   `docs/internal/done/TASK-04-pe-loader-hardening.md`; log files at
   `E:\opencode\tmp\task04/`.
+- **TASK-11 — Release and build reproducibility** (2026-12-23, PR #14 merged
+  into `main`, merge commit `482620c`). The release workflow now gates on lint,
+  Clippy and release-mode BIOS + UEFI boot tests of the shipped images, records
+  `MANIFEST.txt` provenance, verifies `SHA256SUMS`, publishes atomically
+  through a draft release, and derives notes from the exact `CHANGELOG.md`
+  section. `xtask test` gained `--release`, and the WSL QEMU path tolerates a
+  missing disk image. Evidence: release run
+  [51267504611](https://github.com/adhitiad/shakilla/actions/runs/51267504611)
+  green on tag `v0.0.1-alpha`; PR #14 CI green at `f4053bd`; local BIOS + UEFI
+  release boot tests exit code 33. Details:
+  [`in-progress/TASK-11-release-and-build-reproducibility.md`](../in-progress/TASK-11-release-and-build-reproducibility.md);
+  reproducibility limits: [`reproducibility.md`](../reproducibility.md).
