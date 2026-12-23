@@ -7,6 +7,25 @@ tag (`alpha`, `beta`, `rc`, or none); the full naming convention is defined in
 stays under `[Unreleased]`; each released version gets a `## [vX.Y.Z[-tag]] -
 YYYY-MM-DD` heading that matches its git tag exactly.
 
+## [v0.0.1-alpha] - 2026-12-23
+
+### Added
+
+- First prerelease of Shakilla: an x86_64 OS with its own kernel and a
+  Windows-compatible userland (`ntdll.dll` as the syscall layer, `kernel32.dll`
+  Win32 wrappers, real PE32+ loading). BIOS and UEFI boot are verified in QEMU
+  on this tag (exit code 33, all required serial markers).
+- Release bundle: BIOS and UEFI disk images, `ntdll.dll`, `kernel32.dll`,
+  `hello.exe`, `child.exe`, the initramfs, both serial logs, `MANIFEST.txt`
+  provenance, `SHA256SUMS` and third-party notices.
+
+### Notes
+
+- This prerelease is not bit-for-bit reproducible; see
+  [docs/internal/reproducibility.md](docs/internal/reproducibility.md).
+- Windows API coverage, deviations and known defects:
+  [docs/public/api-reference.md](docs/public/api-reference.md).
+
 ## [Unreleased]
 
 ### Added
