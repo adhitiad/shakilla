@@ -2,13 +2,12 @@
 //! and NtYieldExecution. The wait syscalls (NtWaitForSingleObject /
 //! NtWaitForMultipleObjects) live in `waits.rs`.
 
-use super::memory;
+use super::thread_setup::{map_pages, register_thread_regions, rollback_thread, write_teb};
 use super::{handles as ht, user, Outcome, Process, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use crate::memory::frame::PAGE_SIZE;
-use crate::memory::paging::{AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use crate::memory::vm::{self, VmError, STACK_GUARD_SIZE};
 use crate::sched::thread::{Thread, ThreadState};
-use crate::win::environment::PEB_ADDR;
 use shakilla_abi::*;
 
 /// User stacks for created threads grow downward from this region.
@@ -17,62 +16,6 @@ const THREAD_STACK_SIZE: u64 = 0x0010_0000; // 1 MiB
 /// Per-thread TEB pages live above the main TEB/PEB region.
 const TEB_POOL_BASE: u64 = 0x0000_0000_6100_0000;
 const MAX_STACK_SIZE: u64 = 16 * 1024 * 1024;
-
-const USER_RW_NOEXEC: u64 = PAGE_USER | PAGE_WRITABLE | PAGE_NX;
-
-// TEB field offsets (Windows x64).
-const TEB_STACK_BASE: u64 = 0x08;
-const TEB_STACK_LIMIT: u64 = 0x10;
-const TEB_SELF: u64 = 0x30;
-const TEB_UNIQUE_PROCESS: u64 = 0x40;
-const TEB_UNIQUE_THREAD: u64 = 0x48;
-const TEB_PEB: u64 = 0x60;
-
-fn map_pages(space: &AddressSpace, base: u64, size: u64) -> Result<(), i32> {
-    let mut offset = 0u64;
-    while offset < size {
-        if space
-            .map_new_page(base + offset, USER_RW_NOEXEC)
-            .is_none()
-        {
-            // Release pages mapped before the failure so a failed syscall
-            // leaves no partial stack/TEB region behind.
-            memory::unmap_and_free(space, base, offset);
-            return Err(STATUS_NO_MEMORY);
-        }
-        offset += PAGE_SIZE;
-    }
-    Ok(())
-}
-
-fn write_teb(
-    space: &AddressSpace,
-    teb: u64,
-    pid: u64,
-    tid: u64,
-    stack_base: u64,
-    stack_top: u64,
-) -> Result<(), i32> {
-    space
-        .write_u64(teb + TEB_STACK_BASE, stack_top)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    space
-        .write_u64(teb + TEB_STACK_LIMIT, stack_base)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    space
-        .write_u64(teb + TEB_SELF, teb)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    space
-        .write_u64(teb + TEB_UNIQUE_PROCESS, pid)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    space
-        .write_u64(teb + TEB_UNIQUE_THREAD, tid)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    space
-        .write_u64(teb + TEB_PEB, PEB_ADDR)
-        .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-    Ok(())
-}
 
 /// `NtCreateThread(PHANDLE, ULONG StackSize, ULONG_PTR StartAddress,
 ///                 ULONG_PTR Parameter, ULONG CreationFlags, PULONG ThreadId)`
@@ -152,10 +95,15 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
 
     let stack_index = state.next_stack_index;
     let teb_index = state.next_teb_index;
-    // Each created thread consumes whole 1 MiB stack slots from
-    // THREAD_STACK_BASE, so a stack larger than 1 MiB (up to 16 MiB) gets
-    // enough contiguous slots instead of colliding with the previous one.
-    let stack_slots = match size.checked_add(THREAD_STACK_SIZE - 1) {
+    // Each created thread consumes whole 1 MiB slots from THREAD_STACK_BASE.
+    // A slot holds the usable stack plus one reserved guard region below it,
+    // so a stack larger than 1 MiB (up to 16 MiB) still gets enough
+    // contiguous slots instead of colliding with the previous one.
+    let slot_size = match size.checked_add(STACK_GUARD_SIZE) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let stack_slots = match slot_size.checked_add(THREAD_STACK_SIZE - 1) {
         Some(rounded) => rounded / THREAD_STACK_SIZE,
         None => return Outcome::Status(STATUS_NO_MEMORY),
     };
@@ -177,18 +125,32 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
         Some(value) => value,
         None => return Outcome::Status(STATUS_NO_MEMORY),
     };
-    let stack_base = stack_top - size;
-    if stack_base < THREAD_STACK_BASE || teb >= TEB_POOL_BASE + 0x1000_0000 {
+    let stack_base = match stack_top.checked_sub(size) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    let guard_base = match stack_base.checked_sub(STACK_GUARD_SIZE) {
+        Some(value) => value,
+        None => return Outcome::Status(STATUS_NO_MEMORY),
+    };
+    if guard_base < THREAD_STACK_BASE || teb >= TEB_POOL_BASE + 0x1000_0000 {
         return Outcome::Status(STATUS_NO_MEMORY);
     }
     // The fixed 1 MiB stack slots and the TEB pool can overlap other
     // mappings: a stack larger than one slot, or enough threads to reach the
     // main stack/TEB region. `map_page` overwrites an existing leaf entry
     // silently, so reject ranges that are not free instead (TASK-05).
-    if !state.space.is_range_free(stack_base, size)
+    // Reserved-only ranges (stack guards, MEM_RESERVE regions) have no page
+    // table entry, so the VMA list is checked too (TASK-14).
+    if !state.space.is_range_free(guard_base, slot_size)
         || !state.space.is_range_free(teb, PAGE_SIZE)
+        || state.vm.overlaps(guard_base, slot_size).is_some()
+        || state.vm.overlaps(teb, PAGE_SIZE).is_some()
     {
         return Outcome::Status(STATUS_CONFLICTING_ADDRESSES);
+    }
+    if !state.vm.has_capacity(3) {
+        return Outcome::Status(STATUS_NO_MEMORY);
     }
 
     // Map the new thread's stack and TEB. Every failure path below rolls
@@ -199,27 +161,27 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
         return Outcome::Status(status);
     }
     if let Err(status) = map_pages(&state.space, teb, PAGE_SIZE) {
-        memory::unmap_and_free(&state.space, stack_base, size);
+        vm::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
     let initial_rsp = stack_top - 8;
     if let Err(status) = user::write_u64(&state.space, initial_rsp, exit_trampoline) {
-        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-        memory::unmap_and_free(&state.space, stack_base, size);
+        vm::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        vm::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
     let tid = state.next_tid;
     if let Err(status) = write_teb(&state.space, teb, pid as u64, tid as u64, stack_base, stack_top) {
-        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-        memory::unmap_and_free(&state.space, stack_base, size);
+        vm::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        vm::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(status);
     }
 
     let handle = match ht::allocate(&mut state.handles) {
         Some(handle) => handle,
         None => {
-            memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-            memory::unmap_and_free(&state.space, stack_base, size);
+            vm::unmap_and_free(&state.space, teb, PAGE_SIZE);
+            vm::unmap_and_free(&state.space, stack_base, size);
             return Outcome::Status(STATUS_NO_MEMORY);
         }
     };
@@ -230,8 +192,8 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
         handle,
         ht::Handle::Thread { pid, tid },
     ) {
-        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-        memory::unmap_and_free(&state.space, stack_base, size);
+        vm::unmap_and_free(&state.space, teb, PAGE_SIZE);
+        vm::unmap_and_free(&state.space, stack_base, size);
         return Outcome::Status(STATUS_NO_MEMORY);
     }
 
@@ -264,22 +226,39 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
     // failing with STATUS_INVALID_PARAMETER for every allocated slot.
     thread.tls = alloc::vec![None; state.tls_slots];
 
+    // Register the new regions before publishing the handle: every failure
+    // path below releases them through `rollback_thread`.
+    if let Err(error) = register_thread_regions(
+        &mut state.vm,
+        &state.space,
+        guard_base,
+        stack_base,
+        size,
+        teb,
+    ) {
+        ht::remove(&mut state.handles, handle);
+        rollback_thread(state, guard_base, stack_base, size, teb);
+        return Outcome::Status(if error == VmError::OutOfMemory {
+            STATUS_NO_MEMORY
+        } else {
+            STATUS_CONFLICTING_ADDRESSES
+        });
+    }
+
     // Deliver the output parameters before the thread becomes schedulable.
-    // If either write fails, the handle and the mappings are rolled back and
-    // no thread runs. The handle write is the commit point for user
+    // If either write fails, the handle, mappings and VMA records are rolled
+    // back and no thread runs. The handle write is the commit point for user
     // visibility.
     if tid_ptr != 0 {
         if let Err(status) = user::write_u32(&state.space, tid_ptr, tid) {
             ht::remove(&mut state.handles, handle);
-            memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-            memory::unmap_and_free(&state.space, stack_base, size);
+            rollback_thread(state, guard_base, stack_base, size, teb);
             return Outcome::Status(status);
         }
     }
     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
         ht::remove(&mut state.handles, handle);
-        memory::unmap_and_free(&state.space, teb, PAGE_SIZE);
-        memory::unmap_and_free(&state.space, stack_base, size);
+        rollback_thread(state, guard_base, stack_base, size, teb);
         return Outcome::Status(status);
     }
 

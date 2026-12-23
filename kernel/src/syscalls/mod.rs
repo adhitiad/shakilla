@@ -23,6 +23,7 @@ pub mod reap;
 pub mod threads;
 pub mod tls;
 pub mod time;
+pub mod thread_setup;
 pub mod user;
 pub mod waits;
 
@@ -36,16 +37,11 @@ use crate::memory::paging::AddressSpace;
 use crate::sched::thread::{Thread, ThreadState};
 
 pub use crate::win::handles;
+use crate::memory::vm::VmList;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use shakilla_abi::*;
 use spin::Mutex;
-
-/// One virtual allocation region owned by the process.
-pub struct Allocation {
-    pub base: u64,
-    pub size: u64,
-}
 
 /// A registered vectored exception handler.
 pub struct VeHandler {
@@ -80,7 +76,9 @@ pub struct SavedUserContext {
 /// Kernel-side state of one process.
 pub struct ProcessState {
     pub space: AddressSpace,
-    pub allocations: Vec<Allocation>,
+    /// Virtual-memory areas of this address space: allocator regions plus the
+    /// fixed kernel-created mappings (TASK-14).
+    pub vm: VmList,
     pub modules: Vec<LoadedModule>,
     pub fs: Initramfs,
     pub threads: Vec<Thread>,

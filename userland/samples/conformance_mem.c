@@ -207,12 +207,74 @@ static void check_process_churn(void) {
     }
 }
 
+/* Reserve/commit/decommit/release semantics of the VMA-backed allocator
+   (TASK-14 Phase A). */
+static void check_vm_regions(void) {
+    DWORD before = g_failures;
+    unsigned char *reserved =
+        (unsigned char *)VirtualAlloc(0, 0x10000, 0x2000 /* MEM_RESERVE */, 0x04);
+    if (reserved == 0) {
+        fail("vm_reserve");
+    } else {
+        /* A second reservation must be distinct even though the first has no
+           mapped page yet: address ownership is not page-table presence. */
+        unsigned char *second =
+            (unsigned char *)VirtualAlloc(0, 0x10000, 0x2000, 0x04);
+        if (second == 0 || second == reserved) {
+            fail("vm_reserve_distinct");
+        }
+        unsigned char *committed = (unsigned char *)VirtualAlloc(
+            reserved, 0x2000, 0x1000 /* MEM_COMMIT */, 0x04);
+        if (committed != reserved) {
+            fail("vm_commit_base");
+        } else {
+            reserved[0] = 0x5A;
+            reserved[0x1FFF] = 0xA5;
+            if (reserved[0] != 0x5A || reserved[0x1FFF] != 0xA5) {
+                fail("vm_commit_roundtrip");
+            }
+            if (VirtualAlloc(reserved, 0x1000, 0x1000, 0x04) != 0) {
+                fail("vm_double_commit");
+            }
+            if (!VirtualFree(reserved, 0x2000, 0x4000 /* MEM_DECOMMIT */)) {
+                fail("vm_decommit");
+            } else {
+                committed = (unsigned char *)VirtualAlloc(
+                    reserved, 0x2000, 0x1000, 0x04);
+                if (committed != reserved || reserved[0] != 0 ||
+                    reserved[0x1FFF] != 0) {
+                    fail("vm_recommit_zero");
+                }
+            }
+        }
+        if (VirtualFree(reserved, 0x1000, 0x8000 /* MEM_RELEASE */)) {
+            fail("vm_release_nonzero");
+        }
+        if (!VirtualFree(reserved, 0, 0x8000)) {
+            fail("vm_release");
+        }
+        if (second != 0 && !VirtualFree(second, 0, 0x8000)) {
+            fail("vm_release_second");
+        }
+    }
+    /* Flags the allocator does not implement are rejected, not ignored. */
+    if (VirtualAlloc(0, 0x1000, 0x2000 | 0x100000 /* MEM_TOP_DOWN */, 0x04) != 0) {
+        fail("vm_unsupported_flag");
+    }
+    if (g_failures == before) {
+        print("VM_REGION_OK\r\n");
+    } else {
+        print("VM_REGION_FAIL\r\n");
+    }
+}
+
 /* Suite entry point for TASK-10 stress checks (called by run_conformance). */
 void check_conformance_memory(void) {
     DWORD before = g_failures;
     check_memory_churn();
     check_thread_churn();
     check_process_churn();
+    check_vm_regions();
     if (g_failures == before) {
         print("MEM_STRESS_OK\r\n");
     } else {

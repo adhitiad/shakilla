@@ -16,6 +16,7 @@
 
 mod frames;
 mod paging;
+mod vm;
 
 use super::{frame, paging as paging_api};
 use alloc::vec::Vec;
@@ -25,6 +26,7 @@ use alloc::vec::Vec;
 pub fn run() -> Result<(), &'static str> {
     frames::basic_checks()?;
     paging::isolation_and_permissions()?;
+    vm::region_semantics()?;
 
     let baseline = frame::stats();
     let kernel_root = crate::arch::read_cr3();

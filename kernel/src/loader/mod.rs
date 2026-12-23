@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::AddressSpace;
+use crate::memory::vm::{align_up, VmError, VmKind, VmList, VmState};
 use exports::lookup_export;
 use pe::Pe;
 
@@ -41,6 +42,25 @@ pub struct LoadedImage {
 fn is_user_image_range(base: u64, size: u64) -> bool {
     (FALLBACK_START / 4..USER_LIMIT).contains(&base)
         && base.checked_add(size).is_some_and(|end| end <= USER_LIMIT)
+}
+
+/// Register a loaded image's mapped range in the process VMA list so later
+/// reservations cannot reuse image addresses. Interior protections are
+/// per-section and stay authoritative in the page tables.
+pub fn register_image_region(
+    vm: &mut VmList,
+    space: &AddressSpace,
+    image: &LoadedImage,
+) -> Result<(), VmError> {
+    let size = align_up(image.size_of_image as u64, PAGE_SIZE).ok_or(VmError::InvalidRange)?;
+    vm.register_fixed(
+        space,
+        image.base,
+        size,
+        shakilla_abi::PAGE_EXECUTE_READ,
+        VmKind::Image,
+        VmState::Committed,
+    )
 }
 
 /// Load `data` into `space`, register it in `modules`, and return its base and

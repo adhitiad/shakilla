@@ -1,9 +1,10 @@
 # TASK-14 — Virtual Memory and Memory Manager Maturity
 
 - Priority: P1
-- Status: Not started
+- Status: In progress (Phase A implemented on branch `task-14-vm-regions`)
 - Evidence: `docs/public/architecture-overview.md` (Memory management; paging; page-fault behavior)
 - Depends on: TASK-05, TASK-10
+- Design note (Phase A): [task-14-phase-a-vm-regions.md](../processing/task-14-phase-a-vm-regions.md)
 
 ## Objective
 
@@ -44,13 +45,42 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Prevent freeing frames still mapped, pinned or visible to DMA.
 - Define kernel/user isolation and protection invariants, including NX, supervisor permissions and guard regions.
 
+## Progress
+
+### Phase A (2026-12-23) — VM regions, allocator semantics, guard policy
+
+- `kernel/src/memory/vm/` (mod, manage, search, stack) implements the VMA
+  model: sorted non-overlapping areas with reservation identity, state
+  (Reserved/Committed), protection and kind; reserve/commit/decommit/release/
+  protect/register_fixed/remove_fixed; base-0 search over VMAs plus page
+  tables; atomic rollback on every failure.
+- `ProcessState.vm: VmList` replaces the old `Vec<Allocation>`. Images, main
+  stack, stack guard, TEB/PEB/parameters, trampoline and created-thread
+  stacks/guards/TEBs are registered as fixed areas the allocator cannot
+  modify.
+- `NtAllocateVirtualMemory` supports reserve-only, partial commit and
+  reserve+commit; `NtFreeVirtualMemory` supports `MEM_DECOMMIT` (keeps the
+  reservation) and `MEM_RELEASE` (removes it).
+- Every stack has a reserved 64 KiB guard below it; `StackBounds` classifies
+  guard/committed faults and caps growth at the declared maximum. Current
+  layouts declare no slack, so the guard is a hard bound until Phase B adds
+  demand paging.
+- Evidence: `cargo run -p xtask -- lint` → `[lint] checked 145 source files:
+  OK`; `cargo check -p shakilla-kernel --target x86_64-unknown-none` → 0
+  warnings, 0 errors; `cargo run -p xtask -- test` (BIOS) and `--firmware
+  uefi` → QEMU exit code 33 with `MEM_SELFTEST_OK`, `VM_REGION_OK`,
+  `MEM_STRESS_OK`, `CONFORM_ALL_OK`, `USER_EXIT_OK`.
+- Not yet in this phase: fault classification, demand-zero, allocator/heap
+  redesign, accounting snapshots, user `VirtualProtect`, W^X validation and
+  TLB shootdown contract (gated on TASK-13 remote shootdown, still deferred).
+
 ## Checklist
 
-- [ ] Document VMA, physical-frame, page-table and backing-store invariants.
+- [x] Document VMA, physical-frame, page-table and backing-store invariants.
 - [ ] Add structured page-fault classification and test not-present versus protection faults.
 - [ ] Implement demand-zero pages for an explicitly limited set of anonymous mappings.
-- [ ] Test reserve/commit/decommit/release semantics and invalid or overlapping ranges.
-- [ ] Test stack guard pages, bounded growth and stack overflow behavior.
+- [x] Test reserve/commit/decommit/release semantics and invalid or overlapping ranges.
+- [x] Test stack guard pages, bounded growth and stack overflow behavior.
 - [ ] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
 - [ ] Choose and justify the physical allocator and kernel heap growth strategy.
 - [ ] Add memory accounting and diagnostic snapshots per process and globally.

@@ -81,6 +81,36 @@ lifetime; allocation failure from the global allocator is fatal. Clippy denies
 | `0x1_0000_0000`..`0x3_0000_0000` | Loader fallback base window |
 | `0x1000_0000_0000`, `0x1800_0000_0000`, `0x2800_0000_0000` | Kernel image, bootloader stack, physical direct map (shared) |
 
+## Virtual-memory areas (`memory/vm/`)
+
+TASK-14 Phase A replaces the per-allocation record list with an explicit VMA
+model. `ProcessState.vm` is a `VmList` of sorted, non-overlapping `VmArea`
+records `{ base, size, reservation, state, protect, kind }`:
+
+- `state` is `Reserved` (address range owned, no page mapped) or `Committed`
+  (every page in the area is mapped).
+- `reservation` is the base returned by the original reservation. Commit and
+  decommit split one reservation into several areas that share it; release
+  acts on the whole reservation from its base.
+- `kind` records who created the area: `Private` (allocator-owned), `Image`,
+  `Stack`, `Guard`, `Teb`, `Environment`, `Trampoline`. Only `Private` areas
+  can be changed through the user allocator API.
+
+Operations (`reserve`, `commit`, `decommit`, `release`, `protect`,
+`register_fixed`, `remove_fixed`) are atomic: a rejected or failed operation
+restores the previous list and page-table state. The zero-based search
+consults both the VMA list and the page tables, so a reserved-only range is
+never handed out twice. Images, the main stack, its guard, TEB/PEB/parameters,
+the trampoline and created-thread stacks/TEBs are registered at creation, so
+allocator placements and thread stacks cannot overlap them.
+
+Stack policy (`memory/vm/stack.rs`): every stack has a 64 KiB reserved guard
+below it (`STACK_GUARD_SIZE`) with no page mapped. The main stack is 1 MiB and
+created thread stacks are 1 MiB..16 MiB. `StackBounds` classifies guard and
+committed fault addresses and caps growth at the declared maximum; the current
+layouts declare no slack, so the guard is a hard bound until the fault handler
+adds growth.
+
 ## Invariants
 
 1. **Frame ownership:** each usable frame is free or owned by exactly one
@@ -102,6 +132,13 @@ lifetime; allocation failure from the global allocator is fatal. Clippy denies
 6. **Teardown:** `destroy_space` clears every PML4 entry (including shared
    supervisor copies) before freeing children/root, and never touches shared
    kernel tables themselves.
+7. **VMA ownership:** every user address range has at most one owner in the
+   VMA list, and areas never overlap. A range is allocatable only when it is
+   free in both the VMA list and the page tables. Fixed kernel-created areas
+   are never modified by the user allocator API.
+8. **VMA atomicity:** reserve/commit/decommit/release/protect either complete
+   fully or leave the VMA list and page tables exactly as they were. Frames are
+   only freed after their translation is cleared.
 
 ## Diagnostics and self-tests
 
@@ -155,11 +192,12 @@ that was never made current.
 - **Heap:** fixed 32 MiB; exit snapshot after the full workload shows
   8,450,144 bytes used and 25,104,288 bytes free; no growth or per-allocation
   failure handling at the global-allocator boundary.
-- **Virtual memory surface:** no VMA/region metadata; only
-  `MEM_RESERVE | MEM_COMMIT` with base-0 search in `0x7000_0000..0x7F00_0000`
-  at 64 KiB granularity, 256 MiB per-call cap; no `MEM_DECOMMIT`, user
-  `VirtualProtect`, demand paging, copy-on-write, shared memory, swap or huge
-  pages. Pages are eagerly zeroed and mapped via `alloc_frame`.
+- **Virtual memory surface:** the VMA model above tracks ownership;
+  `MEM_RESERVE`, partial `MEM_COMMIT` and `MEM_DECOMMIT` are supported with a
+  base-0 search in `0x7000_0000..0x7F00_0000` at 64 KiB granularity and a
+  256 MiB per-call cap. There is no user `VirtualProtect` syscall yet, no
+  demand paging, copy-on-write, shared memory, swap or huge pages. Pages are
+  eagerly zeroed and mapped via `alloc_frame` on commit.
 - **Page faults:** kernel faults are fatal; there is no fault fixup,
   demand-zero or growth path. User faults are routed through VEH only.
 - **Reclamation:** intermediate tables are freed only on rollback or teardown,

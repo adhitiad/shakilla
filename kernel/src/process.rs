@@ -8,6 +8,7 @@ use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
 use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use crate::memory::vm::{VmKind, VmList, VmState};
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
 use crate::syscalls::{
@@ -77,12 +78,16 @@ pub fn start() -> ! {
         Some(space) => space,
         None => fatal("out of memory creating the process address space"),
     };
+    let mut vm = VmList::new();
     let mut modules: Vec<LoadedModule> = Vec::new();
 
     let ntdll = match loader::load_image(&space, ntdll_data, "ntdll.dll", &mut modules) {
         Ok(image) => image,
         Err(error) => fatal(error),
     };
+    if loader::register_image_region(&mut vm, &space, &ntdll).is_err() {
+        fatal("failed to register the ntdll image region");
+    }
     crate::kprintln!(
         "[loader] ntdll.dll base={:#x} size={:#x}",
         ntdll.base,
@@ -93,6 +98,9 @@ pub fn start() -> ! {
         Ok(image) => image,
         Err(error) => fatal(error),
     };
+    if loader::register_image_region(&mut vm, &space, &kernel32).is_err() {
+        fatal("failed to register the kernel32 image region");
+    }
     crate::kprintln!(
         "[loader] kernel32.dll base={:#x} size={:#x}",
         kernel32.base,
@@ -105,6 +113,9 @@ pub fn start() -> ! {
     };
     if exe.is_dll || exe.entry == 0 {
         fatal("Apps/hello.exe is not an executable with an entry point");
+    }
+    if loader::register_image_region(&mut vm, &space, &exe).is_err() {
+        fatal("failed to register the hello.exe image region");
     }
     crate::kprintln!(
         "[loader] hello.exe base={:#x} entry={:#x} size={:#x}",
@@ -124,6 +135,9 @@ pub fn start() -> ! {
         Ok(env) => env,
         Err(error) => fatal(error),
     };
+    if environment::register_regions(&mut vm, &space).is_err() {
+        fatal("failed to register the environment regions");
+    }
 
     // SAFETY: `SyscallFrame` is a plain register snapshot; zero is a valid
     // starting context. The main thread enters user mode through `enter_user_asm`
@@ -177,6 +191,19 @@ pub fn start() -> ! {
     if space.protect_page(EXCEPTION_TRAMPOLINE_ADDR as u64, PAGE_USER | PAGE_NX).is_err() {
         fatal("failed to protect exception trampoline page");
     }
+    if vm
+        .register_fixed(
+            &space,
+            EXCEPTION_TRAMPOLINE_ADDR as u64,
+            crate::memory::frame::PAGE_SIZE,
+            shakilla_abi::PAGE_READONLY,
+            VmKind::Trampoline,
+            VmState::Committed,
+        )
+        .is_err()
+    {
+        fatal("failed to register the exception trampoline region");
+    }
 
     // Register the user-mode exception dispatcher so the IDT can invoke VEH
     // handlers when exceptions occur in ring 3.
@@ -214,7 +241,7 @@ pub fn start() -> ! {
         resources_released: false,
         state: ProcessState {
             space,
-            allocations: Vec::new(),
+            vm,
             modules,
             fs: initramfs,
             threads: vec![main_thread],

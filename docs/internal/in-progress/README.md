@@ -19,7 +19,7 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Done — PR #14 merged | Release gates and build provenance |
 | [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Done — PR #16 merged | Evidence-based project status |
 | [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | In progress | Timer preemption, SMP and per-CPU scheduling |
-| [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | Not started | Virtual memory, page faults, allocator and reclamation maturity |
+| [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | In progress — Phase A (VMA model) | Virtual memory, page faults, allocator and reclamation maturity |
 | [TASK-15](TASK-15-driver-framework-and-hardware-support-matrix.md) | P1 | Not started | Driver model and staged hardware coverage |
 | [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | Not started | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
 | [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md) | P1 | Not started | Performance telemetry and reproducible benchmarks |

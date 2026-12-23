@@ -30,6 +30,21 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 
 ### Added
 
+- TASK-14 Phase A virtual-memory areas (VMA) and allocator semantics:
+  - `kernel/src/memory/vm/` with sorted non-overlapping `VmArea` records
+    (reservation identity, `Reserved`/`Committed` state, protection, kind),
+    reserve/commit/decommit/release/protect operations with atomic rollback,
+    and base-0 search that consults the VMA list as well as the page tables.
+  - `ProcessState.vm: VmList` replaces the old allocation record list;
+    images, stacks, guards, TEB/PEB and thread regions are registered as fixed
+    areas the allocator cannot modify.
+  - `NtAllocateVirtualMemory` supports reserve-only and partial commit;
+    `NtFreeVirtualMemory` supports `MEM_DECOMMIT` while keeping the
+    reservation. `MEM_RELEASE` still removes the whole reservation.
+  - Reserved 64 KiB guard region below every user stack plus `StackBounds`
+    classification and bounded-growth policy.
+  - Kernel self-test coverage in `memory::selftest::vm` and userland
+    `VM_REGION_OK` conformance checks (new required marker).
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,

@@ -152,10 +152,10 @@ static void check_console(void) {
 
 /* NtAllocateVirtualMemory/NtFreeVirtualMemory constraints and error paths. */
 static void check_virtual_memory(void) {
-    /* MEM_COMMIT alone is not supported: STATUS_NOT_SUPPORTED -> 50. */
+    /* MEM_COMMIT without an address is not a valid request: 87. */
     LPVOID r = VirtualAlloc(0, 4096, 0x1000, 0x04);
     DWORD e = GetLastError();
-    expect_alloc_fail("valloc_commit_only", r, e, ERR_NOT_SUPPORTED);
+    expect_alloc_fail("valloc_commit_only", r, e, ERR_INVALID_PARAMETER);
     /* Unknown protection: STATUS_INVALID_PARAMETER -> 87. */
     r = VirtualAlloc(0, 4096, 0x3000, 0x400);
     e = GetLastError();
@@ -183,8 +183,9 @@ static void check_virtual_memory(void) {
     p[0] = 0x5A;
     p[8191] = 0xA5;
     if (p[0] != 0x5A || p[8191] != 0xA5) fail("valloc_roundtrip");
-    /* MEM_DECOMMIT is not supported: STATUS_NOT_SUPPORTED -> 50. */
-    expect_false("vfree_decommit", VirtualFree(p, 0, 0x4000), ERR_NOT_SUPPORTED);
+    /* MEM_DECOMMIT requires a non-zero size: 87. */
+    expect_false("vfree_decommit_zero_size", VirtualFree(p, 0, 0x4000),
+                 ERR_INVALID_PARAMETER);
     /* MEM_RELEASE with a non-zero size is rejected: 87. */
     expect_false("vfree_release_nonzero_size", VirtualFree(p, 4096, 0x8000),
                  ERR_INVALID_PARAMETER);

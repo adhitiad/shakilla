@@ -13,6 +13,8 @@
 use super::super::memory::paging::{
     AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE,
 };
+use super::super::memory::vm::{VmError, VmKind, VmList, VmState, STACK_GUARD_SIZE};
+use shakilla_abi::{PAGE_NOACCESS, PAGE_READWRITE};
 
 /// Values filled into the user-mode environment structures.
 pub struct Environment {
@@ -226,4 +228,54 @@ pub fn setup_process(
         teb: TEB_ADDR,
         initial_rsp,
     })
+}
+
+/// Register the stack, guard and environment pages mapped by
+/// [`setup_process`] in the process VMA list (TASK-14). The guard owns the
+/// addresses below the stack without mapping a page, so a fault there is
+/// distinguishable from a demand-zero fault.
+pub fn register_regions(vm: &mut VmList, space: &AddressSpace) -> Result<(), VmError> {
+    let guard_base = STACK_BASE - STACK_GUARD_SIZE;
+    vm.register_fixed(
+        space,
+        guard_base,
+        STACK_GUARD_SIZE,
+        PAGE_NOACCESS,
+        VmKind::Guard,
+        VmState::Reserved,
+    )?;
+    vm.register_fixed(
+        space,
+        STACK_BASE,
+        STACK_SIZE,
+        PAGE_READWRITE,
+        VmKind::Stack,
+        VmState::Committed,
+    )?;
+    vm.register_fixed(
+        space,
+        TEB_ADDR,
+        PAGE_SIZE,
+        PAGE_READWRITE,
+        VmKind::Teb,
+        VmState::Committed,
+    )?;
+    for address in [PEB_ADDR, PARAMS_ADDR] {
+        vm.register_fixed(
+            space,
+            address,
+            PAGE_SIZE,
+            PAGE_READWRITE,
+            VmKind::Environment,
+            VmState::Committed,
+        )?;
+    }
+    vm.register_fixed(
+        space,
+        STRINGS_ADDR,
+        STRINGS_SIZE,
+        PAGE_READWRITE,
+        VmKind::Environment,
+        VmState::Committed,
+    )
 }

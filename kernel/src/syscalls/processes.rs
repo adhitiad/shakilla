@@ -12,6 +12,7 @@ use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
 use crate::memory::paging::{ADDR_MASK, AddressSpace};
 use crate::memory::teardown;
+use crate::memory::vm::VmList;
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
 use crate::win::environment;
@@ -116,11 +117,20 @@ pub fn create_process(
         Some(space) => space,
         None => return Outcome::Status(STATUS_NO_MEMORY),
     };
+    let mut vm = VmList::new();
     let mut modules: Vec<LoadedModule> = Vec::new();
     for (data, name) in [(ntdll_data, "ntdll.dll"), (kernel32_data, "kernel32.dll")] {
-        if loader::load_image(&space, data, name, &mut modules).is_err() {
-            teardown::destroy_space(&space);
-            return Outcome::Status(STATUS_INVALID_PARAMETER);
+        match loader::load_image(&space, data, name, &mut modules) {
+            Ok(image) => {
+                if loader::register_image_region(&mut vm, &space, &image).is_err() {
+                    teardown::destroy_space(&space);
+                    return Outcome::Status(STATUS_NO_MEMORY);
+                }
+            }
+            Err(_) => {
+                teardown::destroy_space(&space);
+                return Outcome::Status(STATUS_INVALID_PARAMETER);
+            }
         }
     }
     let image = match loader::load_image(&space, image_data, &image_name, &mut modules) {
@@ -133,6 +143,10 @@ pub fn create_process(
     if image.entry == 0 {
         teardown::destroy_space(&space);
         return Outcome::Status(STATUS_INVALID_PARAMETER);
+    }
+    if loader::register_image_region(&mut vm, &space, &image).is_err() {
+        teardown::destroy_space(&space);
+        return Outcome::Status(STATUS_NO_MEMORY);
     }
 
     // Allocate the PID. The process table is never indexed by handle values;
@@ -165,6 +179,10 @@ pub fn create_process(
             return Outcome::Status(STATUS_NO_MEMORY);
         }
     };
+    if environment::register_regions(&mut vm, &space).is_err() {
+        teardown::destroy_space(&space);
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
     main_thread_frame.user_rsp = env.initial_rsp;
     drop(env);
 
@@ -268,7 +286,7 @@ pub fn create_process(
         resources_released: false,
         state: ProcessState {
             space,
-            allocations: Vec::new(),
+            vm,
             modules,
             fs,
             threads: Vec::from([main_thread]),

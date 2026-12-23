@@ -6,6 +6,7 @@ pub mod heap;
 pub mod paging;
 pub mod selftest;
 pub mod teardown;
+pub mod vm;
 
 /// Combined frame-allocator and kernel-heap diagnostic snapshot.
 #[derive(Debug, Clone, Copy)]

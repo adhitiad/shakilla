@@ -73,7 +73,7 @@ pub fn finish_syscall(processes: &mut Vec<Process>, current_idx: &mut usize) {
             continue;
         }
         teardown::destroy_space(&process.state.space);
-        process.state.allocations.clear();
+        process.state.vm.clear();
         process.state.modules.clear();
         process.state.handles.clear();
         process.resources_released = true;
