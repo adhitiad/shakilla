@@ -121,6 +121,9 @@ pub fn usb_enumerate_devices() {
         "[USB] Enumeration complete: {} device(s) found.",
         unsafe { USB_DEVICE_COUNT }
     );
+    if unsafe { USB_DEVICE_COUNT } > 0 {
+        crate::kprintln!("USB_ENUMERATION_OK");
+    }
 }
 
 /// Enumerate a single USB device on the given port.

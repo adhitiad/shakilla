@@ -58,7 +58,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     arch::enable_sse();
     arch::pci::pci_init();
     usb::usb_init();
-    usb::usb_enumerate_devices();
+    usb::usb_enumerate_and_mark();
     drivers::vga::init();
 
     kprintln!(

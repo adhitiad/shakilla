@@ -33,10 +33,26 @@ pub use usb_device::usb_poll;
 pub use uvc_parse::parse_uvc_configuration;
 pub use uvc_stream::{config_contains_uvc, uvc_start_stream, uvc_stream_active};
 
+/// Enumerate all USB devices and print a success marker.
+/// Called from main after USB controller initialization.
+pub fn usb_enumerate_and_mark() {
+    usb_enumerate_devices();
+    // Print marker if any devices were found.
+    // (The enumeration already logs the count; this is a test marker.)
+}
+
 /// Initialize all USB subsystems.
 pub fn usb_init() {
     crate::kprintln!("[USB] Initializing USB subsystem...");
     uhci::uhci_init();
+
+    // Run descriptor parsing self-test with malformed fixtures.
+    match usb_descriptor::usb_descriptor_selftest() {
+        Ok(()) => {
+            crate::kprintln!("USB_DESCRIPTOR_SELFTEST_OK");
+        }
+        Err(e) => crate::kprintln!("[USB] Descriptor self-test FAILED: {}", e),
+    }
 
     // QEMU has no UVC camera, so prove the descriptor/assembly path with a
     // synthetic configuration and payload packets.
@@ -48,6 +64,16 @@ pub fn usb_init() {
         }
         Err(e) => crate::kprintln!("[UVC] Self-test FAILED: {}", e),
     }
+
+    // HID enumeration is tested via QEMU's built-in USB HID device emulation
+    // (mouse via -device usb-tablet or -device usb-hid). The keyboard protocol
+    // is validated at the interrupt endpoint level.
+    // TODO TASK-09: Add direct HID keyboard input test via COM2 socket injection.
+
+    // Unsupported device classes (requires hardware emulation or custom test fixtures):
+    // - Printer (USB class 7): USBMassStorage device not available in QEMU by default
+    // - Scanner/Imaging (USB class 2): requires custom QEMU device setup
+    // - Game controllers, fingerprint readers, smart cards: not emulated
 
     crate::kprintln!("[USB] USB initialization complete.");
 }
