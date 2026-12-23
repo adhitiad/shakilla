@@ -6,6 +6,11 @@
 
 use super::frame::{self, phys_to_virt, PAGE_SIZE};
 
+mod demand;
+pub use demand::{
+    demand_zero_pending, map_demand_zero, resolve_demand_zero, resolve_demand_zero_current,
+};
+
 pub const PAGE_PRESENT: u64 = 1 << 0;
 pub const PAGE_WRITABLE: u64 = 1 << 1;
 pub const PAGE_USER: u64 = 1 << 2;
@@ -28,6 +33,10 @@ pub const PAGE_HUGE: u64 = 1 << 7;
 /// Global bit. Defined for completeness; not used by current paging code.
 #[allow(dead_code)]
 pub const PAGE_GLOBAL: u64 = 1 << 8;
+/// Software marker (CPU ignores it when the present bit is clear): the page is
+/// committed but has no backing frame yet, so the first access must be served
+/// with a zeroed page (TASK-14 demand-zero).
+pub const PAGE_DEMAND_ZERO: u64 = 1 << 9;
 pub const PAGE_NX: u64 = 1 << 63;
 /// Physical address mask for page-table entries (52-bit physical addresses).
 pub const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
@@ -188,7 +197,18 @@ impl AddressSpace {
     /// is freed and its parent entry cleared before returning `Err`, so a
     /// failed mapping leaves no partial page-table chain behind.
     pub fn map_page(&self, va: u64, pa: u64, flags: u64) -> Result<(), ()> {
-        if va & (PAGE_SIZE - 1) != 0 || pa & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
+        if pa & (PAGE_SIZE - 1) != 0 {
+            return Err(());
+        }
+        let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
+        self.map_leaf(va, (pa & ADDR_MASK) | leaf_flags | PAGE_PRESENT)
+    }
+
+    /// Write a raw leaf entry, creating intermediate tables on demand with the
+    /// same rollback as [`AddressSpace::map_page`]. Shared by present mappings
+    /// and demand-zero markers.
+    pub(crate) fn map_leaf(&self, va: u64, value: u64) -> Result<(), ()> {
+        if va & (PAGE_SIZE - 1) != 0 || va >= USER_LIMIT {
             return Err(());
         }
         // SAFETY: All page-table frames are owned by this address space and the
@@ -223,8 +243,7 @@ impl AddressSpace {
                 };
                 table = next;
             }
-            let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
-            write_entry(table, index(va, 0), (pa & ADDR_MASK) | leaf_flags | PAGE_PRESENT);
+            write_entry(table, index(va, 0), value);
         }
         Ok(())
     }
@@ -295,10 +314,16 @@ impl AddressSpace {
         unsafe {
             let (table, idx) = walk_user_leaf(self.root, va).ok_or(())?;
             let entry = read_entry(table, idx);
+            let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
             if entry & PAGE_PRESENT == 0 {
+                // Reprogram an unresolved demand-zero marker without
+                // materializing it.
+                if entry & PAGE_DEMAND_ZERO != 0 {
+                    write_entry(table, idx, leaf_flags | PAGE_DEMAND_ZERO);
+                    return Ok(());
+                }
                 return Err(());
             }
-            let leaf_flags = (flags & !ADDR_MASK) & !PAGE_HUGE;
             write_entry(table, idx, (entry & ADDR_MASK) | leaf_flags | PAGE_PRESENT);
         }
         crate::arch::invlpg(va);
@@ -318,6 +343,11 @@ impl AddressSpace {
             let (table, idx) = walk_user_leaf(self.root, va)?;
             let entry = read_entry(table, idx);
             if entry & PAGE_PRESENT == 0 {
+                // An unresolved demand-zero marker is still owned: clear it
+                // so decommit/release really forget the range.
+                if entry & PAGE_DEMAND_ZERO != 0 {
+                    write_entry(table, idx, 0);
+                }
                 return None;
             }
             write_entry(table, idx, 0);

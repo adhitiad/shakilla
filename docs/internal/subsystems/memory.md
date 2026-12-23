@@ -87,8 +87,9 @@ TASK-14 Phase A replaces the per-allocation record list with an explicit VMA
 model. `ProcessState.vm` is a `VmList` of sorted, non-overlapping `VmArea`
 records `{ base, size, reservation, state, protect, kind }`:
 
-- `state` is `Reserved` (address range owned, no page mapped) or `Committed`
-  (every page in the area is mapped).
+- `state` is `Reserved` (address range owned, no page mapped) or `Committed`.
+  Fixed kernel areas are fully mapped when committed; private anonymous areas
+  carry demand-zero markers until first access.
 - `reservation` is the base returned by the original reservation. Commit and
   decommit split one reservation into several areas that share it; release
   acts on the whole reservation from its base.
@@ -108,8 +109,19 @@ Stack policy (`memory/vm/stack.rs`): every stack has a 64 KiB reserved guard
 below it (`STACK_GUARD_SIZE`) with no page mapped. The main stack is 1 MiB and
 created thread stacks are 1 MiB..16 MiB. `StackBounds` classifies guard and
 committed fault addresses and caps growth at the declared maximum; the current
-layouts declare no slack, so the guard is a hard bound until the fault handler
-adds growth.
+layouts declare no slack, so the guard is a hard bound.
+
+## Demand-zero faults (`memory/paging/demand.rs`, `memory/vm/fault.rs`)
+
+`VmList::commit` records a not-present leaf entry carrying
+`PAGE_DEMAND_ZERO` plus the requested protection instead of mapping a page.
+The first access resolves it: the #PF handler classifies the error code, and
+only a user not-present fault on a marker that allows the access is served
+with one zeroed frame. Protection violations, reserved-bit faults, shadow-stack
+faults and kernel faults are never resolved. `user::check_range` applies the
+same resolver to syscall buffers, so a fresh `VirtualAlloc` buffer can be
+passed to `ReadFile`/`WriteFile` without an eager page. Unmap, decommit and
+release clear markers; teardown skips them because they own no frame.
 
 ## Invariants
 
@@ -139,6 +151,12 @@ adds growth.
 8. **VMA atomicity:** reserve/commit/decommit/release/protect either complete
    fully or leave the VMA list and page tables exactly as they were. Frames are
    only freed after their translation is cleared.
+9. **Demand-zero markers:** a committed private page is either present with
+   its recorded protection or a not-present marker with the same protection.
+   A marker is materialized only for a user-accessible page compatible with
+   the access; it never masks a protection violation or a kernel fault.
+10. **Marker ownership:** markers own no frame. Unmap, decommit and release
+    clear them, and teardown ignores them because they hold no frame.
 
 ## Diagnostics and self-tests
 
@@ -195,11 +213,13 @@ that was never made current.
 - **Virtual memory surface:** the VMA model above tracks ownership;
   `MEM_RESERVE`, partial `MEM_COMMIT` and `MEM_DECOMMIT` are supported with a
   base-0 search in `0x7000_0000..0x7F00_0000` at 64 KiB granularity and a
-  256 MiB per-call cap. There is no user `VirtualProtect` syscall yet, no
-  demand paging, copy-on-write, shared memory, swap or huge pages. Pages are
-  eagerly zeroed and mapped via `alloc_frame` on commit.
-- **Page faults:** kernel faults are fatal; there is no fault fixup,
-  demand-zero or growth path. User faults are routed through VEH only.
+  256 MiB per-call cap. Committed private pages are demand-zero: a zeroed frame
+  is materialized on first access. There is no user `VirtualProtect` syscall
+  yet, no copy-on-write, shared memory, swap or huge pages.
+- **Page faults:** kernel faults are fatal. User not-present faults on
+  committed private anonymous pages are demand-zero resolved before VEH;
+  protection violations and guard hits still go to VEH only (no stack
+  growth yet).
 - **Reclamation:** intermediate tables are freed only on rollback or teardown,
   not when the last leaf is unmapped. Exited thread stacks/TEBs are released
   only at process teardown; zombie process address spaces are released after

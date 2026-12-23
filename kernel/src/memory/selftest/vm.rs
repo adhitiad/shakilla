@@ -10,9 +10,13 @@
 //! fixed-region rules (TASK-14 Phase A).
 
 use super::super::frame;
-use super::super::paging::{self, query, AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use super::super::paging::{
+    self, demand_zero_pending, query, resolve_demand_zero, AddressSpace, PAGE_NX, PAGE_USER,
+    PAGE_WRITABLE,
+};
 use super::super::teardown;
 use super::super::vm::{
+    fault::{FaultClass, PageFaultError},
     StackBounds, StackFault, VmError, VmKind, VmList, VmState, ALLOC_GRANULARITY,
     STACK_GUARD_SIZE,
 };
@@ -27,6 +31,7 @@ const FIXED: u64 = 0x0000_0A00_0000_0000;
 /// Run every VMA check in a private address space and verify that teardown
 /// restores the exact frame baseline.
 pub fn region_semantics() -> Result<(), &'static str> {
+    fault_classification()?;
     let baseline = frame::free_frames();
     let kernel_root = crate::arch::read_cr3();
     let space = AddressSpace::new(kernel_root).ok_or("vm: address space allocation failed")?;
@@ -41,6 +46,36 @@ pub fn region_semantics() -> Result<(), &'static str> {
     teardown::destroy_space(&space);
     if frame::free_frames() != baseline {
         return Err("vm: teardown did not restore the frame baseline");
+    }
+    Ok(())
+}
+
+/// Error-code decoding: not-present versus protection versus reserved-bit.
+fn fault_classification() -> Result<(), &'static str> {
+    let cases: [(u64, FaultClass); 8] = [
+        (0x0, FaultClass::NotPresent),  // kernel read, absent
+        (0x2, FaultClass::NotPresent),  // kernel write, absent
+        (0x4, FaultClass::NotPresent),  // user read, absent
+        (0x6, FaultClass::NotPresent),  // user write, absent
+        (0x1, FaultClass::Protection),  // kernel read, present
+        (0x3, FaultClass::Protection),  // kernel write, present
+        (0x5, FaultClass::Protection),  // user read, present
+        (0x9, FaultClass::ReservedBit), // present + reserved bit
+    ];
+    for (raw, expected) in cases {
+        if PageFaultError::new(raw).class() != expected {
+            return Err("vm: fault classification wrong");
+        }
+    }
+    let user_write_fetch = PageFaultError::new(0x16);
+    if !user_write_fetch.user()
+        || !user_write_fetch.write()
+        || !user_write_fetch.instruction_fetch()
+    {
+        return Err("vm: fault error bits wrong");
+    }
+    if PageFaultError::new(0x40).class() != FaultClass::ShadowStack {
+        return Err("vm: shadow-stack fault not classified");
     }
     Ok(())
 }
@@ -73,8 +108,8 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     list.release(space, second)
         .map_err(|_| "vm: release second failed")?;
 
-    // Partial commit maps exactly the requested pages, zeroed. Warm the
-    // page-table path first so frame accounting below counts only leaves.
+    // Partial commit records demand-zero markers instead of mapping pages.
+    // Warm the page-table path first so later accounting counts only leaves.
     list.commit(space, base, 0x1000, PAGE_READWRITE)
         .map_err(|_| "vm: warm-up commit failed")?;
     list.decommit(space, base, 0x1000)
@@ -82,38 +117,65 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     let free_before = frame::free_frames();
     list.commit(space, base, 0x2000, PAGE_READWRITE)
         .map_err(|_| "vm: commit failed")?;
-    let info = query(space.root, base).ok_or("vm: committed page missing")?;
+    if query(space.root, base).is_some()
+        || !demand_zero_pending(space, base)
+        || !demand_zero_pending(space, base + 0x1000)
+    {
+        return Err("vm: commit did not create demand-zero markers");
+    }
+    if frame::free_frames() != free_before {
+        return Err("vm: commit consumed frames eagerly");
+    }
+
+    // First touch materializes exactly one zeroed page.
+    if !resolve_demand_zero(space, base, true, false) {
+        return Err("vm: demand-zero resolve failed");
+    }
+    if resolve_demand_zero(space, base, true, false) {
+        return Err("vm: present page resolved twice");
+    }
+    if frame::free_frames() != free_before - 1 {
+        return Err("vm: resolve did not consume one frame");
+    }
+    let info = query(space.root, base).ok_or("vm: resolved page missing")?;
     if !info.user || !info.writable {
-        return Err("vm: committed page permissions wrong");
+        return Err("vm: resolved page permissions wrong");
     }
-    if query(space.root, base + 0x1000).is_none() {
-        return Err("vm: second committed page missing");
-    }
-    if frame::free_frames() != free_before - 2 {
-        return Err("vm: commit did not consume two frames");
+    if space
+        .read_u64(base)
+        .map_err(|_| "vm: read demand page failed")?
+        != 0
+    {
+        return Err("vm: demand page not zeroed");
     }
     space
         .write_u64(base, 0xDEAD_BEEF)
-        .map_err(|_| "vm: write committed page failed")?;
+        .map_err(|_| "vm: write demand page failed")?;
     if space
         .read_u64(base)
-        .map_err(|_| "vm: read committed page failed")?
+        .map_err(|_| "vm: read demand page failed")?
         != 0xDEAD_BEEF
     {
-        return Err("vm: committed page round-trip failed");
-    }
-    if space
-        .read_u64(base + 0x1000)
-        .map_err(|_| "vm: read second page failed")?
-        != 0
-    {
-        return Err("vm: committed page not zeroed");
+        return Err("vm: demand page round-trip failed");
     }
     if list.commit(space, base, 0x1000, PAGE_READWRITE) != Err(VmError::WrongState) {
         return Err("vm: double commit accepted");
     }
 
-    // Protect transitions change the leaf and the recorded protection.
+    // Protection is stored in the marker and enforced when resolving.
+    list.protect(space, base + 0x1000, 0x1000, PAGE_READONLY)
+        .map_err(|_| "vm: protect marker failed")?;
+    if !demand_zero_pending(space, base + 0x1000) {
+        return Err("vm: protect materialized the marker");
+    }
+    if resolve_demand_zero(space, base + 0x1000, true, false) {
+        return Err("vm: write resolved a read-only marker");
+    }
+    if !resolve_demand_zero(space, base + 0x1000, false, false) {
+        return Err("vm: read did not resolve the marker");
+    }
+
+    // Protect transitions on a present page change the leaf.
     list.protect(space, base, 0x1000, PAGE_READONLY)
         .map_err(|_| "vm: protect readonly failed")?;
     let info = query(space.root, base).ok_or("vm: protected page missing")?;
@@ -126,11 +188,12 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
         return Err("vm: protect accepted reserved page");
     }
 
-    // Decommit releases the frames but keeps the reservation.
+    // Decommit returns materialized frames, clears markers and keeps the
+    // reservation.
     list.decommit(space, base, 0x2000)
         .map_err(|_| "vm: decommit failed")?;
-    if query(space.root, base).is_some() {
-        return Err("vm: decommit left a mapping");
+    if query(space.root, base).is_some() || demand_zero_pending(space, base) {
+        return Err("vm: decommit left page state");
     }
     if frame::free_frames() != free_before {
         return Err("vm: decommit did not return frames");
@@ -142,9 +205,12 @@ fn reservation_lifecycle(space: &AddressSpace, list: &mut VmList) -> Result<(), 
     list.decommit(space, base + 0x2000, 0x1000)
         .map_err(|_| "vm: reserved decommit failed")?;
 
-    // Recommit hands back zeroed pages.
+    // Recommit hands back zeroed pages after the first touch.
     list.commit(space, base, 0x1000, PAGE_READWRITE)
         .map_err(|_| "vm: recommit failed")?;
+    if !resolve_demand_zero(space, base, false, false) {
+        return Err("vm: recommit did not resolve");
+    }
     if space
         .read_u64(base)
         .map_err(|_| "vm: reread recommitted page failed")?
@@ -350,6 +416,9 @@ fn stack_policy(space: &AddressSpace, list: &mut VmList) -> Result<(), &'static 
         VmState::Reserved,
     )
     .map_err(|_| "vm: guard registration failed")?;
+    if resolve_demand_zero(space, bounds.guard_base(), false, false) {
+        return Err("vm: guard resolved as demand-zero");
+    }
     list.register_fixed(
         space,
         stack_base,

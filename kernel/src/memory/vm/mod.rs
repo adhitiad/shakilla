@@ -25,6 +25,7 @@
 
 mod manage;
 mod search;
+pub mod fault;
 pub mod stack;
 
 pub use manage::unmap_and_free;
@@ -58,7 +59,8 @@ pub const MAX_REGION: u64 = 256 * 1024 * 1024;
 pub enum VmState {
     /// Address range owned, no page mapped.
     Reserved,
-    /// Every page in the area is mapped.
+    /// The range is owned and backed. Fixed kernel areas are fully mapped;
+    /// private anonymous areas carry demand-zero markers until first access.
     Committed,
 }
 

@@ -268,6 +268,53 @@ static void check_vm_regions(void) {
     }
 }
 
+/* Demand-zero materialization and protection checks (TASK-14 Phase B). */
+static void check_demand_zero(void) {
+    DWORD before = g_failures;
+    unsigned char *p = (unsigned char *)VirtualAlloc(0, 0x4000, 0x3000, 0x04);
+    if (p == 0) {
+        fail("dz_alloc");
+    } else {
+        /* First touch faults in zeroed pages, at both ends of the region. */
+        if (p[0] != 0 || p[0x3FFF] != 0) fail("dz_zero_fill");
+        p[0] = 0x77;
+        p[0x3FFF] = 0x88;
+        if (p[0] != 0x77 || p[0x3FFF] != 0x88) fail("dz_roundtrip");
+        /* A kernel-side copy prefaults untouched committed pages. */
+        DWORD written = 0;
+        if (!WriteFile((HANDLE)0x101, p, 32, &written, 0)) fail("dz_writefile_prefault");
+        if (!VirtualFree(p, 0, 0x8000)) fail("dz_free");
+    }
+    /* Read-only commit: readable, never writable. */
+    unsigned char *ro = (unsigned char *)VirtualAlloc(0, 0x1000, 0x3000, 0x02);
+    if (ro == 0) {
+        fail("dz_ro_alloc");
+    } else {
+        DWORD n = 0;
+        if (!WriteFile((HANDLE)0x101, ro, 16, &n, 0)) fail("dz_ro_read");
+        HANDLE f = CreateFileA("C:\\Shakilla\\Data\\sample.txt", GENERIC_READ,
+                               FILE_SHARE_READ, 0, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, 0);
+        if (f == INVALID_HANDLE_VALUE) {
+            fail("dz_ro_open");
+        } else {
+            /* A write buffer on a read-only page is a protection error, not a
+               demand-zero fault: the kernel must reject it before reading. */
+            SetLastError(0);
+            if (ReadFile(f, ro, 16, &n, 0) != 0 || GetLastError() != ERR_NOACCESS) {
+                fail("dz_ro_write_rejected");
+            }
+            CloseHandle(f);
+        }
+        if (!VirtualFree(ro, 0, 0x8000)) fail("dz_ro_free");
+    }
+    if (g_failures == before) {
+        print("DEMAND_ZERO_OK\r\n");
+    } else {
+        print("DEMAND_ZERO_FAIL\r\n");
+    }
+}
+
 /* Suite entry point for TASK-10 stress checks (called by run_conformance). */
 void check_conformance_memory(void) {
     DWORD before = g_failures;
@@ -275,6 +322,7 @@ void check_conformance_memory(void) {
     check_thread_churn();
     check_process_churn();
     check_vm_regions();
+    check_demand_zero();
     if (g_failures == before) {
         print("MEM_STRESS_OK\r\n");
     } else {

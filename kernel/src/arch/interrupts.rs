@@ -333,6 +333,23 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
 
     if vector < 32 {
         let from_user = (frame.cs & 3) == 3;
+        if from_user && vector == 14 {
+            // Demand-zero is the only fault this path resolves: a not-present
+            // user fault (error bit 0 clear) on a committed anonymous page.
+            // Protection violations (bit 0 set), reserved-bit faults and every
+            // kernel fault fall through to the VEH path or the fatal dump.
+            let error = frame.error_code;
+            let address = unsafe { super::read_cr2() } & !(crate::memory::frame::PAGE_SIZE - 1);
+            if error & 1 == 0
+                && crate::memory::paging::resolve_demand_zero_current(
+                    address,
+                    error & 2 != 0,
+                    error & 16 != 0,
+                )
+            {
+                return;
+            }
+        }
         if from_user {
             // Try the registered vectored exception handler dispatcher.
             // If it returns true, the frame was modified to enter a VEH
@@ -356,7 +373,7 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
         ));
         if vector == 14 {
             let cr2 = unsafe { super::read_cr2() };
-            crate::console::print_args(format_args!("  CR2 (faulting address) = {:#x}\n", cr2));
+            crate::memory::vm::fault::print_report(cr2, frame.error_code, from_user);
         }
         crate::console::print_args(format_args!(
             "  rax={:#x} rbx={:#x} rcx={:#x} rdx={:#x} rsi={:#x} rdi={:#x} rbp={:#x}\n",

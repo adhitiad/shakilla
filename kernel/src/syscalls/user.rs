@@ -7,7 +7,7 @@
 
 use crate::arch::syscall::SyscallFrame;
 use crate::memory::frame::PAGE_SIZE;
-use crate::memory::paging::{query, AddressSpace};
+use crate::memory::paging::{query, resolve_demand_zero, AddressSpace};
 use alloc::vec::Vec;
 use shakilla_abi::*;
 
@@ -22,11 +22,16 @@ pub const MAX_TRANSFER: usize = 16 * 1024 * 1024;
 /// Validate that `[va, va + len)` is mapped user memory. If `write` is true,
 /// every page must also be writable by user mode.
 ///
+/// Committed anonymous pages that are not backed yet are materialized exactly
+/// like a first user access would (demand-zero), so passing a fresh
+/// `VirtualAlloc` buffer to a syscall works. Protection mismatches are not
+/// resolved: they fail with `STATUS_ACCESS_VIOLATION`.
+///
 /// The check and the subsequent copy are separate steps. That is safe today
-/// because the cooperative scheduler never preempts inside a syscall; when
-/// timer preemption lands (TASK-13) this assumption must be revisited — a
-/// concurrent `NtFreeVirtualMemory` from another thread could change what
-/// the addresses resolve to between check and copy.
+/// because a process runs one thread at a time on one CPU; when concurrent
+/// address-space mutation lands (TASK-13), a `NtFreeVirtualMemory` from
+/// another thread could change what the addresses resolve to between check
+/// and copy.
 pub fn check_range(space: &AddressSpace, va: u64, len: usize, write: bool) -> Result<(), i32> {
     if len == 0 {
         return Ok(());
@@ -39,7 +44,15 @@ pub fn check_range(space: &AddressSpace, va: u64, len: usize, write: bool) -> Re
     }
     let mut page = va & !(PAGE_SIZE - 1);
     while page < end {
-        let info = query(space.root, page).ok_or(STATUS_ACCESS_VIOLATION)?;
+        let info = match query(space.root, page) {
+            Some(info) => info,
+            None => {
+                if !resolve_demand_zero(space, page, write, false) {
+                    return Err(STATUS_ACCESS_VIOLATION);
+                }
+                query(space.root, page).ok_or(STATUS_ACCESS_VIOLATION)?
+            }
+        };
         if !info.user {
             return Err(STATUS_ACCESS_VIOLATION);
         }

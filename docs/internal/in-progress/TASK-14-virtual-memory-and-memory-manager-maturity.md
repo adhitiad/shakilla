@@ -4,7 +4,8 @@
 - Status: In progress (Phase A implemented on branch `task-14-vm-regions`)
 - Evidence: `docs/public/architecture-overview.md` (Memory management; paging; page-fault behavior)
 - Depends on: TASK-05, TASK-10
-- Design note (Phase A): [task-14-phase-a-vm-regions.md](../processing/task-14-phase-a-vm-regions.md)
+- Design notes: [Phase A](../processing/task-14-phase-a-vm-regions.md),
+  [Phase B](../processing/task-14-phase-b-faults-and-demand-zero.md)
 
 ## Objective
 
@@ -74,11 +75,28 @@ The documented implementation includes a 4-level x86_64 page-table address space
   redesign, accounting snapshots, user `VirtualProtect`, W^X validation and
   TLB shootdown contract (gated on TASK-13 remote shootdown, still deferred).
 
+### Phase B (2026-12-23) — fault classification and demand-zero
+
+- `memory/vm/fault.rs` decodes the #PF error code into `FaultClass`
+  (`NotPresent`, `Protection`, `ReservedBit`, `ShadowStack`) and prints a
+  structured `[pf]` line for unresolved faults.
+- `memory/paging/demand.rs`: `MEM_COMMIT` of private anonymous memory writes
+  not-present `PAGE_DEMAND_ZERO` markers carrying the requested protection.
+  The #PF handler resolves only user not-present faults whose marker allows
+  the access, materializing one zeroed frame; protection violations,
+  reserved-bit faults, shadow-stack faults and kernel faults are never
+  resolved. `user::check_range` prefaults syscall buffers the same way.
+  Unmap/decommit/release clear markers; teardown skips them (no frame owned).
+- Evidence: `cargo run -p xtask -- lint` → `[lint] checked 147 source files:
+  OK`; kernel check 0 warnings, 0 errors; BIOS and UEFI QEMU runs exit 33 with
+  `MEM_SELFTEST_OK`, `VM_REGION_OK`, `DEMAND_ZERO_OK`, `MEM_STRESS_OK`,
+  `CONFORM_ALL_OK`, `USER_EXIT_OK`.
+
 ## Checklist
 
 - [x] Document VMA, physical-frame, page-table and backing-store invariants.
-- [ ] Add structured page-fault classification and test not-present versus protection faults.
-- [ ] Implement demand-zero pages for an explicitly limited set of anonymous mappings.
+- [x] Add structured page-fault classification and test not-present versus protection faults.
+- [x] Implement demand-zero pages for an explicitly limited set of anonymous mappings.
 - [x] Test reserve/commit/decommit/release semantics and invalid or overlapping ranges.
 - [x] Test stack guard pages, bounded growth and stack overflow behavior.
 - [ ] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.

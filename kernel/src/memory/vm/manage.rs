@@ -17,7 +17,9 @@ use super::{
     ALLOC_END, ALLOC_GRANULARITY, ALLOC_START, MAX_REGION,
 };
 use crate::memory::frame::{self, PAGE_SIZE};
-use crate::memory::paging::{AddressSpace, USER_LIMIT};
+use crate::memory::paging::{
+    demand_zero_pending, map_demand_zero, AddressSpace, USER_LIMIT,
+};
 use alloc::vec::Vec;
 use shakilla_abi::PAGE_NOACCESS;
 
@@ -88,7 +90,9 @@ impl VmList {
     }
 
     /// Map every page of `[base, base + size)`, which must lie inside one
-    /// reserved `Private` area of this list.
+    /// reserved `Private` area of this list. The pages are demand-zero: the
+    /// leaf entries are recorded with the requested protection and a zeroed
+    /// frame is materialized on first access.
     pub fn commit(
         &mut self,
         space: &AddressSpace,
@@ -113,13 +117,13 @@ impl VmList {
         let mut mapped = 0u64;
         while mapped < size {
             let va = base + mapped;
-            // A reserved range must not already have a translation; otherwise
-            // mapping would silently overwrite someone else's page.
-            if space.translate(va).is_some() {
+            // A reserved range must not already have a translation or marker;
+            // otherwise mapping would silently overwrite someone else's page.
+            if space.translate(va).is_some() || demand_zero_pending(space, va) {
                 unmap_and_free(space, base, mapped);
                 return Err(VmError::Conflict);
             }
-            if space.map_new_page(va, flags).is_none() {
+            if map_demand_zero(space, va, flags).is_err() {
                 unmap_and_free(space, base, mapped);
                 return Err(VmError::OutOfMemory);
             }

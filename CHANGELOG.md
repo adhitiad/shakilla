@@ -45,6 +45,12 @@ YYYY-MM-DD` heading that matches its git tag exactly.
     classification and bounded-growth policy.
   - Kernel self-test coverage in `memory::selftest::vm` and userland
     `VM_REGION_OK` conformance checks (new required marker).
+  - TASK-14 Phase B demand-zero faults: private anonymous `MEM_COMMIT`
+    records not-present markers with the requested protection; the #PF
+    handler materializes zeroed pages only for compatible user not-present
+    faults and never masks protection, reserved-bit or kernel faults; syscall
+    buffers are prefaulted; structured `[pf]` diagnostics and the new
+    `DEMAND_ZERO_OK` marker.
 - TASK-10 memory-management invariants and stress tests:
   - frame allocator `usable` bitmap, `FreeError` (`Unaligned`, `OutOfRange`,
     `Reserved`, `DoubleFree`) rejection/counters, `FrameStats`/`stats()`,
