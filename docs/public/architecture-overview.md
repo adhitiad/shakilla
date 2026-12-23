@@ -592,3 +592,88 @@ deadline passes so the socket port is released. Both paths leave
 
 Kernel dependencies: `bootloader_api` (boot ABI/BootInfo), `linked_list_allocator`
 (heap), `spin` (locks), `shakilla-abi` (shared syscall constants/structs).
+
+## Planned subsystems (not yet implemented)
+
+The following subsystems are specified in internal task documents but have no
+kernel or userland implementation yet. They are listed here so the public
+architecture stays aligned with the roadmap; none are claimed as working.
+
+### Multi-storage drivers (NVMe + SATA/AHCI, TASK-15 / TASK-18)
+
+Planned block-device drivers:
+
+- **NVMe (M.2 NVMe)**: NVM Express 1.x controller driver over PCI (base class
+  `0x01`, subclass `0x08`, programming interface `0x02`). One controller per
+  device, with its own queue pairs and MSI-X vectors. Polled-mode admin and I/O
+  submission/completion is the initial target; MSI-X interrupts are a later
+  addition. M.2 form factor recorded in the device support matrix.
+- **AHCI/SATA (M.2 SATA)**: SATA/AHCI controller driver over PCI. Command list
+  ordering (distinct from NVMe queue identifiers). M.2 form factor recorded in
+  the device support matrix.
+- **Multi-storage topology**: Each storage controller is detected and
+  enumerated independently via PCI configuration space. Per-device IRQ/MSI-X
+  vectors, DMA buffers and queue pairs are maintained separately; requests from
+  different controllers are not merged unless a driver explicitly supports
+  cross-device merge with correct completion tracking and ordering.
+- **Boot-device selection**: When two storage devices are present (default: one
+  M.2 NVMe + one M.2 SATA/AHCI), the bootloader menu (UEFI/BIOS) enumerates all
+  detected storage devices and lets the user choose the boot target. The
+  non-selected device remains available for user data.
+- **Partition policy (mandatory)**:
+  - Single storage device → exactly one partition spanning the usable disk area.
+    The build/installer must refuse, not silently add, a second partition.
+  - Two storage devices → one partition per device (NVMe and SATA/AHCI separate,
+    never spanned). The non-selected device keeps its own one-partition layout.
+
+### Power management: sleep, lock, restart (TASK-15 / TASK-24 / TASK-25 / TASK-49)
+
+Planned power-state control:
+
+- **ACPI power-state discovery**: Parse ACPI tables (FADT, DSMT) to discover
+  supported sleep states (S1, S3, S4/S5) and the reset register for restart.
+- **Driver suspend/resume**: Every driver gets `suspend` and `resume` hooks in
+  the lifecycle contract; drivers must quiesce on sleep and restore on wake,
+  with timeout and failure-path tests.
+- **System sleep (tidur)**: Save CPU/context state, flush storage caches, put
+  devices into low-power states, enter the selected ACPI sleep state, and resume
+  on wake event (keyboard, timer, power button).
+- **Workstation lock (kunci)**: Lock screen on Win+L / idle timeout; session
+  lock that requires re-authentication to unlock. Lock does not sleep or restart
+  the system (handled by TASK-24).
+- **Restart (restart)**: Flush all dirty pages, then invoke the ACPI reset
+  register or PCI reset for a clean reboot. Restart time is measured separately
+  from cold boot (TASK-49).
+- Hibernation (S4 disk sleep) is a separate scope from S3 sleep and is not part
+  of the initial sleep support.
+
+### Monitoring & control dashboard (TASK-39 / TASK-43)
+
+Planned monitoring and control UI:
+
+- **Hardware monitoring**: Real-time CPU usage (per-core), GPU usage/temperature/voltage, fan speed (RPM), temperature monitoring, memory usage with compression stats, disk I/O activity, network bandwidth visualization, historical data graphs.
+- **Security health**: Antivirus/antimalware status, firewall status, security patch level, integrity measurement status, chassis intrusion detection, TPM presence/status, secure boot status, unexpected hardware removal alerts.
+- **Performance control**: User-selectable performance modes (Balanced, High Performance, Eco).
+- **Health control**: Manual health scan trigger, health report generation, health alert thresholds.
+- **Logging dashboard**: Unified system log viewer with filtering/search, performance metrics with live graphs, log export (CSV/JSON), log retention and rotation, real-time log streaming.
+- Security-relevant hardware events are reported through the monitoring dashboard.
+
+### Time, date and calendar (TASK-25 / TASK-33 / TASK-17)
+
+Planned time services:
+
+- **RTC / wall-clock**: Read and write the real-time clock; battery-backed persistence.
+- **Time zone**: Time-zone database support; UTC↔local conversion following Windows FILETIME/SYSTEMTIME semantics.
+- **World clock**: Multiple time zones supported; current date/time can be aligned to a reference source.
+- **Time sync**: NTP or manual time set.
+- **Date & Time preferences**: Set date/time, time zone, world clock, auto-sync (NTP/manual), 12/24-hour format — exposed through System Preferences (TASK-33).
+- **Telemetry alignment**: Benchmark and telemetry results record current date/time and configured time zone (TASK-17).
+
+### Default apps: WinRust Notepad/TXT editor (TASK-22)
+
+Planned default application:
+
+- **WinRust** role expanded to **Shell + Notepad/TXT editor**: Plain text (`.txt`) file creation, viewing, and editing (Notepad equivalent), alongside the taskbar, start menu, file explorer, task manager and disk cleanup.
+- Sub-task **TASK-22g**: Integrate WinRust Notepad/TXT editor as the default `.txt` file handler.
+- All default apps remain optional at installation time and uninstallable afterwards; auto-update is user-toggleable.
+

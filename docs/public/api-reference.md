@@ -366,3 +366,55 @@ task file and audit record under `docs/internal/`.
 
 This is the only claim of working behavior; anything not covered by the code
 paths and tests above is unimplemented or unverified.
+
+## Planned APIs (not yet implemented)
+
+The following Win32/NT APIs are specified in internal task documents (TASK-15,
+TASK-24, TASK-25, TASK-33, TASK-34, TASK-39, TASK-43, TASK-49) but have no
+kernel handler, DLL export, or automated test yet. They are listed here for
+transparency; none are claimed as working.
+
+### Power management APIs (TASK-15 / TASK-24 / TASK-25 / TASK-49)
+
+| API | Planned behavior | Owner | Status |
+| --- | --- | --- | --- |
+| `SetThreadExecutionState` | Thread execution-state flag to prevent idle sleep; maps to TASK-15 sleep primitives. | TASK-25 | Planned |
+| `SetSuspendState` | Sleep/hibernate (tidur): flush storage, enter ACPI sleep state (S1/S3), wake on event. | TASK-25 | Planned |
+| `LockWorkStation` | Workstation lock (kunci): lock screen, require re-authentication to unlock, no sleep/restart side effects. | TASK-24 | Planned |
+| `ExitWindowsEx` / `InitiateSystemShutdownEx` | Restart/shutdown: flush dirty pages, invoke ACPI/PCI reset for clean reboot. | TASK-25 / TASK-49 | Planned |
+
+### Time / date / calendar APIs (TASK-25 / TASK-33)
+
+| API | Planned behavior | Owner | Status |
+| --- | --- | --- | --- |
+| `GetLocalTime` / `GetSystemTime` | Current date/time in local or UTC; RTC-backed. | TASK-25 | Planned |
+| `SetLocalTime` / `SetSystemTime` | Set date/time; requires appropriate privilege. | TASK-25 | Planned |
+| `GetTimeZoneInformation` / `SetTimeZoneInformation` | Time-zone database; UTC↔local conversion (FILETIME/SYSTEMTIME semantics). | TASK-25 | Planned |
+| `GetSystemTimePreciseAsFileTime` | High-resolution current time; aligned to wall-clock for telemetry (TASK-17). | TASK-25 | Planned |
+
+### Monitoring & control APIs (TASK-39 / TASK-43)
+
+| API | Planned behavior | Owner | Status |
+| --- | --- | --- | --- |
+| `NtQuerySystemInformation` (extended) | CPU/GPU/fan/temperature/memory/disk/network metrics for monitoring dashboard. | TASK-39 | Planned |
+| Health scan / report trigger | Manual health scan, health report generation, alert thresholds. | TASK-43 | Planned |
+| Security status query | Antivirus/firewall/patch/integrity status; chassis intrusion, TPM, secure boot. | TASK-39 / TASK-43 | Planned |
+
+### Location APIs (TASK-34)
+
+| API | Planned behavior | Owner | Status |
+| --- | --- | --- | --- |
+| Location on/off toggle | User-controlled location services; no collection without explicit consent. | TASK-34 | Planned |
+| Per-app location permission | Grant/deny location access per application. | TASK-34 | Planned |
+| Location provider selection | GPS / Wi-Fi / cell / IP provider selection; location icon in taskbar when active. | TASK-34 | Planned |
+
+### Default app: Notepad/TXT editor (TASK-22)
+
+| API | Planned behavior | Owner | Status |
+| --- | --- | --- | --- |
+| WinRust Notepad/TXT editor | Plain text `.txt` create/view/edit; default `.txt` file handler. | TASK-22g | Planned |
+
+All planned APIs above follow the same documentation convention as the
+implemented matrix: behavior, flags, constraints and evidence are stated
+exactly, and nothing is claimed as working until a kernel handler, DLL export
+and automated test exist.
