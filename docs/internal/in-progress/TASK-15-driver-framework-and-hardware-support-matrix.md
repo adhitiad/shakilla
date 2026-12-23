@@ -35,6 +35,17 @@ Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, d
 - USB: validate existing UHCI path through TASK-09; design xHCI as a separate modern-controller milestone. HID keyboard/mouse and storage devices require independent tests.
 - Display/graphics: establish a low-level framebuffer/display driver contract and select one virtual GPU (for example virtio-gpu) or a documented physical GPU target. TASK-15 owns discovery, device lifecycle, memory/IRQ/DMA integration and low-level command transport; TASK-19 owns surfaces, software composition, presentation policy and the graphics pipeline above the driver. Text VGA output is not accelerated graphics.
 - Audio, camera/video, and power/thermal management only after the driver model, interrupts, DMA and device lifecycle are stable.
+
+### Power management: sleep, lock, restart
+
+Add ACPI-based power-state control so the OS can sleep, lock, and restart:
+
+- ACPI table parsing (FADT, DSMT) to discover supported sleep states (S1, S3, S4/S5) and the reset register for restart.
+- Driver lifecycle adds explicit `suspend` and `resume` hooks: every driver must quiesce its device on sleep and restore it on wake, with timeout and failure-path tests.
+- System sleep path (tidur/suspend): save CPU/context state, flush storage caches, put devices into low-power states, enter the selected ACPI sleep state, and resume on wake event (keyboard, timer, power button).
+- Workstation lock (kunci/lock) is owned by TASK-24; TASK-15 only provides the hardware power/reset primitives.
+- Restart (restart/shutdown): use the ACPI reset register or PCI reset to reboot the machine cleanly; the block layer must flush all dirty pages before restart to avoid data loss.
+- Define whether sleep/lock/restart is supported in QEMU, on specific physical hardware, or both; mark unsupported states explicitly.
 - Printers and scanners (USB class-2 image-capture scanners, class-7 printers, and any other selected print/scan device class) only after the driver model, DMA and device lifecycle are stable; camera/UVC (TASK-09) stays separate from print/scan classes.
 - Other selected peripherals — game controllers (USB HID / XInput-class), fingerprint and biometric readers, smart-card readers, YubiKey-class security tokens (HMAC/FIDO/OTP), serial/RS-232-style devices and other classic peripherals — only as independently scoped additions to the matrix, never as a lump "everything works" claim.
 - Speech/voice I/O (ASR/TTS) is application/software-layer, not a driver class: it rides on audio devices (microphones/speakers) and on app-level code, so it is not a standalone matrix row — it is evaluated as a software scope built on audio device support, not as a hardware device class.
@@ -63,6 +74,10 @@ Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, d
 - [ ] Add per-driver success, malformed-input, timeout, reset and removal tests.
 - [ ] Record physical-device tests separately from emulator tests.
 - [ ] Audit firmware, microcode and vendor code/assets for redistribution permission.
+- [ ] Add ACPI power-state discovery (S1/S3/S4/S5) and reset register for restart.
+- [ ] Add driver suspend/resume hooks to the lifecycle contract; test quiesce/restore per driver.
+- [ ] Add system sleep path: save context, flush storage, low-power devices, ACPI sleep entry, wake on event.
+- [ ] Add restart path: flush all dirty pages, invoke ACPI reset / PCI reset for clean reboot.
 - [ ] Update public architecture and support documentation only after end-to-end tests pass.
 
 ## Acceptance criteria

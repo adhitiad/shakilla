@@ -15,11 +15,13 @@ Close the documented-but-undone Windows compatibility surface that no existing t
 - IPC consumers beyond process creation: pipes, mailslots, memory-mapped files — explicitly deferred by TASK-07 with no follow-up task.
 - Persistent Windows registry: decide implement-vs-defer; the current in-memory key-value store (`NtCreateKey`/`NtSetValueKey`/`NtQueryValueKey`) is not the full Windows registry.
 - Fibers/APCs: decide implement-vs-document as out of scope (explicitly excluded today in TASK-06).
+- Power management APIs: `SetThreadExecutionState`, `SetSuspendState` (sleep/tidur), `LockWorkStation` (kunci/lock), `ExitWindowsEx`/`InitiateSystemShutdownEx` (restart/shutdown) — each mapped to the hardware primitive owned by TASK-15 (ACPI sleep/reset) or TASK-24 (lock screen). Implement with executable evidence or mark explicitly out of scope.
 - App-layer surfaces layered on existing drivers: audio/speech (voice I/O), print/scan path — software scope, not a driver class; device discovery stays with TASK-15.
 
 ## Checklist
 - [ ] Agree the IPC/sync/time/registry contract and bounded scope per item.
 - [ ] Implement or explicitly mark out of scope each item: mutexes/semaphores, userland timers, time/date/calendar, pipes/mailslots/memory-mapped files, persistent registry, fibers/APCs.
+- [ ] Implement or explicitly mark out of scope power-management APIs: sleep/tidur (`SetSuspendState`), lock/kunci (`LockWorkStation`), restart/shutdown (`ExitWindowsEx`/`InitiateSystemShutdownEx`), execution-state (`SetThreadExecutionState`).
 - [ ] Design the audio/speech and print/scan app-layer surfaces on top of TASK-15's device support, with executable evidence.
 - [ ] Update api-reference.md to record every decision with evidence or a documented deferral.
 - [ ] Update the workload register and roadmap with the verified contract.
