@@ -338,6 +338,7 @@ process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
 | `0x1B` | `NtSetValueKey` | `(KeyHandle, ValueName, ..., Data, DataLength)` | Writes a UTF-16 value into an in-memory registry key; name and data buffers are range-validated and the contract has no IOSB. Not exercised by the automated test suite. |
 | `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ResultLength*)` | Reads a value back from an in-memory registry key; the byte count is written to the `PULONG ResultLength` argument. Not exercised by the automated test suite. |
 | `0x1D` | `NtSetInformationFile` | `(FileHandle, IoStatusBlock*, FileInformation*, Length, FileInformationClass)` | Supports `FilePositionInformation` (class 4, 8 bytes): sets the absolute read/write byte offset of an opened file handle (seek). All other classes return `STATUS_INVALID_INFO_CLASS`; short buffers return `STATUS_BUFFER_TOO_SMALL`. Not exercised by the automated test suite directly; exercised through `kernel32!SetFilePointer` and the persistence conformance checks (`FS_PERSIST_OK`, `FS_DISK_FULL_OK`). |
+| `0x1E` | `NtSetThreadPriority` | `(ThreadHandle, BasePriority)` | Shakilla's simplified native form of `NtSetInformationThread(ThreadPriority)`: sets a thread's base priority in the Windows 0..31 space (clamped) for either `CURRENT_THREAD` or a generation-tagged thread handle in the caller's table. The scheduler selects the highest-priority Ready thread; a lower-priority thread never preempts a higher-priority one. Exercised through `kernel32!SetThreadPriority` by `hello:PRIORITY_OK`. |
 
 The registry syscalls share one flat, per-process store: case-insensitive
 normalized UTF-16 paths mapping to UTF-16 values, bounded to 1024 keys and 256
@@ -394,14 +395,25 @@ FILE_END). All other information classes return
 
 - One process runs one or more user threads. Each thread owns a user stack, a
   TEB and a saved `SyscallFrame` user context.
-- The scheduler is cooperative and syscall-bound preemptive: a thread yields
-  when it blocks, exits, calls `NtYieldExecution`, or when its 3-tick quantum
-  expires at a syscall boundary. There is no timer-driven context switch inside
-  arbitrary user code yet.
+- The scheduler is preemptive: a thread yields when it blocks, exits, calls
+  `NtYieldExecution`, when its 3-tick quantum expires at a syscall boundary, or
+  when the 100 Hz timer interrupt (IRQ0) arrives while it runs in ring 3 and
+  another thread of the same process is ready. Timer preemption is never taken
+  from kernel mode: a kernel-mode interrupt may hold scheduler locks or be in
+  the middle of a syscall. Interrupts are disabled inside the IRQ handler, so
+  the preemption path cannot race with syscall dispatch.
+- Policy is priority-aware round robin: threads carry a Windows-style base
+  priority (0..31, default 8) set through `NtSetThreadPriority`, the highest
+  priority ready thread always wins, and equal priorities rotate. A
+  lower-priority thread never preempts a higher-priority one; there is no
+  aging or priority boost yet, so strict priority can starve low priorities.
 - Context switches copy the selected thread's saved frame into the current
   `SyscallFrame`; the syscall entry stub then restores it and executes `SYSRET`.
   `set_next_user_gs` prepares `GS_BASE`/`KERNEL_GS_BASE` so the epilogue
-  `swapgs` installs the new thread's TEB for user mode.
+  `swapgs` installs the new thread's TEB for user mode. A timer preemption
+  instead returns through the interrupt stub's `IRETQ`: the handler rewrites
+  the saved `InterruptFrame` with the scheduled thread's context and writes the
+  TEB directly (the IRQ path has no `swapgs`).
 - New threads enter through `ntdll!RtlUserThreadStartThunk`, which moves the
   parameter from `R10` into `RCX` and jumps to the start address in `R8`
   (`SYSRET` clobbers `RCX` with the user RIP). When the thread function
@@ -535,13 +547,21 @@ PID from `NEXT_PID`, the same environment layout with their own TEB/PEB (TEB
 `ClientId.UniqueProcess` and `.UniqueThread` set to the child PID and 1) and
 their main thread starts Ready or Suspended. The kernel also contains
 thread-creation and scheduler paths for
-additional user threads; the scheduler currently switches cooperatively or at
-syscall boundaries and does not yet provide timer preemption during arbitrary
-user-mode execution. The documented QEMU test configuration uses one virtual
-CPU, so it is not evidence of SMP support. FPU/SSE state is not yet saved and
-restored per thread; correct architectural-state handling is tracked in
+additional user threads; the scheduler preempts ring-3 execution on the timer
+interrupt and rotates threads of the running process (the `PREEMPT_OK` sample
+proves a CPU-bound thread is preempted without any syscall). The documented
+QEMU test configuration defaults to one virtual CPU; `xtask test --smp 2`
+(and `--smp 4`) boots the additional CPUs through a real-mode trampoline
+(verified by the `smp` IPI self-test). Application processors run user
+threads in parallel with the bootstrap processor: a global run queue is
+serialized by the process-table lock, each CPU tracks its own current
+process, and a process is owned by at most one CPU at a time. The BSP timer
+drives AP preemption through a fixed IPI, and idle CPUs park until the next
+interrupt. The scheduler counters printed at exit (`[sched] cpuN
+dispatches=... preemptions=...`) show the per-CPU work distribution. x87/SSE state is saved per thread with `FXSAVE`/`FXRSTOR` on every
+context switch; AVX and wider state is tracked in
 [TASK-16](../internal/in-progress/TASK-16-cpu-feature-cache-simd-multicore-acceleration.md),
-while preemptive and multi-core scheduling are tracked in
+while multi-core scheduling is tracked in
 [TASK-13](../internal/in-progress/TASK-13-preemptive-scheduler-and-smp-foundation.md).
 
 ## Build pipeline (`xtask`)

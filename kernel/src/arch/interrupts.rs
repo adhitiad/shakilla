@@ -16,6 +16,29 @@ pub fn register_user_exception_dispatch(f: fn(&mut InterruptFrame) -> bool) {
     }
 }
 
+// Timer callback, registered by the syscalls module. Invoked on every IRQ0
+// tick; it rotates ring-3 execution (never a kernel-mode interrupt) and may
+// rewrite the interrupt frame, and drives AP reschedule IPIs.
+static mut TIMER_PREEMPT: Option<fn(&mut InterruptFrame)> = None;
+
+/// Register the timer-preemption callback (called once before user mode).
+pub fn register_timer_preempt(f: fn(&mut InterruptFrame)) {
+    unsafe {
+        TIMER_PREEMPT = Some(f);
+    }
+}
+
+// Inter-processor interrupt handler (vector 0x40), registered by the SMP
+// module. Runs on the receiving CPU in ring 0.
+static mut AP_IPI: Option<fn(&mut InterruptFrame)> = None;
+
+/// Register the inter-processor interrupt handler.
+pub fn register_ap_ipi(f: fn(&mut InterruptFrame)) {
+    unsafe {
+        AP_IPI = Some(f);
+    }
+}
+
 /// Number of timer ticks since boot (PIT runs at 100 Hz).
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
 /// Last keyboard scancode read from port 0x60.
@@ -116,6 +139,8 @@ ISR_NOERR 44
 ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
+ISR_NOERR 64
+ISR_NOERR 255
 
 isr_common:
     push rax
@@ -140,6 +165,8 @@ isr_common:
     mov rdi, rbp
     call interrupt_dispatch
     mov rsp, rbp
+.global isr_exit_frame
+isr_exit_frame:
     pop r15
     pop r14
     pop r13
@@ -188,6 +215,7 @@ declare_stubs!(
     36 => isr_36, 37 => isr_37, 38 => isr_38, 39 => isr_39,
     40 => isr_40, 41 => isr_41, 42 => isr_42, 43 => isr_43,
     44 => isr_44, 45 => isr_45, 46 => isr_46, 47 => isr_47,
+    64 => isr_64, 255 => isr_255,
 );
 
 fn exception_name(vector: u64) -> &'static str {
@@ -261,11 +289,35 @@ fn eoi(irq: u64) {
 pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
     let vector = frame.vector;
 
+    if vector == 64 {
+        // Inter-processor interrupt: the handler acknowledges the LAPIC and
+        // may rewrite the frame to resume another thread.
+        // SAFETY: registered once during boot before any IPI is sent.
+        if let Some(handler) = unsafe { AP_IPI } {
+            handler(frame);
+        }
+        return;
+    }
+    if vector == 255 {
+        // Local APIC spurious interrupt: no EOI, nothing to acknowledge.
+        return;
+    }
+
     if (32..48).contains(&vector) {
         let irq = vector - 32;
         match irq {
             0 => {
                 TICKS.fetch_add(1, Ordering::Relaxed);
+                // EOI first: the callback may switch to another thread and the
+                // PIC must be able to deliver the next tick.
+                eoi(irq);
+                // The callback rotates ring-3 execution (never a kernel-mode
+                // interrupt) and drives AP reschedule IPIs.
+                // SAFETY: registered once during boot before user mode.
+                if let Some(tick) = unsafe { TIMER_PREEMPT } {
+                    tick(frame);
+                }
+                return;
             }
             1 => {
                 // Read the scancode so the controller can raise the next IRQ.
@@ -285,7 +337,7 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
             // Try the registered vectored exception handler dispatcher.
             // If it returns true, the frame was modified to enter a VEH
             // handler in user mode; return and let iretq transfer there.
-            if unsafe { USER_EXCEPTION_DISPATCH.map_or(false, |f| f(frame)) } {
+            if unsafe { USER_EXCEPTION_DISPATCH.is_some_and(|f| f(frame)) } {
                 return;
             }
         }
@@ -314,6 +366,7 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
             "  r8={:#x} r9={:#x} r10={:#x} r11={:#x} r12={:#x} r13={:#x} r14={:#x} r15={:#x}\n",
             frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15
         ));
+
         crate::qemu::exit_qemu(crate::qemu::QEMU_EXIT_FAILURE);
     }
 }

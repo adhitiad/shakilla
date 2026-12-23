@@ -22,6 +22,7 @@ ResetEvent
 SetEvent
 ResumeThread
 SetLastError
+SetThreadPriority
 Sleep
 SwitchToThread
 TerminateProcess

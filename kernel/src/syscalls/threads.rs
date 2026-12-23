@@ -9,7 +9,6 @@ use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::{AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
 use crate::sched::thread::{Thread, ThreadState};
 use crate::win::environment::PEB_ADDR;
-use alloc::vec::Vec;
 use shakilla_abi::*;
 
 /// User stacks for created threads grow downward from this region.
@@ -301,7 +300,7 @@ pub fn create_thread(state: &mut ProcessState, frame: &SyscallFrame, pid: u32) -
 /// cross-process waiters on the process handle are woken and the run either
 /// continues in another process or ends with this status.
 pub fn exit_thread(
-    processes: &mut Vec<Process>,
+    processes: &mut [Process],
     current_idx: usize,
     frame: &SyscallFrame,
 ) -> Outcome {
@@ -336,6 +335,50 @@ pub fn yield_execution(state: &mut ProcessState, _frame: &mut SyscallFrame) -> O
     } else {
         Outcome::Status(STATUS_SUCCESS)
     }
+}
+
+/// `NtSetThreadPriority(HANDLE ThreadHandle, int BasePriority)`
+///
+/// Shakilla's simplified native form of Windows
+/// `NtSetInformationThread(ThreadPriority)`. The handle is either
+/// `CURRENT_THREAD` or a generation-tagged thread handle in the caller's
+/// table; the base priority is clamped to the Windows 0..=31 range.
+pub fn set_thread_priority(
+    processes: &mut [Process],
+    current_idx: usize,
+    frame: &SyscallFrame,
+) -> Outcome {
+    let handle = frame.r10 as usize;
+    // The upper half of a 32-bit integer argument is not part of the ABI.
+    let requested = (frame.rdx as u32 as i32).clamp(0, 31);
+    let (pid, tid) = if handle == CURRENT_THREAD {
+        let process = &processes[current_idx];
+        (
+            process.pid,
+            process.state.threads[process.state.current].id,
+        )
+    } else {
+        match ht::get(&processes[current_idx].state.handles, handle) {
+            Some(ht::Handle::Thread { pid, tid }) => (*pid, *tid),
+            _ => return Outcome::Status(STATUS_INVALID_HANDLE),
+        }
+    };
+    let Some(process_index) = super::find_process_index(processes, pid) else {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    };
+    let Some(thread) = processes[process_index]
+        .state
+        .threads
+        .iter_mut()
+        .find(|thread| thread.id == tid)
+    else {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    };
+    if thread.state == ThreadState::Exited {
+        return Outcome::Status(STATUS_INVALID_HANDLE);
+    }
+    thread.priority = requested;
+    Outcome::Status(STATUS_SUCCESS)
 }
 
 /// `NtResumeThread(HANDLE ThreadHandle)` — resumes a thread created with

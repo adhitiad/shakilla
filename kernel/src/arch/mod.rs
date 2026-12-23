@@ -1,12 +1,20 @@
 //! Low-level x86_64 helpers: port I/O, MSRs, control registers.
 
+pub mod acpi;
+pub mod apic;
+pub mod fpu;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;
 pub mod pci;
+pub mod smp;
 pub mod syscall;
 
 use core::arch::asm;
+
+/// Maximum CPUs with per-CPU state (matches the MADT processor cap).
+/// Logical CPU index 0 is always the bootstrap processor.
+pub const MAX_CPUS: usize = 8;
 
 /// Kernel code segment selector (GDT index 1).
 pub const KERNEL_CS: u16 = 0x08;
@@ -67,6 +75,28 @@ pub unsafe fn inl(port: u16) -> u32 {
     let value: u32;
     asm!("in eax, dx", in("dx") port, out("eax") value, options(nomem, nostack, preserves_flags));
     value
+}
+
+/// CPUID leaf/subleaf result as `(EAX, EBX, ECX, EDX)`.
+pub fn cpuid(leaf: u32, subleaf: u32) -> (u32, u32, u32, u32) {
+    let (eax, ebx, ecx, edx): (u32, u32, u32, u32);
+    let mut saved_rbx: u64 = 0;
+    // SAFETY: CPUID has no side effects beyond writing its output registers.
+    // LLVM reserves RBX, so it is saved to a stack slot and restored.
+    unsafe {
+        asm!(
+            "mov [{slot}], rbx",
+            "cpuid",
+            "mov {ebx_out:e}, ebx",
+            "mov rbx, [{slot}]",
+            slot = in(reg) &mut saved_rbx,
+            ebx_out = out(reg) ebx,
+            inout("eax") leaf => eax,
+            inout("ecx") subleaf => ecx,
+            out("edx") edx,
+        );
+    }
+    (eax, ebx, ecx, edx)
 }
 
 #[inline]

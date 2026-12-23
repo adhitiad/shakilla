@@ -53,8 +53,37 @@ pub struct WaitObject {
     pub resume_status: i32,
 }
 
+/// 512-byte FXSAVE image of a thread's x87/SSE/MMX state. Swapped by the
+/// scheduler on every context switch so preemption cannot corrupt another
+/// thread's architectural state.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct FxSaveArea([u8; 512]);
+
+impl FxSaveArea {
+    /// A fresh area holding the architectural default control words
+    /// (x87 CW `0x037F`, MXCSR `0x1F80`) rather than the all-zero image,
+    /// which would unmask every x87 exception.
+    pub const fn new() -> Self {
+        let mut area = [0u8; 512];
+        area[0] = 0x7F; // x87 control word 0x037F (little endian)
+        area[1] = 0x03;
+        area[24] = 0x80; // MXCSR 0x1F80 (little endian)
+        area[25] = 0x1F;
+        Self(area)
+    }
+
+    /// Pointer to the raw area for FXSAVE/FXRSTOR.
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.0.as_mut_ptr()
+    }
+}
+
 /// One schedulable user thread.
 pub struct Thread {
+    /// Base scheduling priority in the Windows 0..=31 space (higher runs
+    /// first). Defaults to the normal class priority.
+    pub priority: i32,
     /// Thread ID, unique within its process. Wait targets and thread handles
     /// refer to a thread by `(pid, id)`.
     pub id: u32,
@@ -74,6 +103,13 @@ pub struct Thread {
     pub last_run: u64,
     /// Per-thread TLS slot values, sized by `NtTlsAlloc`-style allocation.
     pub tls: Vec<Option<usize>>,
+    /// Saved x87/SSE state, swapped on every context switch.
+    pub fpu: FxSaveArea,
+    /// NTSTATUS to place in RAX when the thread is next resumed. A wakeup can
+    /// race with the blocking syscall still saving its live frame, so the
+    /// status is queued here and applied at load time instead of being written
+    /// into the saved frame.
+    pub pending_status: Option<i32>,
 }
 
 impl Thread {
@@ -87,6 +123,7 @@ impl Thread {
         state: ThreadState,
     ) -> Self {
         Self {
+            priority: shakilla_abi::NORMAL_BASE_PRIORITY,
             id,
             state,
             frame,
@@ -97,6 +134,8 @@ impl Thread {
             wait: None,
             last_run: 0,
             tls: Vec::new(),
+            fpu: FxSaveArea::new(),
+            pending_status: None,
         }
     }
 

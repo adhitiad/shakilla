@@ -65,7 +65,11 @@ fn has_wait_reference(processes: &[Process], pid: u32) -> bool {
 /// page table that is currently active.
 pub fn finish_syscall(processes: &mut Vec<Process>, current_idx: &mut usize) {
     for (index, process) in processes.iter_mut().enumerate() {
-        if index == *current_idx || !process.has_exited() || process.resources_released {
+        if index == *current_idx
+            || process.state.owner.is_some()
+            || !process.has_exited()
+            || process.resources_released
+        {
             continue;
         }
         teardown::destroy_space(&process.state.space);
@@ -79,6 +83,7 @@ pub fn finish_syscall(processes: &mut Vec<Process>, current_idx: &mut usize) {
     while index < processes.len() {
         let candidate = &processes[index];
         let is_reapable = index != *current_idx
+            && candidate.state.owner.is_none()
             && candidate.has_exited()
             && candidate.resources_released;
         if !is_reapable {

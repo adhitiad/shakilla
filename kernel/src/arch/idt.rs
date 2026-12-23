@@ -54,15 +54,25 @@ static mut IDT: Idt = Idt([IdtEntry::missing(); 256]);
 pub fn init() {
     unsafe {
         let idt = core::ptr::addr_of_mut!(IDT);
-        for vector in 0..48 {
+        for vector in (0..48).chain([64, 255]) {
             // Double fault uses IST1 so a stack overflow still has a valid stack.
             let ist = if vector == 8 { 1 } else { 0 };
             (*idt).0[vector].set(super::interrupts::stub_address(vector), ist);
         }
-        let idtr = DescriptorTablePointer {
-            limit: (size_of::<Idt>() - 1) as u16,
-            base: core::ptr::addr_of!(IDT) as u64,
-        };
+    }
+    load();
+}
+
+/// Load the shared IDT on the calling CPU. Application processors call this
+/// after entering long mode; the table itself is kernel-global.
+pub fn load() {
+    let idtr = DescriptorTablePointer {
+        limit: (size_of::<Idt>() - 1) as u16,
+        base: core::ptr::addr_of!(IDT) as u64,
+    };
+    // SAFETY: `IDT` is a fully initialized 256-entry table with 48 live stubs,
+    // and `idtr` points at it.
+    unsafe {
         core::arch::asm!("lidt [{0}]", in(reg) &idtr, options(readonly, nostack, preserves_flags));
     }
 }

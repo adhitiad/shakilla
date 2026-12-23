@@ -22,10 +22,19 @@
   and a reused slot yields a different handle value. Close-during-wait wakes
   same-process waiters created from that handle with `STATUS_INVALID_HANDLE`
   (deviation D10). There is no object reference counting (deviation D11).
-- Scheduling is cooperative and syscall-bound preemptive: a thread yields
-  when it blocks, exits, calls `NtYieldExecution`, or when its 3-tick quantum
-  expires at a syscall boundary. There is no timer-driven context switch inside
-  arbitrary ring-3 code yet.
+- Scheduling is preemptive: a thread yields when it blocks, exits, calls
+  `NtYieldExecution`, when its 3-tick quantum expires at a syscall boundary, or
+  when the 100 Hz PIT timer interrupt arrives while it runs in ring 3 and
+  another thread of the same process is ready. Timer preemption is never taken
+  from ring 0 (see "Preemption rules" below).
+- Policy: priority-aware round robin. Threads carry a Windows-style base
+  priority (0..31, default 8 = normal class, set through
+  `NtSetThreadPriority` / `kernel32!SetThreadPriority`). The scheduler always
+  picks the highest-priority Ready thread and rotates round robin among equals;
+  a lower-priority thread never preempts a higher-priority one. There is no
+  aging or priority boost yet, so a continuously ready high-priority workload
+  can starve lower priorities (documented baseline, not a Windows parity
+  claim).
 - A context switch copies the selected thread's saved `SyscallFrame` into the
   current frame; the syscall entry stub restores it and executes `SYSRET`.
   `set_next_user_gs` prepares `GS_BASE`/`KERNEL_GS_BASE` so the epilogue
@@ -39,6 +48,76 @@
   for the child's main thread in the caller's own handle table. Suspended
   children (`CREATE_PROCESS_SUSPENDED`) stay unsignaled and are not scheduled
   until the parent calls `ResumeThread` on that handle.
+
+## Preemption rules
+
+- The PIT fires IRQ0 at 100 Hz. `interrupt_dispatch` increments `TICKS`, sends
+  EOI, and, only when the interrupted CS is ring 3, invokes the registered
+  timer-preemption callback (`syscalls/preempt.rs`).
+- Ring-0 interrupts never switch threads: a kernel-mode interrupt can fire
+  inside syscall dispatch holding the process-table lock (or inside
+  `schedule`'s `sti`/`hlt` deadline wait), and switching there would deadlock
+  or corrupt the in-flight syscall.
+- The callback takes `PROCESSES` and then `CURRENT_PROCESS_INDEX` (this is the
+  lock order), checks `should_preempt` (quantum expired and another thread of
+  the process is Ready), converts the `InterruptFrame` into the scheduler's
+  `SyscallFrame`, runs `schedule`, writes CR3 when another process was
+  selected, and copies the result back into the interrupt frame so the stub's
+  `IRETQ` resumes the new thread.
+- The IRQ return path has no `swapgs`, so the callback writes the GS bases
+  directly (`set_user_gs`): GS = TEB, KERNEL_GS_BASE = per-CPU area. The
+  syscall path instead uses `set_next_user_gs` and lets the stub's `swapgs`
+  install the TEB.
+- IRQ gates are interrupt gates (IF cleared), so the callback runs with
+  interrupts disabled and cannot race with syscall dispatch on the same CPU.
+
+## SMP foundation (`arch/acpi.rs`, `arch/apic.rs`, `arch/smp.rs`)
+
+- Processor topology is read from the ACPI MADT (RSDP from the boot info,
+  with the legacy EBDA/0xE0000 scan as fallback): enabled processors with
+  their ACPI and APIC IDs, the local APIC base and the IO APIC base/GSI base.
+  A missing or malformed table keeps the system on the single-CPU PIC
+  fallback; every table read is bounds-checked against the declared length.
+- The local APIC is enabled through the IA32_APIC_BASE MSR. When CPUID
+  advertises x2APIC (leaf 1, ECX bit 21) the APIC is driven through MSRs;
+  otherwise the module falls back to xAPIC MMIO. The 8259 PIC keeps
+  delivering device interrupts (LINT0/LINT1 stay in ExtINT/NMI virtual-wire
+  mode), so the APIC is used for IPIs and EOIs.
+- Application processors start through a real-mode trampoline copied to
+  0x8000 (below 1 MiB, reserved by the frame allocator): SIPI vector 0x08,
+  16-bit setup, protected mode, PAE + kernel PML4, long mode, then a Rust
+  entry on a per-AP 64 KiB stack. The trampoline page is identity-mapped in
+  the boot address space because it must stay fetchable once paging is on.
+- Every CPU owns a GDT/TSS pair (`CPU_TABLES`), a syscall stack
+  (`SYSCALL_STACKS`) and a per-CPU area (`PER_CPUS`, addressed through GS in
+  kernel mode). APs report online and park in an `sti; hlt` idle loop; a
+  fixed IPI (vector 0x40) is delivered to each AP at boot as a self-test,
+  which proves the per-CPU IDT, GS base, stack and LAPIC path.
+- APs run user threads. The process table stays a single global run queue
+  behind one spinlock, and each CPU tracks its own current process index
+  (`CURRENT_PROCESS`). A `ProcessState.owner` field keeps a process on at
+  most one CPU at a time, so `state.current` still names exactly one running
+  thread per process; other CPUs skip owned processes.
+- The BSP timer is the system's single timekeeper: every tick broadcasts a
+  fixed reschedule IPI to all APs. The broadcast is deliberate, not filtered
+  by need: APs have no timer, so the IPI is also what wakes a halted kernel
+  wait loop (for example the stdin read's `hlt`). On an AP the IPI handler
+  rotates the interrupted ring-3 thread, and an idle AP re-checks for ready
+  work after every wakeup. Idle CPUs claim work through a global round-robin
+  cursor, so parallel wakeups spread across processes instead of always
+  taking the first one.
+- When a CPU has nothing to run it parks in an idle loop (`sti; hlt`) on the
+  boot address space, so a process it left behind can be reaped safely; it
+  resumes work through the interrupt-return path (`isr_exit_frame` + a
+  synthetic ring-3 frame).
+- Synchronization: syscall dispatch serializes kernel state through the
+  process-table lock (USB polling included); the timer/IPI paths use
+  `try_lock` and skip a tick instead of spinning with interrupts disabled;
+  wakeups queue their NTSTATUS in `Thread.pending_status` because they can
+  race with the blocking thread still saving its live frame. A syscall
+  waiting for the process-table lock keeps interrupts enabled while it
+  spins: the holder may be waiting on a timer deadline (stdin read, timed
+  wait), and masking interrupts would freeze the tick that wakes it.
 
 ## Wait and wake model (`sched/thread.rs`, `sched/wake.rs`)
 
@@ -152,11 +231,19 @@ The K-fix batch and TASK-06 resolved the former K1–K3 defects:
 ## Known limits and documented deviations
 
 - No priority scheduling, no CPU affinity, no object reference counting
-  (deviation D11), no timer-driven preemption inside user code.
-- Per-thread FPU/SSE and TLS callbacks are not fully covered; TLS slots use
-  the custom `NtTls` syscall (`0x0E`).
-- The PIT tick checks only run at syscall boundaries, so pure user compute
-  loops are not preempted until the next syscall.
+  (deviation D11).
+- x87/SSE state is saved per thread with `FXSAVE`/`FXRSTOR` on every context
+  switch (`sched::save_current` / `load_thread`), so preemption cannot corrupt
+  another thread's XMM registers or MXCSR. AVX and wider state via `XSAVE` is
+  TASK-16. TLS callbacks are covered at process start, and TLS slots use the
+  custom `NtTls` syscall (`0x0E`).
+- No remote TLB shootdown yet: multi-core address-space mutation stays
+  disabled until the TASK-14 contract is implemented on this scheduler.
+- A process runs on at most one CPU at a time (ownership), so a single
+  multi-threaded process cannot use several cores in parallel; parallel
+  scaling comes from running several processes.
+- Application processors have no timer of their own: the BSP's tick drives
+  their preemption through IPIs.
 - Close-during-wait (deviation D10) abandons a blocked wait immediately with
   `STATUS_INVALID_HANDLE` instead of keeping the closed object referenced until
   it is signaled.

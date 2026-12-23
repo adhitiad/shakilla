@@ -1,9 +1,26 @@
 # TASK-13 — Preemptive Scheduler and SMP Foundation
 
 - Priority: P1
-- Status: Not started
+- Status: In progress
 - Evidence: `docs/public/architecture-overview.md` (Scheduler and threads; QEMU configuration)
 - Depends on: TASK-01, TASK-05, TASK-06, TASK-10
+- Progress: timer preemption of ring-3 threads, per-thread FXSAVE/FXRSTOR,
+  cross-process rotation and per-tick deadline wakeups, MADT discovery,
+  per-CPU GDT/TSS/syscall stack/GS base, x2APIC, AP startup and a fixed-IPI
+  self-test are implemented and verified (`PREEMPT_OK`, `FPU_OK`,
+  `[smp] cpu1 ipi ok`, full suite exit 33). APs also run user threads: the
+  process table stays a single locked run queue, each CPU has its own
+  current-process index, and a process is owned by at most one CPU. Threads
+  carry Windows-style base priorities and the scheduler is priority-aware
+  round robin (`PRIORITY_OK`), exposed through
+  `NtSetThreadPriority`/`SetThreadPriority`. `-smp 2` and `-smp 4` (BIOS)
+  plus UEFI `-smp 2` pass the full suite and print per-CPU scheduler
+  counters. Idle CPUs claim work through a global cursor, but ownership means
+  a process runs on one CPU at a time, so parallel scaling is bounded by the
+  number of simultaneously runnable processes and one AP absorbs most of the
+  test workload. There is no remote TLB shootdown yet (deferred to the
+  TASK-14 interface), starvation resistance is the documented strict-priority
+  baseline, and latency measurement still needs TASK-17's sub-tick clock.
 
 ## Objective
 
@@ -37,17 +54,17 @@ The documented scheduler switches at blocking/yield/exit points and syscall boun
 
 ## Checklist
 
-- [ ] Document scheduler invariants, thread states, run-queue ownership, lock ordering, and interrupt rules.
-- [ ] Add a timer-preemption design and tests that demonstrate a CPU-bound user thread cannot monopolize a core indefinitely.
-- [ ] Validate fairness, priority handling, wakeups, timeouts, starvation resistance, and idle behavior.
-- [ ] Implement and test AP discovery and startup on supported QEMU machine configurations.
-- [ ] Establish per-CPU data, stacks, TSS, interrupt controller and scheduler state.
-- [ ] Add QEMU test profiles for `-smp 1`, `-smp 2`, and `-smp 4` where supported.
-- [ ] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown.
-- [ ] Add race/deadlock diagnostics and per-CPU scheduler counters.
+- [x] Document scheduler invariants, thread states, run-queue ownership, lock ordering, and interrupt rules (`docs/internal/subsystems/scheduler.md`).
+- [x] Add a timer-preemption design and tests that demonstrate a CPU-bound user thread cannot monopolize a core indefinitely (`PREEMPT_OK`).
+- [ ] Validate fairness, priority handling, wakeups, timeouts, starvation resistance, and idle behavior. Priority-aware round robin (`NtSetThreadPriority`/`SetThreadPriority`, `PRIORITY_OK`), cross-process rotation, per-tick deadline wakeups and idle loops are in; starvation resistance (aging/boosts) is not: strict priority is the documented baseline.
+- [x] Implement and test AP discovery and startup on supported QEMU machine configurations. Verified on BIOS `-smp 2`/`-smp 4` and UEFI `-smp 2` (`[smp] cpuN ipi ok`).
+- [x] Establish per-CPU data, stacks, TSS, interrupt controller and scheduler state. Per-CPU GDT/TSS/syscall stack/GS base/LAPIC plus per-CPU current-process index and process ownership; verified on `-smp 4`.
+- [x] Add QEMU test profiles for `-smp 1`, `-smp 2`, and `-smp 4` where supported (`--smp`; 1/2/4 verified on BIOS and 2 on UEFI).
+- [ ] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown. The lifecycle and memory-stress suites now run across CPUs, but there is no dedicated concurrent stress workload.
+- [x] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning). No watchdog for lockup detection yet.
 - [ ] Verify safe TLB shootdown coordination with TASK-14 before enabling multi-core address-space mutations.
-- [ ] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements.
-- [ ] Run lint, Clippy, BIOS/UEFI boot tests, and multi-core QEMU tests; retain commit-linked logs.
+- [ ] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements. Coarse throughput is recorded (`THREAD_STRESS_TICKS`, per-CPU dispatch/preemption counters); latency distributions need the sub-tick monotonic clock owned by [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md).
+- [ ] Run lint, Clippy, BIOS/UEFI boot tests, and multi-core QEMU tests; retain commit-linked logs. Lint passes; Clippy is clean for the TASK-13 files (46 pre-existing warnings remain in unrelated modules); BIOS `-smp 1/2/4` and UEFI `-smp 2` pass; commit-linked logs are still pending.
 
 ## Acceptance criteria
 

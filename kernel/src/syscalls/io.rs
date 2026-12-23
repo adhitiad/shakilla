@@ -375,7 +375,7 @@ pub fn close_handle(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         if wait.sources.iter().take(count).any(|source| *source == handle) {
             thread.state = crate::sched::thread::ThreadState::Ready;
             thread.wait = None;
-            thread.frame.rax = STATUS_INVALID_HANDLE as u32 as u64;
+            thread.pending_status = Some(STATUS_INVALID_HANDLE);
         }
     }
     Outcome::Status(STATUS_SUCCESS)
