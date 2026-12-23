@@ -112,9 +112,12 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
     reset_artifacts();
     let distro = distro();
     let image = to_wsl_path(&plan.image)?;
+    // Mirror the native path: a missing disk image means the run continues
+    // without persistent storage instead of failing the whole test.
     let disk = plan
         .disk
         .as_ref()
+        .filter(|d| d.is_file())
         .map(|d| to_wsl_path(d))
         .transpose()?;
     let extra = plan
@@ -177,6 +180,18 @@ PY
 "#
     );
     let host_disk_wsl = disk.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
+    // Give QEMU time to release the disk file and WSL time to flush the page
+    // cache before the image is copied back to the host. Skipped when no disk
+    // was attached, so a fresh checkout never gains a stray image.
+    let disk_copy_back = if host_disk_wsl.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "sleep 2\n\
+             sync; sync\n\
+             cp /tmp/shakilla-disk.img {host_disk_wsl}\n"
+        )
+    };
     let script = format!(
         "#!/bin/bash\n\
          cp {} /tmp/shakilla-boot.img || {{ echo '{EXIT_MARKER}99'; exit 1; }}\n\
@@ -208,15 +223,10 @@ PY
           fi\n\
           cat /tmp/shakilla-serial.log 2>/dev/null\n\
           if [ -s /tmp/shakilla-qemu.err ]; then cat /tmp/shakilla-qemu.err >&2; fi\n\
-          # Tunggu agar QEMU benar-benar melepaskan file disk dan WSL\n\
-          # men-flush page cache ke disk sebelum menyalin kembali ke host.\n\
-          sleep 2\n\
-          sync; sync\n\
-          cp /tmp/shakilla-disk.img {} 2>/dev/null\n\
+          {disk_copy_back}\
           echo\n\
           echo '{EXIT_MARKER}'$rc\n",
-        shell_quote(&image),
-        host_disk_wsl
+        shell_quote(&image)
     );
     let script_wsl = write_wsl_script("run-qemu-test.sh", &script)?;
     let output = wsl_script(&distro, &script_wsl)

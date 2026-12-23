@@ -8,14 +8,14 @@ This directory contains the active engineering task backlog. A task is not compl
 | --- | --- | --- | --- |
 | [TASK-01](TASK-01-ci-boot-test-recovery.md) | P0 | Done — PR #1 merged | Restore BIOS/UEFI CI boot tests |
 | [TASK-02](../done/TASK-02-internal-documentation-integrity.md) | P1 | Done — PR #2 merged | Repair internal docs and roadmap |
-| [TASK-03](TASK-03-windows-compatibility-contract.md) | P1 | Implemented and verified; awaiting PR review and merge | Windows compatibility contract and conformance |
+| [TASK-03](TASK-03-windows-compatibility-contract.md) | P1 | Done — PR #3 merged | Windows compatibility contract and conformance |
 | [TASK-04](../done/TASK-04-pe-loader-hardening.md) | P1 | Done — PR #8 merged | PE loader validation and hardening |
-| [TASK-05](TASK-05-syscall-boundary-and-user-memory-audit.md) | P1 | Implemented and verified; awaiting PR review and merge | Syscall and user-memory safety |
-| [TASK-06](TASK-06-process-thread-and-handle-lifecycle.md) | P1 | Implemented and verified; awaiting PR review and merge | Process/thread/handle lifecycle |
-| [TASK-07](TASK-07-filesystem-and-storage-foundation.md) | P2 | Not started | VFS and writable storage design |
-| [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | In progress | Deterministic input and QEMU tests |
-| [TASK-09](TASK-09-usb-driver-validation.md) | P2 | Not started | USB driver validation |
-| [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Implemented and verified; awaiting PR review and merge | Memory invariants and stress tests |
+| [TASK-05](TASK-05-syscall-boundary-and-user-memory-audit.md) | P1 | Done — PR #4 merged | Syscall and user-memory safety |
+| [TASK-06](TASK-06-process-thread-and-handle-lifecycle.md) | P1 | Done — PRs #6 and #7 merged | Process/thread/handle lifecycle |
+| [TASK-07](TASK-07-filesystem-and-storage-foundation.md) | P2 | Done — PR #10 merged | VFS and writable storage design |
+| [TASK-08](TASK-08-input-and-qemu-test-determinism.md) | P1 | Done — PR #11 merged | Deterministic input and QEMU tests |
+| [TASK-09](TASK-09-usb-driver-validation.md) | P2 | Done — PR #12 merged | USB driver validation |
+| [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Done — PR #13 merged | Memory invariants and stress tests |
 | [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | In progress — workflow and tag run verified; awaiting PR review and merge | Release gates and build provenance |
 | [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Not started | Evidence-based project status |
 | [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | Not started | Timer preemption, SMP and per-CPU scheduling |

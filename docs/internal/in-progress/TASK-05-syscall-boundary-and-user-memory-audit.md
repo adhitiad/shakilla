@@ -1,7 +1,7 @@
 # TASK-05 — Syscall Boundary and User-Memory Safety Audit
 
 - Priority: P1
-- Status: Implemented and verified; awaiting PR review and merge
+- Status: Done — PR #4 merged
 - Audit: A-05
 - Depends on: none
 

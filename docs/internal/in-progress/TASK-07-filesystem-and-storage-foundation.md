@@ -1,7 +1,7 @@
 # TASK-07 — Filesystem and Storage Foundation
 
 - Priority: P2
-- Status: Not started
+- Status: Done — PR #10 merged
 - Audit: A-07
 - Depends on: TASK-05
 

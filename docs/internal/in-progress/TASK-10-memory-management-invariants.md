@@ -1,7 +1,7 @@
 # TASK-10 — Memory-Management Invariants and Stress Tests
 
 - Priority: P1
-- Status: Implemented and verified (BIOS + UEFI); awaiting PR review and merge
+- Status: Done — PR #13 merged
 - Audit: A-10
 - Depends on: TASK-05
 - Branch: `task-10-memory-invariants`
