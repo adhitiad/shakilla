@@ -17,6 +17,9 @@ Define and implement Shakilla's logging and monitoring dashboard — unified vie
 - Memory compression statistics and visualization
 - Network activity monitoring with bandwidth graphs
 - Security event log with authentication attempts
+- Security health monitoring: antivirus/antimalware status, firewall status, security patch level, integrity measurement status
+- Performance control: user-selectable performance modes (Balanced, High Performance, Eco) tied to TASK-39
+- Health control: manual health scan trigger, health report generation, health alert thresholds
 - Log export functionality (CSV, JSON formats)
 - Log retention and rotation policies
 - Integration with Windows-compatible event logging APIs
@@ -32,6 +35,9 @@ Define and implement Shakilla's logging and monitoring dashboard — unified vie
 - [ ] Implement system log viewer with filtering
 - [ ] Implement performance metrics display
 - [ ] Implement hardware health monitoring
+- [ ] Implement security health monitoring (antivirus, firewall, patch level, integrity status)
+- [ ] Implement performance control (mode selector) tied to TASK-39
+- [ ] Implement health control (manual scan, health report, alert thresholds)
 - [ ] Implement log export functionality
 - [ ] Build logging dashboard as PE executable
 - [ ] Test log viewing in QEMU environment
@@ -41,7 +47,7 @@ Define and implement Shakilla's logging and monitoring dashboard — unified vie
 
 ## Acceptance criteria
 
-The logging dashboard provides unified access to system logs, performance metrics, and hardware health status. No claim of "monitoring dashboard" is made until working executables demonstrate the features.
+The logging dashboard provides unified access to system logs, performance metrics, hardware health status, and security health status. Performance and health controls are user-operable. No claim of "monitoring dashboard" is made until working executables demonstrate the features.
 
 ## Out of scope
 
