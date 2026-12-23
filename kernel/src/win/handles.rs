@@ -4,9 +4,7 @@
 //! Kernel-created objects (threads, files) receive handle values from
 //! `0x200` upward. The table maps a handle value to the object it names.
 
-use crate::drivers::block::AtaPio;
 use crate::fs::initramfs::File;
-use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use alloc::vec::Vec;
 
@@ -49,6 +47,7 @@ pub enum Handle {
     File(FileObject),
     Event(EventObject),
     /// Index into `ProcessState::registry`.
+    #[allow(dead_code)] // Key index is stored for the hierarchical registry (TASK-06).
     Registry(usize),
 }
 
@@ -167,23 +166,6 @@ pub fn live(table: &[HandleSlot]) -> impl Iterator<Item = &Handle> {
 }
 
 impl FileObject {
-    /// Read up to `buffer.len()` bytes at the current offset from an initramfs
-    /// file.
-    fn read_initramfs(&mut self, buffer: &mut [u8]) -> usize {
-        if !self.readable || buffer.is_empty() {
-            return 0;
-        }
-        let FileBacking::Initramfs(file) = &self.backing else {
-            return 0;
-        };
-        let start = (self.offset as usize).min(file.data.len());
-        let available = file.data.len() - start;
-        let count = available.min(buffer.len());
-        buffer[..count].copy_from_slice(&file.data[start..start + count]);
-        self.offset += count as u64;
-        count
-    }
-
     /// Read up to `buffer.len()` bytes at the current offset from a writable
     /// memory file.
     pub fn read_memory(

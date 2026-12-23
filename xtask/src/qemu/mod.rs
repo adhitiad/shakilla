@@ -43,6 +43,8 @@ const REQUIRED_MARKERS: &[&str] = &[
     "UVC_NEGOTIATE_OK",
     "UVC_CONSUMER_OK",
     "UVC_MJPEG_OK",
+    "USB_DESCRIPTOR_SELFTEST_OK",
+    "USB_ENUMERATION_OK",
 ];
 
 /// Serial substrings that always indicate a failed run.
@@ -63,6 +65,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "TLS_CALLBACK_LEA_BAD",
     "TLS_CALLBACK_LEA_TRUNC",
     "CONFORM_FAIL",
+    "USB_DESCRIPTOR_SELFTEST_FAIL",
 ];
 
 pub fn find_native_qemu() -> Option<PathBuf> {

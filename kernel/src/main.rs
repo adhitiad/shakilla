@@ -31,7 +31,7 @@ pub const CONFIG: BootloaderConfig = {
 
 entry_point!(kernel_main, config = &CONFIG);
 
-fn init_failed(message: &str) -> ! {
+pub(crate) fn init_failed(message: &str) -> ! {
     kprintln!("KERNEL INIT FAILED: {}", message);
     qemu::exit_qemu(qemu::QEMU_EXIT_FAILURE);
 }

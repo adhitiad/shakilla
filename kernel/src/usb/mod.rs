@@ -4,6 +4,9 @@
 //! The UHCI controller is detected via PCI enumeration, initialized, and
 //! polled for device connection events.
 
+#![allow(dead_code)] // USB scaffolding consumed by TASK-15 driver framework
+#![allow(static_mut_refs)] // Deferred to the TASK-15 interior-mutability refactor
+
 pub mod uhci;
 mod uhci_pci;
 pub mod uhci_interrupt;
@@ -30,13 +33,25 @@ pub mod uvc_stream;
 
 pub use usb_device::usb_enumerate_devices;
 pub use usb_device::usb_poll;
-pub use uvc_parse::parse_uvc_configuration;
-pub use uvc_stream::{config_contains_uvc, uvc_start_stream, uvc_stream_active};
 
 /// Initialize all USB subsystems.
 pub fn usb_init() {
     crate::kprintln!("[USB] Initializing USB subsystem...");
     uhci::uhci_init();
+
+    // Run descriptor parsing self-test with malformed fixtures. A failure is a
+    // boot failure: the QEMU test contract requires the success marker and
+    // treats the failure marker as fatal.
+    match usb_descriptor::usb_descriptor_selftest() {
+        Ok(()) => {
+            crate::kprintln!("USB_DESCRIPTOR_SELFTEST_OK");
+        }
+        Err(e) => {
+            crate::kprintln!("[USB] Descriptor self-test FAILED: {}", e);
+            crate::kprintln!("USB_DESCRIPTOR_SELFTEST_FAIL");
+            crate::init_failed(e);
+        }
+    }
 
     // QEMU has no UVC camera, so prove the descriptor/assembly path with a
     // synthetic configuration and payload packets.
@@ -48,6 +63,16 @@ pub fn usb_init() {
         }
         Err(e) => crate::kprintln!("[UVC] Self-test FAILED: {}", e),
     }
+
+    // HID enumeration is tested via QEMU's built-in USB HID device emulation
+    // (mouse via -device usb-tablet or -device usb-hid). The keyboard protocol
+    // is validated at the interrupt endpoint level.
+    // TODO TASK-09: Add direct HID keyboard input test via COM2 socket injection.
+
+    // Unsupported device classes (requires hardware emulation or custom test fixtures):
+    // - Printer (USB class 7): USBMassStorage device not available in QEMU by default
+    // - Scanner/Imaging (USB class 2): requires custom QEMU device setup
+    // - Game controllers, fingerprint readers, smart cards: not emulated
 
     crate::kprintln!("[USB] USB initialization complete.");
 }

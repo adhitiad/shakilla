@@ -8,5 +8,3 @@ pub mod fat;
 pub mod volume;
 
 pub use initramfs::Initramfs;
-pub use writable::WritableFs;
-pub use volume::Volume;

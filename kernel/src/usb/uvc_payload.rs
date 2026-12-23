@@ -7,6 +7,8 @@
 //! It performs no video decoding: MJPEG/YUY2 frames are handed out as raw
 //! byte buffers.
 
+#![allow(dead_code)] // Structs and constants for TASK-15 driver framework
+
 use alloc::vec::Vec;
 
 /// Minimum payload header size (bHeaderLength + bmHeaderInfo).

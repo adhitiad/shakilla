@@ -4,6 +4,8 @@
 //! Detects UHCI controllers via PCI enumeration, initializes them, and polls
 //! for device connection events.
 
+#![allow(dead_code)] // Constants and functions for TASK-15 driver framework
+
 use crate::arch::{inb, inw, outb, outl, outw};
 use crate::arch::pci::{
     PCI_REG_BASE_CLASS, PCI_REG_BAR0, PCI_REG_HEADER_TYPE, PCI_REG_PROG_IF,
