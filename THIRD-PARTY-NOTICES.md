@@ -2517,12 +2517,12 @@ SOFTWARE.
 
 The following Shakilla components are licensed under this license:
 
-- shakilla-abi 0.1.0
-- shakilla-pe 0.1.0
-- kernel32 0.1.0
-- ntdll 0.1.0
-- shakilla-kernel 0.1.0
-- xtask 0.1.0
+- shakilla-abi 0.0.1-alpha
+- shakilla-pe 0.0.1-alpha
+- kernel32 0.0.1-alpha
+- ntdll 0.0.1-alpha
+- shakilla-kernel 0.0.1-alpha
+- xtask 0.0.1-alpha
 
 License text (verbatim):
 
