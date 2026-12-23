@@ -94,3 +94,7 @@ Each claimed USB capability has a repeatable device-level test. Unsupported path
 - Added `#![allow(dead_code)]` to USB module files for TASK-15 driver framework preparation
 - Added `#![allow(static_mut_refs)]` for kernel-wide static mut globals (USB_DEVICES, HID_DEVICES)
 - Added `#![allow(unused_unsafe)]` for necessary unsafe blocks accessing static mut
+
+### Rules Updated
+- Updated `.agents/rules/05-verification.md` dan `AGENTS.md` untuk menerapkan hard rule: **WAJIB 0 warning, 0 error** sebelum claim selesai
+- Warning tidak boleh di-ab-abikan tanpa perbaikan yang tepat

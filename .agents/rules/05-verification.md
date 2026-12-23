@@ -15,7 +15,9 @@ For any kernel, ABI or userland change:
 
 - Warning count harus **nol** sebelum claim selesai
 - Error count harus **nol** sebelum claim selesai
-- Tidak boleh mengorbankan warning untuk "performance" atau "security" - warning harus diperbaiki dengan teknik yang tepat (hapus kode yang tidak terpakai, tambahkan underscore prefix untuk variabel yang disengaja, atau gunakan attribute yang tepat seperti `#[allow(dead_code)]` hanya untuk kode yang memang belum dipakai tapi dijadwalkan untuk Task masa depan)
+- **Usahakan wajib 0 warning dengan tidak menurunkan performa dan security** - warning tidak boleh di-ab-abikan tanpa perbaikan yang tepat
+- Perbaiki dengan teknik yang tepat (hapus kode yang tidak terpakai, tambahkan underscore prefix untuk variabel yang disengaja, atau gunakan attribute yang tepat seperti `#[allow(dead_code)]` hanya untuk kode yang memang belum dipakai tapi dijadwalkan untuk Task masa depan)
+- **Pernah** menurunkan performa atau security hanya untuk menghilangkan warning - selalu cari solusi yang menjaga integritas kode
 
 Never say "it boots", "it runs" or "it works" based only on compilation.
 
