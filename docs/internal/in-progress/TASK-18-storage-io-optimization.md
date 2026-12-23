@@ -34,6 +34,9 @@ TASK-07 defines the VFS and persistent writable-storage foundation. TASK-15 owns
 - Add write-back only with bounded dirty-page accounting, flush policy, crash-consistency design and correct sync semantics. Do not claim durability without reboot/failure tests.
 - Avoid duplicate caching layers unless their responsibilities and invalidation rules are documented.
 - Keep HDD-oriented request ordering separate from SSD/NVMe multi-queue tuning.
+- For multi-storage configurations (default: one M.2 NVMe and one M.2 SATA/AHCI), maintain separate request queues per storage device; do not merge requests from different controllers unless their drivers explicitly support cross-device merge with correct completion tracking and ordering. Per-device queue depth limits, timeout and cancellation are applied independently.
+- NVMe SSD queues are identified by queue identifier (QID) in the submission queue; SATA/AHCI queues use command list ordering. Do not conflate the two queue models.
+- Support boot-device selection after TASK-15 enumerates storage devices: the block-device subsystem should route I/O to the selected boot device without impacting other detected storage controllers.
 
 ### Validation and performance
 - Start with a deterministic QEMU device (for example virtio-blk) after TASK-15 provides a tested driver.

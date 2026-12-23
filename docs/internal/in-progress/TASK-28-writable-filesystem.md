@@ -12,6 +12,10 @@ Define and implement Shakilla's writable filesystem layer — a POSIX-like persi
 ## Scope
 
 - A writable virtual disk partition mounted at root (/) or specific path
+- Partition policy (mandatory):
+  - If only one storage device is present (NVMe or SATA/virtio-blk), the device must have exactly one partition that spans the usable area; no additional partitions may be created at build or install time.
+  - If two storage devices are present (default: one NVMe and one SATA/AHCI), each device keeps its own single partition and they are never merged or spanned; the bootloader menu (UEFI/BIOS) presents all detected storage devices so the user can choose the boot device, and the non-selected device remains available for user data with its own one-partition layout.
+  - The build/test harness (`xtask`) and any future installer must refuse to create a second partition on a single-device system rather than silently adding one.
 - Basic filesystem operations: CreateFile, WriteFile, ReadFile, DeleteFile, MoveFile, FindFirstFile, FindNextFile
 - Directory operations: CreateDirectory, RemoveDirectory, GetCurrentDirectory, SetCurrentDirectory
 - File attributes: Read/Write/Del permissions (simple model initially)
@@ -31,16 +35,20 @@ Define and implement Shakilla's writable filesystem layer — a POSIX-like persi
 - [ ] Implement file metadata (size, timestamps)
 - [ ] Implement basic file locking model
 - [ ] Create a writable virtual disk image format
+- [ ] Enforce the partition policy: exactly one partition on single-device systems; one partition per device with separate NVMe/SATA layouts on dual-device systems
+- [ ] Build a test harness that creates two virtual disks (one NVMe, one SATA/AHCI) and verifies each gets its own single partition; verify bootloader menu enumerates both devices for dual-device builds
 - [ ] Build the filesystem module and verify it loads in QEMU
 - [ ] Test file operations with sample PE executables
-- [ ] Verify persistent storage across reboots
+- [ ] Verify persistent storage across reboots when only one device is used
 - [ ] Run filesystem tests and verify output markers (FS_WRITE_OK, FS_DELETE_OK, FS_PERSIST_OK)
-- [ ] Update API reference with filesystem API documentation
-- [ ] Update architecture overview with filesystem layer diagram
 
 ## Acceptance criteria
 
 The writable filesystem loads in QEMU, supports basic file operations with PE executables, persists data across reboots, and tests show all markers. No claim of "writable filesystem" is made until working executables demonstrate the features.
+
+Partition enforcement (mandatory, tested):
+- Single-device builds produce exactly one partition spanning the usable disk area; build/install must refuse, not silently add, a second partition.
+- Dual-device builds keep one partition per device (NVMe and SATA/AHCI separate, never spanned); bootloader menu enumerates both devices and lets the user select the boot target; the non-selected device remains writable for user data with its own one-partition layout.
 
 ## Out of scope
 
