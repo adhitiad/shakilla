@@ -37,6 +37,10 @@ enum Cmd {
         /// Boot the release build, i.e. the same images the release bundle ships
         #[arg(long)]
         release: bool,
+        /// Reuse the images already on disk instead of rebuilding userland,
+        /// initramfs and kernel (run `xtask build` first)
+        #[arg(long)]
+        no_build: bool,
     },
     /// Check the 500-line source limit and basic hygiene
     Lint,
@@ -60,9 +64,15 @@ fn main() -> Result<()> {
             build::build_userland_and_initramfs()?;
             qemu::run_interactive(&firmware, release, &qemu_args)?;
         }
-        Cmd::Test { firmware, release } => {
-            build::build_userland_and_initramfs()?;
-            qemu::run_test(&firmware, release)?;
+        Cmd::Test {
+            firmware,
+            release,
+            no_build,
+        } => {
+            if !no_build {
+                build::build_userland_and_initramfs()?;
+            }
+            qemu::run_test(&firmware, release, no_build)?;
         }
         Cmd::Lint => {
             lint::run()?;

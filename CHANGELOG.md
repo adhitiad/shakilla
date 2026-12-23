@@ -210,6 +210,13 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 
 ### Fixed
 
+- Release provenance gaps found in review: the release workflow boot-tested a
+  release build and then rebuilt the images before staging, so the shipped
+  files were not guaranteed to be the booted ones (PE timestamps differ per
+  build). `xtask test` gained `--no-build`; the workflow now builds once and
+  boots those exact files. `MANIFEST.txt` also records the MinGW `gcc` and
+  `dlltool` versions, and `reproducibility.md` no longer claims a
+  `-D warnings` Clippy gate that the workflow does not run.
 - TASK-04 `loader/tls.rs` return-address chain: the old
   `[EntryPoint, Callback_N..Callback_1]` layout made the first callback's
   `RET` land on the entry point and skip callbacks 2..N — the chain only

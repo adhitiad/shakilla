@@ -81,5 +81,7 @@ cargo run -p xtask -- build          # build userland + initramfs + kernel + BIO
 cargo run -p xtask -- run            # boot BIOS image in QEMU
 cargo run -p xtask -- run --firmware uefi
 cargo run -p xtask -- test           # non-interactive QEMU boot test (exit code 33 + markers)
+cargo run -p xtask -- test --release # boot the release build
+cargo run -p xtask -- test --no-build # boot the images already on disk (run build first)
 cargo run -p xtask -- lint           # enforce the 500-line rule and basic hygiene
 ```

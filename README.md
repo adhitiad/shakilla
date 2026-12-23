@@ -165,6 +165,8 @@ cargo run -p xtask -- lint                      # 500-line limit + hygiene check
 cargo run -p xtask -- build                     # userland -> initramfs -> kernel -> BIOS + UEFI images
 cargo run -p xtask -- test                      # BIOS boot test, expects QEMU exit code 33
 cargo run -p xtask -- test --firmware uefi      # UEFI boot test
+cargo run -p xtask -- test --release            # boot the release build
+cargo run -p xtask -- test --no-build           # reuse the images already built (no rebuild)
 cargo run -p xtask -- run                       # interactive serial console (BIOS)
 cargo run -p xtask -- run --firmware uefi       # interactive serial console (UEFI)
 cargo run -p xtask -- run -- -- -d int          # extra QEMU arguments after `--`

@@ -55,21 +55,22 @@ jobs:
       - name: Clippy (Windows compatibility DLLs)
         run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
 
-      # Gates 3 and 4: boot the release build under both firmwares. These are
-      # the exact images the bundle ships, so the release cannot contain an
-      # artifact that was never booted.
+      # Build once, then boot exactly these files: `--no-build` reuses the
+      # images and userland already on disk, so the bundle cannot contain a
+      # rebuild that was never booted.
+      - name: Build release images
+        run: cargo run --locked -p xtask -- build --release
+
+      # Gates 3 and 4: boot the release build under both firmwares.
       - name: Boot test (BIOS, release)
         run: |
-          cargo run --locked -p xtask -- test --firmware bios --release
+          cargo run --locked -p xtask -- test --firmware bios --release --no-build
           cp target/serial.log target/serial-bios.log
 
       - name: Boot test (UEFI, release)
         run: |
-          cargo run --locked -p xtask -- test --firmware uefi --release
+          cargo run --locked -p xtask -- test --firmware uefi --release --no-build
           cp target/serial.log target/serial-uefi.log
-
-      - name: Build release images
-        run: cargo run --locked -p xtask -- build --release
 
       # Rule 09: third-party copyright/license notices must ship with every
       # release bundle, unmodified. Regenerate from the exact Cargo.lock so the
@@ -117,6 +118,8 @@ jobs:
             echo "targets: $(rustup target list --installed | paste -sd, -)"
             echo "cargo_lock_sha256: $(sha256sum Cargo.lock | cut -d' ' -f1)"
             echo "cargo_about: $(cargo about --version | head -n1)"
+            echo "mingw_gcc: $(gcc --version | head -n1)"
+            echo "mingw_dlltool: $(dlltool --version | head -n1)"
             echo "qemu: $(qemu-system-x86_64 --version | head -n1)"
             echo "ovmf: $(dpkg-query -W -f='${Version}' ovmf 2>/dev/null || echo unknown)"
             echo "build_parameters: release profile; firmware=bios+uefi; cargo --locked"
