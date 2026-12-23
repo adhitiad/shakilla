@@ -43,6 +43,10 @@ enum Cmd {
         /// Number of virtual CPUs exposed to the guest
         #[arg(long, default_value_t = 1)]
         smp: u32,
+        /// Reuse the images already on disk instead of rebuilding userland,
+        /// initramfs and kernel (run `xtask build` first)
+        #[arg(long)]
+        no_build: bool,
         /// Extra arguments passed to qemu-system-x86_64 (for debugging)
         #[arg(last = true)]
         qemu_args: Vec<String>,
@@ -74,10 +78,13 @@ fn main() -> Result<()> {
             firmware,
             release,
             smp,
+            no_build,
             qemu_args,
         } => {
-            build::build_userland_and_initramfs()?;
-            qemu::run_test(&firmware, release, smp, &qemu_args)?;
+            if !no_build {
+                build::build_userland_and_initramfs()?;
+            }
+            qemu::run_test(&firmware, release, smp, &qemu_args, no_build)?;
         }
         Cmd::Lint => {
             lint::run()?;

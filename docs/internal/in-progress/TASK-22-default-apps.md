@@ -32,7 +32,7 @@ Register the following applications as default-app candidates in the workload re
 | **PDF Craft** | https://craft.wiki/apps/pdfcraft/overview/ | Latest | PDF viewer/editor | ✅ Yes | ✅ Yes | ✅ Yes | ✅ User-toggle |
 | **Deck Craft** (PowerPoint) | https://craft.wiki/apps/deckcraft/overview/ | Latest | Presentation | ✅ Yes | ✅ Yes | ✅ Yes | ✅ User-toggle |
 | **RSCode** | https://github.com/rokartur/rscode | Latest | Code editor | ✅ Yes | ✅ Yes | ✅ Yes | ✅ User-toggle |
-| **WinRust** | https://github.com/HuhDept/WinRust | Latest | Shell | ✅ Yes | ✅ Yes | ✅ Yes | ✅ User-toggle |
+| **WinRust** | https://github.com/HuhDept/WinRust | Latest | Shell + Notepad/TXT editor | ✅ Yes | ✅ Yes | ✅ Yes | ✅ User-toggle |
 
 **Version Policy:** All apps use **Latest** version from their respective repositories. Auto-update is enabled by default but user can disable through System Preferences.
 
@@ -46,11 +46,13 @@ WinRust (https://github.com/HuhDept/WinRust Latest) is a Windows shell replaceme
 - **File Explorer** — Full-featured file manager
 - **Task Manager** — Process management
 - **Disk Cleanup** — System maintenance
+- **Notepad/TXT editor** — Plain text (.txt) file creation, viewing, and editing (Notepad equivalent)
 
 Sub-tasks for WinRust integration:
 - **TASK-22a: Integrate WinRust Taskbar** — Wire WinRust taskbar into Shakilla desktop environment
 - **TASK-22b: Integrate WinRust StartMenu** — Wire WinRust start menu into Shakilla desktop environment
 - **TASK-22c: Integrate WinRust File Explorer** — Wire WinRust file explorer into Shakilla desktop environment
+- **TASK-22g: Integrate WinRust Notepad/TXT editor** — Wire WinRust Notepad/TXT editor as the default .txt file handler
 
 ### D. Security Features Sub-Tasks
 
@@ -81,6 +83,7 @@ Sub-tasks for WinRust integration:
 - [ ] Create sub-task TASK-22d: Design BitLocker Implementation.
 - [ ] Create sub-task TASK-22e: Design App Sandbox Architecture.
 - [ ] Create sub-task TASK-22f: Design HVCI Implementation.
+- [ ] Create sub-task TASK-22g: Integrate WinRust Notepad/TXT editor.
 - [x] Add TASK-22 to roadmap.md and in-progress/README.md.
 - [ ] Do not mark any candidate Loaded or Executed; keep every row at Candidate until guest-side evidence exists.
 
@@ -90,7 +93,7 @@ The default-app contract is written and bounded (name, role, source URL, upstrea
 
 ## External reference
 
-- **WinRust** (https://github.com/HuhDept/WinRust Latest): Windows shell replacement — taskbar, file manager, search, task manager, disk cleanup (role: shell).
+- **WinRust** (https://github.com/HuhDept/WinRust Latest): Windows shell replacement — taskbar, file manager, search, task manager, disk cleanup, Notepad/TXT editor (role: shell + notepad/txt).
 - **ArtCraft Launcher** (https://github.com/storytold/craft-launcher Latest): App launcher/installer/updater for Craft suite.
 - **ArtCraft Crafting Apps** (https://getartcraft.com Latest): 17 open-source Rust apps — creative/productivity suite.
 - **Word Craft** (https://craft.wiki/apps/wordcraft/overview/ Latest): Word processor application.

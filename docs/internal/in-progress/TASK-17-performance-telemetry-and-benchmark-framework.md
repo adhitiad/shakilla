@@ -26,7 +26,9 @@ The documented timer currently exposes a PIT-backed counter with 10 ms resolutio
 - Establish reproducible kernel and workload benchmarks for boot milestones, context switches, scheduling latency/fairness, allocations/page faults, memory copy/zero, block I/O, graphics frame time and parallel scaling as the corresponding subsystems become testable.
 - Keep microbenchmarks separate from end-to-end workload tests.
 - Record warm-up, iteration count, sample count, median, p95/p99 where statistically meaningful, variance, throughput and error rate.
-- Record exact commit, build profile, compiler/toolchain, CPU model/features, memory size, virtualization/QEMU configuration, device model, timer source and workload parameters.
+- Record exact commit, build profile, compiler/toolchain, CPU model/features, logical-core/thread count, total RAM, detected VRAM banks and sizes, storage device count and models (NVMe/SATA/virtio-blk with selected boot device), virtualization/QEMU configuration, timer source and workload parameters.
+- Detect and report multiple memory banks (RAM) and multiple VRAM banks/GPUs if present; report each separately rather than aggregating into a single capacity number.
+- Record current date/time and configured time zone with every benchmark/telemetry result so results are aligned to the current wall-clock time and reproducible across time zones.
 - Provide machine-readable output (versioned JSON or another documented stable schema) and a human-readable summary.
 - Compare results only when hardware, configuration and workload are sufficiently equivalent. Mark non-comparable results rather than normalizing away material differences.
 
@@ -44,6 +46,7 @@ The documented timer currently exposes a PIT-backed counter with 10 ms resolutio
 - [ ] Add a benchmark runner with warm-up, repeated samples and machine-readable output.
 - [ ] Add baseline tests for available scheduler, allocator and memory-copy paths.
 - [ ] Define extension points for storage, graphics and parallel-runtime benchmarks without marking those metrics implemented.
+- [ ] Add telemetry items: logical-core/thread count (from TASK-16), total RAM size and per-bank breakdown (from TASK-14), VRAM size per GPU (from TASK-19), storage device count and models (from TASK-15), selected boot device.
 - [ ] Record environment/build metadata and exact commit SHA with every result.
 - [ ] Validate that instrumentation can be disabled and quantify its overhead.
 - [ ] Add CI correctness checks for benchmark schema and runner behavior; keep noisy performance thresholds advisory until stable baselines exist.

@@ -32,9 +32,11 @@ For every touched PE image (`.exe`, `.dll`):
       code 33.
 - [ ] `cargo run -p xtask -- test --firmware uefi` — same result under UEFI
       (required for boot, memory-layout and loader changes).
-- [ ] For a release: `cargo run -p xtask -- test --release` and
-      `cargo run -p xtask -- test --firmware uefi --release`. These boot the
-      exact release images that the bundle ships.
+- [ ] For a release: `cargo run -p xtask -- build --release`, then
+      `cargo run -p xtask -- test --release --no-build` and
+      `cargo run -p xtask -- test --firmware uefi --release --no-build`.
+      `--no-build` boots the files just built, i.e. exactly what the bundle
+      ships.
 - [ ] No kernel panic, exception dump or page fault in the serial log.
 
 ## 4. Size and macro review (when relevant)

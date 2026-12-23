@@ -23,6 +23,7 @@ TASK-13 owns kernel thread scheduling, timer preemption, AP startup, per-CPU sta
 
 ### CPU execution
 - Use a bounded worker pool backed by TASK-13's supported thread/scheduler primitives.
+- Size the worker pool against the detected logical-core/thread count from TASK-16 (one worker per logical core by default, with an explicit cap); do not hardcode a core count.
 - Begin with a global bounded queue; introduce per-core queues or work stealing only after metrics demonstrate contention and TASK-13 defines safe affinity/migration interfaces.
 - Respect CPU capabilities and scalar/SIMD dispatch contracts from TASK-16.
 - Provide single-core and restricted-feature fallbacks.
@@ -43,7 +44,7 @@ TASK-13 owns kernel thread scheduling, timer preemption, AP startup, per-CPU sta
 - [ ] Integrate a bounded worker pool with TASK-13 thread lifecycle and failure handling.
 - [ ] Add graph dependency validation, cycle detection and deterministic error propagation.
 - [ ] Add cancellation, back-pressure, shutdown and worker-replacement tests.
-- [ ] Add multicore queues/stealing only after affinity and migration behavior is verified.
+- [ ] Add a bounded single-core execution path first, then integrate a bounded worker pool sized against the detected logical-core/thread count from TASK-16 (one worker per logical core by default, capped); introduce per-core queues or work stealing only after affinity/migration behavior is verified.
 - [ ] Dispatch scalar/SIMD kernels only through TASK-16's safe capability interface.
 - [ ] Test on QEMU -smp 1 and supported multi-CPU profiles, plus named physical hardware when available.
 - [ ] Benchmark serial baseline, parallel speedup, efficiency and contention through TASK-17.

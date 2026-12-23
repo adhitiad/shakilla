@@ -27,6 +27,7 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - Validate command buffers and all user-provided offsets, lengths and resource handles before device submission.
 - Implement accelerated 2D operations before considering 3D APIs; introduce 3D only with a specific API and device target.
 - Keep a reliable software-rendering fallback and avoid treating framebuffer access as proof of GPU acceleration.
+- Detect multiple GPUs and distinct VRAM banks if present; report VRAM size per GPU and keep allocation pools, command queues and fences per device. Multi-GPU presentation and cross-GPU buffer sharing are not required; fallback to a single GPU plus software renderer when multiple devices are detected.
 
 ### Validation and performance
 - Add deterministic image/surface tests for clipping, blending, pixel formats, stride, bounds, resize and damage tracking.
@@ -42,6 +43,7 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - [ ] Add reproducible off-screen rendering tests independent of physical display output.
 - [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
+- [ ] Add multi-GPU detection: enumerate each GPU/VRAM bank separately, report VRAM size per device, and keep allocation pools/queues/fences per device; fallback to single-GPU + software renderer when multiple GPUs are present.
 - [ ] Add command/resource validation and malformed-input tests before hardware submission.
 - [ ] Add accelerated 2D path only after the software reference path is stable.
 - [ ] Keep software fallback behavior covered by tests.

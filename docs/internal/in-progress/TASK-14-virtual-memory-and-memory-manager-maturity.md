@@ -34,6 +34,8 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - Add memory zones/reservations as required by DMA, low-memory and device constraints.
 - Replace the fixed-size heap limitation with explicit sizing/growth or a documented capacity policy; evaluate segregated/pool allocators only with workload evidence.
 - Add accounting for committed, resident, mapped, pinned, reserved and reclaimable pages.
+- Enumerate physical memory regions and NUMA/locality hints from firmware tables (for example ACPI SRAT) so each distinct RAM bank is discoverable and accounted per node; do not assume a single contiguous physical memory range.
+- Support multiple GPUs and VRAM banks if present: detect each discrete/video device through TASK-15's driver framework, report VRAM size per device, and keep VMAs for GPU-backed memory separate from system RAM accounting. VRAM is not usable as general system RAM unless a documented driver contract explicitly allows it.
 
 ### TLB and protection correctness
 - Enforce W^X for user mappings unless a documented exception exists.
@@ -52,6 +54,7 @@ The documented implementation includes a 4-level x86_64 page-table address space
 - [ ] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
 - [ ] Choose and justify the physical allocator and kernel heap growth strategy.
 - [ ] Add memory accounting and diagnostic snapshots per process and globally.
+- [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
 - [ ] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
 - [ ] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
 - [ ] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.

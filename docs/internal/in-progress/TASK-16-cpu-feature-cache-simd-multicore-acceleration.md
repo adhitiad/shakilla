@@ -26,6 +26,8 @@ The architecture documentation says SSE/x87 is enabled during boot, but FPU/SSE 
 - Check OS-managed state requirements before using XSAVE/AVX-family features; use XGETBV only when CPUID indicates OSXSAVE support.
 - Define a per-CPU capability structure and safe fallback path for CPUs missing optional features.
 - Do not assume AVX2, AVX-512 or identical capabilities across all CPUs.
+- Expose each CPU's core count, thread count and per-core logical-processor IDs to the scheduler (TASK-13) and parallel compute runtime (TASK-20) so multi-thread workloads can be mapped one thread per logical core when desired.
+- Require safe multi-thread context handling: no shared state corruption across threads on different CPUs, correct interrupts-on/off semantics per CPU, and explicit spinlock/memory-ordering rules for scheduler-shared structures.
 
 ### FPU/SIMD context correctness
 - Define FPU/x87/SSE state initialization, ownership, save/restore and exception behavior across thread creation, context switch, migration and interrupt entry.
@@ -48,6 +50,8 @@ The architecture documentation says SSE/x87 is enabled during boot, but FPU/SSE 
 
 - [ ] Document CPUID feature and cache/topology discovery, including unavailable/virtualized feature behavior.
 - [ ] Add safe feature checks and scalar fallback for all optional instruction paths.
+- [ ] Expose per-CPU core/thread counts and logical-processor IDs to TASK-13 (scheduler) and TASK-20 (parallel runtime); verify mapping under QEMU -smp N.
+- [ ] Implement safe multi-thread context handling: verify no state corruption across threads on different CPUs, correct interrupt semantics, and explicit spinlock/memory-ordering for scheduler-shared structures.
 - [ ] Implement per-thread FPU/SSE context save/restore and verify thread isolation.
 - [ ] Gate AVX/AVX2/AVX-512 code on both hardware features and required OS-managed state.
 - [ ] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads.

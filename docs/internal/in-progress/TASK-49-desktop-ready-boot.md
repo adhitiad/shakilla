@@ -22,6 +22,7 @@ Define and implement Shakilla's desktop-ready boot optimization — boot from po
 - Boot time recorded per boot with timestamp and hash for evidence
 - Support for both BIOS and UEFI firmware paths
 - Integration with TASK-24 secure boot (measured boot must not add significant delay)
+- Restart path (restart): fast reboot from user request back to first desktop frame; flush dirty pages before reboot, skip non-critical probes on warm boot, and measure restart time separately from cold boot.
 
 ## Checklist
 
@@ -37,6 +38,7 @@ Define and implement Shakilla's desktop-ready boot optimization — boot from po
 - [ ] Test boot time on physical hardware if available
 - [ ] Verify desktop is usable (mouse, keyboard, taskbar responsive) within target time
 - [ ] Run boot tests with DESKTOP_READY_OK markers
+- [ ] Run restart tests: warm reboot returns to usable desktop, dirty pages flushed before reboot, restart time recorded separately from cold boot
 - [ ] Update API reference with boot time documentation
 - [ ] Update roadmap with desktop-ready performance target
 
@@ -46,7 +48,7 @@ Desktop environment (WinRust taskbar + start menu + file explorer) is usable wit
 
 ## Out of scope
 
-Splash screen animations, boot themes, multi-language boot menus, hibernation/resume, fast user switching, and general "fast boot" claims without working executables demonstrating 3-6 second boot.
+Splash screen animations, boot themes, multi-language boot menus, hibernation/resume (S4 disk sleep — separate scope from S3 sleep/tidur owned by TASK-15), fast user switching, and general "fast boot" claims without working executables demonstrating 3-6 second boot.
 
 ## Performance Targets
 

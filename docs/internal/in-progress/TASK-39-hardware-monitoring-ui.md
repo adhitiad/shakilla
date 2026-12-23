@@ -23,6 +23,7 @@ Define and implement Shakilla's hardware monitoring and control UI — real-time
 - Historical data logging and graphs
 - Integration with Windows-compatible hardware APIs (NtQuerySystemInformation, WMI-like structures)
 - Support for multiple temperature/fan sensors
+- Security-relevant hardware events: chassis intrusion detection, TPM presence/status, secure boot status, unexpected hardware removal alerts
 
 ## Checklist
 

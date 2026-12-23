@@ -169,8 +169,33 @@ pub fn run_interactive(
 ///
 /// With `release` set, the booted images are the release build, so a release
 /// gate tests exactly the artifacts it later ships.
-pub fn run_test(firmware: &str, release: bool, smp: u32, qemu_args: &[String]) -> Result<()> {
-    let image = crate::build::build_images(release, firmware)?;
+///
+/// With `no_build` set, the image must already exist (built by `xtask build`);
+/// nothing is recompiled or repacked. A release workflow uses this to boot the
+/// exact files it stages instead of a later rebuild.
+pub fn run_test(
+    firmware: &str,
+    release: bool,
+    smp: u32,
+    qemu_args: &[String],
+    no_build: bool,
+) -> Result<()> {
+    let image = if no_build {
+        if firmware != "bios" && firmware != "uefi" {
+            bail!("unknown firmware {firmware:?}, expected bios or uefi");
+        }
+        let image = crate::build::image_dir(release).join(format!("shakilla-{firmware}.img"));
+        if !image.is_file() {
+            bail!(
+                "{} does not exist; run `cargo run -p xtask -- build{}` first",
+                image.display(),
+                if release { " --release" } else { "" }
+            );
+        }
+        image
+    } else {
+        crate::build::build_images(release, firmware)?
+    };
     let disk = crate::build::workspace_root()
         .join("target")
         .join("disk.img");

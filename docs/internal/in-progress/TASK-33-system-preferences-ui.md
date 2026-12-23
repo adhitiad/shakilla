@@ -12,7 +12,7 @@ Define and implement Shakilla's system preferences and control panel — a centr
 ## Scope
 
 - A system preferences application that runs as a PE executable
-- Categories: General, Appearance, Applications, Users & Groups (basic), Security, Network, Hardware
+- Categories: General, Appearance, Applications, Users & Groups (basic), Security, Network, Hardware, Date & Time
 - Preference storage in writable filesystem (not registry)
 - Integration with Windows-compatible APIs for settings persistence
 - Dark/Light mode toggle capability
@@ -32,6 +32,7 @@ Define and implement Shakilla's system preferences and control panel — a centr
 - [ ] Implement security tools enable/disable toggle in preferences
 - [ ] Implement Network preferences (basic connection status)
 - [ ] Implement Hardware preferences (display, audio, input devices)
+- [ ] Implement Date & Time preferences (set date/time, time zone, world clock, auto-sync NTP/manual, 12/24-hour format)
 - [ ] Build the preferences app as a PE executable
 - [ ] Test preferences application in QEMU
 - [ ] Verify settings persist across reboots
@@ -40,7 +41,7 @@ Define and implement Shakilla's system preferences and control panel — a centr
 
 ## Acceptance criteria
 
-The preferences application runs, displays categories, saves and loads settings from the writable filesystem, and persists across reboots. No claim of "System Preferences" is made until working executables demonstrate the features.
+The preferences application runs, displays categories (including Date & Time), saves and loads settings from the writable filesystem, and persists across reboots. Date & Time settings (time zone, world clock, sync mode) are saved and applied. No claim of "System Preferences" is made until working executables demonstrate the features.
 
 ## Out of scope
 
