@@ -30,7 +30,10 @@ statuses above must agree with it.
    - initialize COM1 serial console (`console::init`);
    - read `physical_memory_offset` from `BootInfo`;
    - load GDT/TSS (`arch::gdt::init`) and IDT (`arch::idt::init`);
-   - remap the 8259 PIC and program the PIT (`arch::interrupts::init_pic`);
+   - remap the 8259 PIC and program the 100 Hz PIT (`arch::interrupts::init_pic`);
+   - calibrate the monotonic performance clock and run its self-tests
+     (`perf::clock::init`): ordered TSC calibrated against 64 PIT ticks with a
+     tested 100 Hz PIT fallback (`CLOCK_OK`, `CLOCK_FALLBACK_OK`);
    - initialize the physical frame bitmap (`memory::frame::init`) and 32 MiB
      kernel heap (`memory::heap::init`);
    - program syscall MSRs and EFER.NXE (`arch::syscall::init`);
@@ -589,6 +592,29 @@ FILE_END). All other information classes return
   different packages never collide.
 - `xtask test` requires `CPU_INFO_OK` and, with `--smp N`, a `[cpuN]` block
   for every started AP.
+
+## Performance measurement (`perf/clock/`)
+
+- TASK-17 Phase A provides the monotonic clock used for kernel performance
+  measurements. `perf::clock::init` runs on the bootstrap processor right
+  after the IDT and PIT are programmed and before the heap and SMP start; a
+  second call returns the published metadata.
+- The primary source is the ordered TSC (`lfence; rdtsc`), checked with
+  `CPUID.1:EDX[4]` and calibrated over 64 PIT ticks using the exact PIT
+  divisor ratio (`1_193_182 / 11_931` Hz). `CPUID.80000007H:EDX[8]` is
+  recorded when reported; selection relies on 64 monotonic reads and an
+  8-tick coherence check against PIT ticks (5% tolerance).
+- If TSC is absent or a check fails, the clock falls back to the 100 Hz PIT
+  tick counter at 10 ms resolution and reports sub-tick support as
+  unavailable. Every boot also runs a forced PIT-fallback self-test without
+  replacing the active clock. Active and forced-fallback runs log `[clock]`
+  metadata and require `CLOCK_OK` and `CLOCK_FALLBACK_OK`; `CLOCK_FAIL`
+  rejects the run.
+- The measurement contract, metric schema version 1, counter/overflow
+  semantics, known precision limits and privilege boundary are specified in
+  [performance.md](../internal/subsystems/performance.md). Telemetry counters,
+  the trace ring and the benchmark runner are later TASK-17 phases; the
+  existing `kernel/src/bench.rs` harness still reports raw TSC cycles.
 
 ## PE loader (`loader/`)
 

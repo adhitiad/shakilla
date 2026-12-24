@@ -19,6 +19,8 @@ use std::path::PathBuf;
 const REQUIRED_MARKERS: &[&str] = &[
     "KERNEL_OK",
     "CPU_INFO_OK",
+    "CLOCK_OK",
+    "CLOCK_FALLBACK_OK",
     "BENCH_SELFTEST_OK",
     "FASTMEM_OK",
     "SMP_SCALE_OK",
@@ -71,6 +73,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "KERNEL PANIC",
     "INIT FAILED",
     "BOOT FAILED",
+    "CLOCK_FAIL",
     "MEM_SELFTEST_FAIL",
     "MEM_STRESS_FAIL",
     "VM_REGION_FAIL",

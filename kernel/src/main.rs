@@ -14,6 +14,7 @@ mod fs;
 mod input;
 mod loader;
 mod memory;
+mod perf;
 mod power;
 mod process;
 mod qemu;
@@ -57,6 +58,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     arch::gdt::init(0);
     arch::idt::init();
     arch::interrupts::init_pic();
+    // Calibrate the monotonic clock while the PIT is the only running timer.
+    // The clock init saves and restores the boot IF=0 state.
+    if let Err(error) = perf::clock::init() {
+        kprintln!("CLOCK_FAIL {:?}", error);
+        init_failed("performance clock self-test failed");
+    }
 
     memory::frame::set_phys_offset(physical_memory_offset);
     memory::frame::init(&boot_info.memory_regions);

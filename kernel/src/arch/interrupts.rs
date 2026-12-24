@@ -41,6 +41,13 @@ pub fn register_ap_ipi(f: fn(&mut InterruptFrame)) {
 
 /// Number of timer ticks since boot (PIT runs at 100 Hz).
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
+/// PIT channel-0 tick rate assumed by the kernel (10 ms per tick).
+pub const PIT_HZ: u64 = 100;
+/// PIT input clock frequency in Hz (14.31818 MHz crystal / 12, nominal).
+pub const PIT_INPUT_HZ: u64 = 1_193_182;
+/// Channel-0 reload divisor programmed for `PIT_HZ`; the exact ratio is used
+/// by the performance clock's TSC calibration to avoid a 69 ppm bias.
+pub const PIT_DIVISOR: u16 = (PIT_INPUT_HZ / PIT_HZ) as u16;
 /// Last keyboard scancode read from port 0x60.
 pub static LAST_SCANCODE: AtomicU64 = AtomicU64::new(0);
 
@@ -294,7 +301,7 @@ pub fn init_pic() {
         outb(0xA1, 0xFF);
 
         // PIT channel 0, lobyte/hibyte, mode 3 (square wave), binary.
-        let divisor: u32 = 1_193_182 / 100;
+        let divisor: u32 = PIT_DIVISOR as u32;
         outb(0x43, 0x36);
         outb(0x40, divisor as u8);
         outb(0x40, (divisor >> 8) as u8);
