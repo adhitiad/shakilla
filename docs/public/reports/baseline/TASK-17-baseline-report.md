@@ -60,6 +60,20 @@
 | --- | --- | --- | --- |
 | spinlock | 711 | 741 | 896 |
 
+### Scheduler Latency Baseline (TASK-13)
+
+All scheduler latency measurements use the Phase A TSC monotonic clock (Task-17 baseline). Per-CPU dispatch and preemption counters are logged at exit:
+- **`[sched] cpuN dispatches=... preemptions=...`**
+- **`PREEMPT_OK`**: Timer preemption verified for CPU-bound threads
+- **`PRIORITY_OK`**: Priority-aware round-robin fairness verified
+- **`SMP_SCALE_OK`**: Multi-core scaling measured
+
+**Note**: Latency distribution measurements are documented in TASK-17 baseline report using 5 warmup + 100 timed samples.
+
+| Benchmark | min (ns) | median (ns) | mean (ns) |
+| --- | --- | --- | --- |
+| spinlock | 711 | 741 | 896 |
+
 ### FPU Save/Restore
 
 | Benchmark | min (ns) | median (ns) | mean (ns) |
