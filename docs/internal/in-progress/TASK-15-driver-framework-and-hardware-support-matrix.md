@@ -324,7 +324,7 @@ tests (rows exist, no hardware).
 - [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
 - [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
 - [x] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with validated queue pairs and DMA buffers (MSI-X pending - polled completion currently).
-- [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default.
+- [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default. **Note: Requires bootloader-level implementation (not kernel-level). Task terpisah: "Boot UX" atau "Firmware boot menu".**
 - [ ] Add printers and scanners to the matrix as separate USB device classes (printer class 0x07, scanner/UVC separate from camera); define interface contract, endpoint types and validation test plan.
 - [ ] Add security tokens/biometrics to the matrix as separate device classes (HID-based tokens, PC/SC smart cards, fingerprint readers); define authentication flow, timeout behavior and test scenarios.
 - [ ] Record speech/voice I/O as software-layer scope layered on audio device support, not as a driver device class.
