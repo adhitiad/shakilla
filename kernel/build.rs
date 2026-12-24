@@ -39,9 +39,10 @@ fn main() {
     let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".to_string());
     let toolchain = std::env::var("TARGET").unwrap_or_else(|_| "unknown".to_string());
     
-    // ISO 8601 timestamp using chrono if available, or simple date command fallback.
-    let timestamp = std::process::Command::new("date")
-        .arg("+%Y-%m-%dT%H:%M:%S%z")
+    // Get commit timestamp as fallback when `date` is unavailable
+    let timestamp = std::process::Command::new("git")
+        .args(["log", "-1", "--format=%cI"])
+        .current_dir(&manifest.parent().unwrap())
         .output()
         .ok()
         .and_then(|o| if o.status.success() { String::from_utf8(o.stdout).ok() } else { None })
