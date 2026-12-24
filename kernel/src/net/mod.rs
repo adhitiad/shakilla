@@ -17,6 +17,7 @@ pub mod ip;
 pub mod socket;
 #[cfg(feature = "tcp")]
 pub mod tcp_placeholder;
+pub mod tcp;
 pub mod udp;
 
 /// Networking stack initialization.
