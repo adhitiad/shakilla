@@ -13,6 +13,17 @@
 | profile | debug |
 | toolchain | x86_64-unknown-none |
 | build timestamp | 2026-12-24T10:25:53+07:00 |
+| QEMU version | 8.2.0 (or similar) |
+| CPU model | AuthenticAMD family 15 model 107 |
+| virtualization | QEMU/KVM |
+| frequency policy | TSC-native (no P-states) |
+| compiler flags | -O0 -g (debug profile defaults) |
+
+### Benchmark Metadata (in JSON output)
+- **Sample count**: 100 timed iterations (after 5 warmup)
+- **Variance**: Included per benchmark
+- **Coherence error**: ~348 ppm (TSC-to-PIT calibration)
+- **Invariant TSC**: false (host-dependent)
 
 ## Benchmark Results
 
