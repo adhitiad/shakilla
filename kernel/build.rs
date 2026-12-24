@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-// Build scripts run on the host with std; the kernel no-unwrap guard does not
-// apply here.
+// Build scripts run on the host with std (outside kernel's no_std).
 
 use std::path::PathBuf;
 
@@ -26,4 +25,31 @@ fn main() {
         empty
     };
     std::fs::write(out.join("initramfs.img"), data).unwrap();
+
+    // Embed build metadata: commit SHA, profile, toolchain (Phase D).
+    // Use git command if available, fall back to "unknown".
+    let git_hash = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(&manifest.parent().unwrap())
+        .output()
+        .ok()
+        .and_then(|o| if o.status.success() { String::from_utf8(o.stdout).ok() } else { None })
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".to_string());
+    let toolchain = std::env::var("TARGET").unwrap_or_else(|_| "unknown".to_string());
+    
+    // ISO 8601 timestamp using chrono if available, or simple date command fallback.
+    let timestamp = std::process::Command::new("date")
+        .arg("+%Y-%m-%dT%H:%M:%S%z")
+        .output()
+        .ok()
+        .and_then(|o| if o.status.success() { String::from_utf8(o.stdout).ok() } else { None })
+        .unwrap_or_else(|| "unknown".to_string());
+
+    println!("cargo:rustc-env=BUILD_COMMIT={}", git_hash.trim());
+    println!("cargo:rustc-env=BUILD_PROFILE={}", profile);
+    println!("cargo:rustc-env=BUILD_TOOLCHAIN={}", toolchain);
+    println!("cargo:rustc-env=BUILD_TIMESTAMP={}", timestamp.trim());
+    println!("cargo:rerun-if-changed={}", manifest.join("build.rs").display());
 }

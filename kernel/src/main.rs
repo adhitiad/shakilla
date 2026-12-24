@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod arch;
 mod bench;
+mod build_info;
 mod console;
 mod drivers;
 mod fs;

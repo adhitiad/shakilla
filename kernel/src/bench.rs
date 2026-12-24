@@ -23,6 +23,7 @@
 //!   are structured as trait objects for future implementation.
 
 use crate::perf::clock;
+use crate::build_info;
 
 /// Number of warmup iterations (discarded).
 const WARMUP_COUNT: usize = 5;
@@ -166,6 +167,20 @@ pub fn report(name: &str, stats: &SampleStats) {
         stats.stddev_ns,
         stats.variance_ns2,
         stats.sub_tick_available
+    );
+}
+
+/// Report build metadata envelope (Phase D).
+/// Outputs: commit, profile, toolchain, timestamp
+pub fn report_build_metadata() {
+    let commit = build_info::COMMIT_SHA;
+    let profile = build_info::PROFILE;
+    let toolchain = build_info::TOOLCHAIN;
+    let timestamp = build_info::TIMESTAMP;
+    
+    crate::kprintln!(
+        "{{\"type\":\"metadata\",\"commit\":\"{}\",\"profile\":\"{}\",\"toolchain\":\"{}\",\"timestamp\":\"{}\"}}",
+        commit, profile, toolchain, timestamp
     );
 }
 
@@ -384,6 +399,10 @@ pub fn run() {
         return;
     }
     crate::kprintln!("BENCH_SELFTEST_OK");
+
+    // Report build metadata envelope (Phase D)
+    report_build_metadata();
+    crate::kprintln!("META_OK");
 
     // Run baseline benchmarks
     fpu_context();

@@ -1,3 +1,4 @@
+mod bench;
 mod build;
 mod lint;
 mod qemu;
@@ -53,6 +54,8 @@ enum Cmd {
     },
     /// Check the 500-line source limit and basic hygiene
     Lint,
+    /// Verify benchmark JSON schema and runner behavior
+    VerifyBench,
 }
 
 fn main() -> Result<()> {
@@ -88,6 +91,9 @@ fn main() -> Result<()> {
         }
         Cmd::Lint => {
             lint::run()?;
+        }
+        Cmd::VerifyBench => {
+            bench::verify_schema()?;
         }
     }
     Ok(())

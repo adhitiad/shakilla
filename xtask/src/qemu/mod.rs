@@ -22,6 +22,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "CLOCK_OK",
     "CLOCK_FALLBACK_OK",
     "BENCH_SELFTEST_OK",
+    "META_OK",
     "FASTMEM_OK",
     "SMP_SCALE_OK",
     "MEM_SELFTEST_OK",
