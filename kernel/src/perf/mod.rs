@@ -10,7 +10,13 @@
 //!
 //! The measurement contract, schema version 1 and known precision limits are
 //! documented in `docs/internal/subsystems/performance.md`. Phase A provides
-//! only the monotonic clock; counters, the trace ring and the benchmark runner
-//! are added by later phases without changing the clock contract.
+//! the monotonic clock; Phase B adds bounded per-CPU/global telemetry, a
+//! bounded trace ring and their self-tests. The benchmark runner is a later
+//! phase and uses these interfaces without changing the clock contract.
 
+pub(crate) mod atomic;
 pub mod clock;
+pub mod telemetry;
+pub mod trace;
+
+pub(crate) use atomic::{saturating_add, saturating_inc};

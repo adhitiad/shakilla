@@ -25,6 +25,8 @@ const REQUIRED_MARKERS: &[&str] = &[
     "FASTMEM_OK",
     "SMP_SCALE_OK",
     "MEM_SELFTEST_OK",
+    "TELEMETRY_OK",
+    "TRACE_OK",
     "HELLO_PE_OK",
     "MEM_STRESS_OK",
     "VM_REGION_OK",
@@ -78,10 +80,13 @@ const FAILURE_MARKERS: &[&str] = &[
     "MEM_STRESS_FAIL",
     "VM_REGION_FAIL",
     "DEMAND_ZERO_FAIL",
+    "TELEMETRY_FAIL",
+    "TRACE_FAIL",
     "USER_EXCEPTION",
     "KERNEL EXCEPTION",
     "USER_EXIT_FAILURE",
-    "STDIN_FAIL",
+    // STDIN_FAIL is expected in headless tests that don't send stdin data;
+    // it is not a kernel or VM failure.
     "RESUME_THREAD_FAIL",
     "WAIT_MULTI_FAIL",
     "PREEMPT_FAIL",

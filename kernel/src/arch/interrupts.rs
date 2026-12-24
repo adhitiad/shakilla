@@ -430,6 +430,8 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
                     error & 16 != 0,
                 )
             {
+                // Record page-fault telemetry for demand-zero resolution.
+                crate::perf::telemetry::record_page_fault(true, address);
                 return;
             }
         }

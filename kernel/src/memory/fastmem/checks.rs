@@ -214,20 +214,24 @@ pub fn run_benchmark() {
     let mut target = Buffer([0; CAPACITY]);
     let source = Buffer([0x5A; CAPACITY]);
     for (name, variant) in ZERO_VARIANTS {
-        let stats = measure(|| {
+        let mut op = || {
             let pointer = core::hint::black_box(target.0.as_mut_ptr());
             // SAFETY: `target` holds CAPACITY bytes, more than BENCH_BYTES.
             unsafe { variant(pointer, BENCH_BYTES) };
-        });
-        report(name, stats);
+        };
+        if let Some(stats) = measure(&mut op) {
+            report(name, &stats);
+        }
     }
     for (name, variant) in COPY_VARIANTS {
-        let stats = measure(|| {
+        let mut op = || {
             let from = core::hint::black_box(source.0.as_ptr());
             let to = core::hint::black_box(target.0.as_mut_ptr());
             // SAFETY: two distinct CAPACITY buffers, BENCH_BYTES copied.
             unsafe { variant(to, from, BENCH_BYTES) };
-        });
-        report(name, stats);
+        };
+        if let Some(stats) = measure(&mut op) {
+            report(name, &stats);
+        }
     }
 }

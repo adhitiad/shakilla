@@ -27,12 +27,18 @@ pub const QUANTUM_TICKS: u64 = 3;
 /// counters on every dispatch and preemption, so without padding two CPUs'
 /// counters would share one line and bounce it between cores. Quantitative
 /// validation belongs to TASK-16 Phase E.
+///
+/// Context switches are counted when a different thread (or process) is selected,
+/// not when the same thread continues on a quantum. Preemptions count only when
+/// the interrupted thread is descheduled.
 #[repr(align(64))]
 pub struct SchedulerStats {
     /// Context loads performed by the scheduler.
     pub dispatches: AtomicU64,
     /// Rotations that switched away from the interrupted thread.
     pub preemptions: AtomicU64,
+    /// Scheduler context switches (thread or process change).
+    pub context_switches: AtomicU64,
 }
 
 impl SchedulerStats {
@@ -40,6 +46,7 @@ impl SchedulerStats {
         Self {
             dispatches: AtomicU64::new(0),
             preemptions: AtomicU64::new(0),
+            context_switches: AtomicU64::new(0),
         }
     }
 }
@@ -127,6 +134,12 @@ pub fn schedule(
         {
             let state = &mut processes[*current_idx].state;
             if let Some(index) = find_ready_in_state(state, state.current) {
+                // Thread switch within the same process counts as a context switch.
+                if index != state.current {
+                    SCHEDULER_STATS[cpu]
+                        .context_switches
+                        .fetch_add(1, Ordering::Relaxed);
+                }
                 load_thread(state, index, frame, ReturnPath::Syscall, cpu);
                 return ScheduleResult::Same;
             }
@@ -142,8 +155,12 @@ pub fn schedule(
         });
 
         if let Some((new_idx, root, thread_idx)) = found {
+            // Cross-process switch: count as a context switch.
             *current_idx = new_idx;
             let state = &mut processes[*current_idx].state;
+            SCHEDULER_STATS[cpu]
+                .context_switches
+                .fetch_add(1, Ordering::Relaxed);
             load_thread(state, thread_idx, frame, ReturnPath::Syscall, cpu);
             return ScheduleResult::Switched(root);
         }
@@ -389,10 +406,14 @@ pub fn rotate(
     let (pi, ti) = next_ready_global(processes, *current_idx)?;
     let previous = (*current_idx, processes[*current_idx].state.current);
     save_current(processes, *current_idx, frame, cpu);
-    if (pi, ti) != previous {
-        SCHEDULER_STATS[cpu]
-            .preemptions
-            .fetch_add(1, Ordering::Relaxed);
+    let is_switch = (pi, ti) != previous;
+    if is_switch {
+        SCHEDULER_STATS[cpu].preemptions.fetch_add(1, Ordering::Relaxed);
+        SCHEDULER_STATS[cpu].context_switches.fetch_add(1, Ordering::Relaxed);
+    }
+    if is_switch && crate::perf::trace::is_enabled() {
+        crate::perf::trace::record(crate::perf::trace::TraceKind::SchedulerPreempt, cpu, 0, 0);
+        crate::perf::trace::record(crate::perf::trace::TraceKind::SchedulerContextSwitch, cpu, ti as u64, 0);
     }
     if pi == *current_idx {
         load_thread(
@@ -422,9 +443,15 @@ fn load_thread(
     cpu: usize,
 ) {
     state.owner = Some(cpu);
-    SCHEDULER_STATS[cpu]
-        .dispatches
-        .fetch_add(1, Ordering::Relaxed);
+    SCHEDULER_STATS[cpu].dispatches.fetch_add(1, Ordering::Relaxed);
+    if crate::perf::trace::is_enabled() {
+        crate::perf::trace::record(
+            crate::perf::trace::TraceKind::SchedulerDispatch,
+            cpu,
+            index as u64,
+            0,
+        );
+    }
     let thread = &mut state.threads[index];
     thread.state = ThreadState::Running;
     thread.last_run = ticks();

@@ -130,6 +130,18 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // online); print the capability table and the logical-to-core mapping.
     arch::cpu::print_summary();
 
+    // Run telemetry and trace selftests after SMP brings up all CPUs.
+    // These run with tracing/telemetry disabled by default; they enable,
+    // measure overhead, record synthetic events, and disable again.
+    if let Err(error) = perf::telemetry::selftest::run() {
+        kprintln!("TELEMETRY_FAIL {}", error);
+        init_failed("telemetry selftest failed");
+    }
+    if let Err(error) = perf::trace::selftest::run() {
+        kprintln!("TRACE_FAIL {}", error);
+        init_failed("trace selftest failed");
+    }
+
     // ACPI power-management registers: sleep/reset control blocks for a later
     // sleep path, and the reset register for restart.
     match power::init(boot_info.rsdp_addr.into_option()) {
