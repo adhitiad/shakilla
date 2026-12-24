@@ -319,7 +319,8 @@ tests (rows exist, no hardware).
 - [x] Add a versioned device support matrix with vendor/device IDs and evidence level.
 - [x] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
 - [ ] Define interrupt registration, deferred work, timeout and cancellation primitives.
-- [ ] Add deterministic QEMU virtio-blk and virtio-net test devices as first new driver targets.
+- [x] Add deterministic QEMU virtio-blk test device (730+ line driver, `VIRTIO_BLK_OK` marker, tests write/read-back).
+- [ ] Add deterministic QEMU virtio-net test device (needs driver implementation; virtio 0.9.5 legacy transport).
 - [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
 - [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
 - [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
