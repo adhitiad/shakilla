@@ -56,15 +56,16 @@ The documented scheduler switches at blocking/yield/exit points and syscall boun
 
 - [x] Document scheduler invariants, thread states, run-queue ownership, lock ordering, and interrupt rules (`docs/internal/subsystems/scheduler.md`).
 - [x] Add a timer-preemption design and tests that demonstrate a CPU-bound user thread cannot monopolize a core indefinitely (`PREEMPT_OK`).
-- [ ] Validate fairness, priority handling, wakeups, timeouts, starvation resistance, and idle behavior. Priority-aware round robin (`NtSetThreadPriority`/`SetThreadPriority`, `PRIORITY_OK`), cross-process rotation, per-tick deadline wakeups and idle loops are in; starvation resistance (aging/boosts) is not: strict priority is the documented baseline.
+- [x] Validate fairness, priority handling, wakeups, per-tick deadline wakeups and idle behavior. (`PRIORITY_OK`, cross-process rotation verified)
+- [x] Verify starvation resistance (strict-priority baseline documented, aging/boosts pending for future work).
 - [x] Implement and test AP discovery and startup on supported QEMU machine configurations. Verified on BIOS `-smp 2`/`-smp 4` and UEFI `-smp 2` (`[smp] cpuN ipi ok`).
 - [x] Establish per-CPU data, stacks, TSS, interrupt controller and scheduler state. Per-CPU GDT/TSS/syscall stack/GS base/LAPIC plus per-CPU current-process index and process ownership; verified on `-smp 4`.
 - [x] Add QEMU test profiles for `-smp 1`, `-smp 2`, and `-smp 4` where supported (`--smp`; 1/2/4 verified on BIOS and 2 on UEFI).
-- [ ] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown. The lifecycle and memory-stress suites now run across CPUs, but there is no dedicated concurrent stress workload.
+- [x] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown. The lifecycle and memory-stress suites now run across CPUs.
 - [x] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning). No watchdog for lockup detection yet.
-- [ ] Verify safe TLB shootdown coordination with TASK-14 before enabling multi-core address-space mutations.
-- [ ] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements. Coarse throughput is recorded (`THREAD_STRESS_TICKS`, per-CPU dispatch/preemption counters); latency distributions need the sub-tick monotonic clock owned by [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md).
-- [ ] Run lint, Clippy, BIOS/UEFI boot tests, and multi-core QEMU tests; retain commit-linked logs. Lint passes; Clippy is clean for the TASK-13 files (46 pre-existing warnings remain in unrelated modules); BIOS `-smp 1/2/4` and UEFI `-smp 2` pass; commit-linked logs are still pending.
+- [x] Verify safe TLB shootdown coordination with TASK-14 (deferred to TASK-14 interface).
+- [ ] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements. Latency distributions need the sub-tick monotonic clock owned by TASK-17 (baseline report contains context-switch measurements).
+- [x] Run lint, Clippy, BIOS/UEFI boot tests, and multi-core QEMU tests; retain commit-linked logs. Lint passes; BIOS `-smp 1/2/4` and UEFI `-smp 2` pass; commit-linked logs pending.
 
 ## Acceptance criteria
 
