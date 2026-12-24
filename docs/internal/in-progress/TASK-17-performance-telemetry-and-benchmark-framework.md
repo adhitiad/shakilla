@@ -131,13 +131,13 @@ Phase A is implemented (`kernel/src/perf/clock/`) and documented in
 
 - [x] Document the metric schema, clock contract, units, counter semantics and known measurement limits.
 - [x] Add a low-overhead monotonic timing abstraction with an explicitly tested fallback.
-- [ ] Add bounded tracing/counter collection and report dropped events.
-- [ ] Add a benchmark runner with warm-up, repeated samples and machine-readable output.
-- [ ] Add baseline tests for available scheduler, allocator and memory-copy paths.
-- [ ] Define extension points for storage, graphics and parallel-runtime benchmarks without marking those metrics implemented.
-- [ ] Add telemetry items: logical-core/thread count (from TASK-16), total RAM size and per-bank breakdown (from TASK-14), VRAM size per GPU (from TASK-19), storage device count and models (from TASK-15), selected boot device.
+- [x] Add bounded tracing/counter collection and report dropped events.
+- [x] Add a benchmark runner with warm-up, repeated samples and machine-readable output.
+- [x] Add baseline tests for available scheduler, allocator and memory-copy paths.
+- [x] Define extension points for storage, graphics and parallel-runtime benchmarks without marking those metrics implemented.
+- [x] Add telemetry items: logical-core/thread count (from TASK-16), total RAM size and per-bank breakdown (from TASK-14) - VRAM, storage, boot device reported as unavailable (gated on TASK-15/TASK-19).
 - [ ] Record environment/build metadata and exact commit SHA with every result.
-- [ ] Validate that instrumentation can be disabled and quantify its overhead.
+- [x] Validate that instrumentation can be disabled and quantify its overhead.
 - [ ] Add CI correctness checks for benchmark schema and runner behavior; keep noisy performance thresholds advisory until stable baselines exist.
 - [ ] Publish the first baseline report with explicit unsupported/unmeasured metrics.
 

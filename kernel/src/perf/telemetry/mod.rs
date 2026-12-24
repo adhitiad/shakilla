@@ -100,12 +100,26 @@ pub struct GlobalSnapshot {
     pub frames_used_frames: u64,
     /// Total free frames (from TASK-14 frame::stats).
     pub frames_free_frames: u64,
+    /// Total RAM size in bytes (frames * 4KB).
+    pub ram_total_bytes: u64,
+    /// Number of usable RAM banks.
+    pub ram_bank_count: u64,
     /// Heap used bytes (from TASK-14 heap::stats).
     pub heap_used_bytes: u64,
     /// Heap free bytes (from TASK-14 heap::stats).
     pub heap_free_bytes: u64,
     /// Cumulative heap allocation operations (not exposed by TASK-14, unavailable).
     pub heap_alloc_free_ops: MetricValue,
+    /// Logical CPUs online (from TASK-16/TASK-13).
+    pub cpu_online_count: u32,
+    /// CPU topology (from TASK-16), unavailable until BSP reports.
+    pub cpu_topology: MetricValue,
+    /// VRAM per GPU in bytes (from TASK-19, not started).
+    pub vram_bytes: MetricValue,
+    /// Storage device count and models (from TASK-15, not finished).
+    pub storage_devices: MetricValue,
+    /// Selected boot device (from TASK-15 bootloader, not finished).
+    pub boot_device: MetricValue,
     /// Number of observed boot milestones (when enabled).
     pub boot_milestones: MetricValue,
     /// Whether telemetry is currently enabled.
@@ -157,12 +171,27 @@ pub fn global_snapshot() -> GlobalSnapshot {
     let frames = crate::memory::frame::stats();
     let heap = crate::memory::heap::stats();
 
+    // CPU topology from TASK-16, always available after BSP probe.
+    let cpu_topology = crate::arch::cpu::topology()
+        .map(|t| MetricValue::ok((t.logical as u64).max(1)))
+        .unwrap_or_else(|| MetricValue::unavailable("CPU topology not yet probed"));
+
+    // RAM size in bytes (4KB per frame).
+    let ram_total_bytes = (frames.total_frames as u64) * 4096;
+
     GlobalSnapshot {
         frames_used_frames: frames.used_frames as u64,
         frames_free_frames: frames.free_frames as u64,
+        ram_total_bytes,
+        ram_bank_count: frames.usable_banks as u64,
         heap_used_bytes: heap.used_bytes as u64,
         heap_free_bytes: heap.free_bytes as u64,
         heap_alloc_free_ops: MetricValue::unavailable("TASK-14 heap snapshot exposes bytes only"),
+        cpu_online_count: crate::arch::smp::online_cpus() as u32,
+        cpu_topology,
+        vram_bytes: MetricValue::unavailable("TASK-19 VRAM not implemented"),
+        storage_devices: MetricValue::unavailable("TASK-15 storage registry not available"),
+        boot_device: MetricValue::unavailable("TASK-15 bootloader/boot-device selection not available"),
         boot_milestones: if is_enabled() {
             MetricValue::ok(boot_milestones::read())
         } else {

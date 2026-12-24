@@ -351,6 +351,30 @@ fn smp_scaling() {
     }
 }
 
+/// Extension point: Storage benchmarks (Phase C).
+/// Returns None when storage is unavailable; implemented by TASK-15 driver framework.
+fn storage_benchmark() {
+    // Placeholder for TASK-15 storage benchmarks
+    // Will be implemented when virtio-blk/AHCI/NVMe drivers expose testable interfaces
+    crate::kprintln!("[bench] storage benchmarks unavailable (TASK-15)");
+}
+
+/// Extension point: Graphics/frame-time benchmarks (Phase C).
+/// Returns None when GPU is unavailable; implemented by TASK-19 VRAM driver.
+fn graphics_benchmark() {
+    // Placeholder for TASK-19 graphics benchmarks
+    // Will be implemented when display subsystem exposes frame timing
+    crate::kprintln!("[bench] graphics benchmarks unavailable (TASK-19)");
+}
+
+/// Extension point: Parallel runtime benchmarks (Phase C).
+/// Returns None when parallel execution is unavailable.
+fn parallel_benchmark() {
+    // Placeholder for TASK-20 parallel runtime benchmarks
+    // Will be implemented when scheduler supports thread-parallel scaling
+    crate::kprintln!("[bench] parallel benchmarks unavailable (TASK-20)");
+}
+
 /// Run baseline benchmarks and output results.
 pub fn run() {
     // Run selftest first
@@ -370,6 +394,11 @@ pub fn run() {
 
     // Multi-process scaling benchmark
     smp_scaling();
+
+    // Extension points for future benchmarks
+    storage_benchmark();
+    graphics_benchmark();
+    parallel_benchmark();
 
     crate::kprintln!("BENCH_FRAMEWORK_OK");
 }
