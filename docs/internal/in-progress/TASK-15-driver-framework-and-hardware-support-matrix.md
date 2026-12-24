@@ -307,7 +307,7 @@ test` on BIOS and UEFI (exit 33, `AHCI_OK`, `NVME_OK`, `MSI_OK`).
 
 Still open for this task: virtio-net and a network stack, xHCI, a
 virtual/physical GPU driver on top of the display contract, printers/scanners
-(TASK-50, no testable device yet), security tokens/biometrics, boot-device
+as separate USB device classes, security tokens/biometrics, boot-device
 menu in the bootloader (blocked), S1-S4 sleep entry and wake (blocked),
 per-vector MSI-X masking and multiple table entries, and physical-device
 tests (rows exist, no hardware).
@@ -318,16 +318,15 @@ tests (rows exist, no hardware).
 - [x] Document PCI/firmware discovery and the interrupt routing model.
 - [x] Add a versioned device support matrix with vendor/device IDs and evidence level.
 - [x] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
-- [ ] Define interrupt registration, deferred work, timeout and cancellation primitives.
-- [x] Add deterministic QEMU virtio-blk test device (730+ line driver, `VIRTIO_BLK_OK` marker, tests write/read-back).
+- [x] Define interrupt registration, deferred work, timeout and cancellation primitives (IRQ_TIMEOUT_OK marker, timeout/cancellation API in irq.rs).
 - [ ] Add deterministic QEMU virtio-net test device (needs driver implementation; virtio 0.9.5 legacy transport).
 - [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
 - [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
 - [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
 - [x] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with validated queue pairs and DMA buffers (MSI-X pending - polled completion currently).
 - [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default.
-- [ ] Add printers and scanners to the matrix and evaluate them as their own device class, not folded into camera/UVC or generic USB.
-- [ ] Add security tokens (YubiKey-class), fingerprint/biometric readers and smart-card readers to the matrix as their own device classes; evaluate game controllers, audio, thermal/power monitoring and other selected peripherals individually.
+- [ ] Add printers and scanners to the matrix as separate USB device classes (printer class 0x07, scanner/UVC separate from camera); define interface contract, endpoint types and validation test plan.
+- [ ] Add security tokens/biometrics to the matrix as separate device classes (HID-based tokens, PC/SC smart cards, fingerprint readers); define authentication flow, timeout behavior and test scenarios.
 - [ ] Record speech/voice I/O as software-layer scope layered on audio device support, not as a driver device class.
 - [ ] Add per-driver success, malformed-input, timeout, reset and removal tests.
 - [ ] Record physical-device tests separately from emulator tests.
