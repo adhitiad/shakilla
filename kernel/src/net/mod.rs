@@ -12,19 +12,19 @@
 //! Full networking stack validation comes in Phase 1.
 
 pub mod arp;
+pub mod ethernet;
 pub mod icmp;
 pub mod ip;
+pub mod lifecycle;
 pub mod socket;
-#[cfg(feature = "tcp")]
-pub mod tcp_placeholder;
+#[allow(non_snake_case)]
 pub mod tcp;
 pub mod udp;
 
-/// Networking stack initialization.
+// Re-export lifecycle for explicit initialization
+pub use lifecycle::ensure_initialized;
+
+/// Networking stack initialization entry point.
 pub fn init() {
-    arp::init();
-    icmp::init();
-    ip::init();
-    udp::init();
-    socket::init();
+    ensure_initialized();
 }

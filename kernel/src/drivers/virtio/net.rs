@@ -17,7 +17,7 @@ use super::pci::{VirtioError, VirtioPci};
 use super::queue::{Buffer, VirtQueue};
 use crate::drivers::framework::device::{Device, Match};
 use crate::drivers::framework::dma::DmaBuffer;
-use crate::drivers::framework::driver::DriverError;
+use crate::drivers::framework::driver::Driver;
 
 /// PCI vendor of virtio devices.
 const VIRTIO_VENDOR: u16 = 0x1AF4;
@@ -160,8 +160,6 @@ fn map_virtio(error: VirtioError) -> crate::drivers::framework::driver::DriverEr
         VirtioError::FeatureMissing => crate::drivers::framework::driver::DriverError::Unsupported,
     }
 }
-
-use crate::drivers::framework::driver::Driver;
 
 impl Driver for VirtioNetDriver {
     fn name(&self) -> &'static str {

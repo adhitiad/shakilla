@@ -5,7 +5,7 @@
 //!
 //! Handles IPv4 header parsing, checksum validation, and packet routing.
 
-use crate::drivers::framework::driver::DriverError;
+use super::super::drivers::framework::driver::DriverError;
 
 /// IPv4 header structure (20 bytes minimum).
 #[repr(C,packed)]
@@ -92,13 +92,21 @@ pub mod protocol {
 /// Maximum transmission unit (standard Ethernet).
 pub const MTU: usize = 1500;
 
+/// Local IP address.
+pub static LOCAL_IP: spin::Mutex<[u8; 4]> = spin::Mutex::new([0u8; 4]);
+
+/// Set the local IP address.
+pub fn set_local_ip(addr: [u8; 4]) {
+    *LOCAL_IP.lock() = addr;
+}
+
 /// Initialize IP layer (placeholder for future use).
 pub fn init() {
     // IP layer initialization
     // Will integrate with virtio-net driver for packet I/O
 }
 
-/// Process incoming IP packet.
+/// Process incoming IP packet and return the header.
 pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
     if packet.len() < IpHeader::MIN_HEADER_LEN {
         return Err(DriverError::Internal("ip-packet-too-short"));
@@ -122,4 +130,46 @@ pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
     }
 
     Ok(header)
+}
+
+/// Construct an IP packet with the given payload and protocol.
+/// Returns a Vec containing the full IP packet.
+pub fn construct_packet(
+    src_ip: [u8; 4],
+    dst_ip: [u8; 4],
+    protocol: u8,
+    payload: &[u8],
+) -> alloc::vec::Vec<u8> {
+    let mut packet = alloc::vec![0u8; IpHeader::MIN_HEADER_LEN + payload.len()];
+    
+    let header = IpHeader {
+        version_ihl: 0x45,
+        dscp_ecn: 0,
+        total_length: (IpHeader::MIN_HEADER_LEN + payload.len()) as u16,
+        identification: 0,
+        flags_fragment: 0,
+        ttl: 64,
+        protocol,
+        checksum: 0,
+        src_addr: src_ip,
+        dst_addr: dst_ip,
+    };
+    
+    // Copy header bytes
+    let header_bytes = unsafe {
+        core::slice::from_raw_parts(
+            &header as *const _ as *const u8,
+            IpHeader::MIN_HEADER_LEN,
+        )
+    };
+    packet[..IpHeader::MIN_HEADER_LEN].copy_from_slice(header_bytes);
+    
+    // Copy payload
+    packet[IpHeader::MIN_HEADER_LEN..].copy_from_slice(payload);
+    
+    // Fix checksum
+    let checksum = header.checksum();
+    packet[10..12].copy_from_slice(&checksum.to_be_bytes());
+    
+    packet
 }

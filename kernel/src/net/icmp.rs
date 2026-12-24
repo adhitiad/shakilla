@@ -35,7 +35,7 @@ impl IcmpHeader {
             type_code: types::ECHO_REQUEST,
             code: 0,
             checksum: 0,
-            rest: u16::from_be(id << 8 | (seq >> 8)),
+            rest: u16::from_be((id << 8) | (seq & 0xFF)),
         }
     }
 
@@ -44,7 +44,7 @@ impl IcmpHeader {
             type_code: types::ECHO_REPLY,
             code: 0,
             checksum: 0,
-            rest: u16::from_be(id << 8 | (seq >> 8)),
+            rest: u16::from_be((id << 8) | (seq & 0xFF)),
         }
     }
 
@@ -72,8 +72,8 @@ pub fn init() {
     // Initialize ICMP handlers
 }
 
-/// Process ICMP packet.
-pub fn process_packet(packet: &[u8]) -> Option<[u8; 32]> {
+/// Process ICMP packet and return echo reply header if ECHO_REQUEST.
+pub fn process_packet(packet: &[u8]) -> Option<(IcmpHeader, [u8; 32])> {
     if packet.len() < IcmpHeader::SIZE {
         return None;
     }
@@ -85,13 +85,13 @@ pub fn process_packet(packet: &[u8]) -> Option<[u8; 32]> {
     match header.type_code {
         types::ECHO_REQUEST => {
             // Prepare echo reply
-            let mut reply = [0u8; 32];
-            reply[0] = types::ECHO_REPLY;
-            reply[1] = header.code;
+            let mut reply_data = [0u8; 32];
+            reply_data[0] = types::ECHO_REPLY;
+            reply_data[1] = header.code;
             let checksum = header.calculate_checksum();
-            reply[2] = (checksum >> 8) as u8;
-            reply[3] = checksum as u8;
-            Some(reply)
+            reply_data[2] = (checksum >> 8) as u8;
+            reply_data[3] = checksum as u8;
+            Some((header, reply_data))
         }
         _ => None,
     }

@@ -7,9 +7,8 @@
 //! and congestion control per RFC 793 and RFC 5681.
 
 use alloc::vec::Vec;
-use alloc::vec;
 
-/// TCP header structure (20 bytes minimum).
+// TCP header structure (20 bytes minimum).
 #[repr(C,packed)]
 pub struct TcpHeader {
     pub src_port: u16,
@@ -207,11 +206,11 @@ impl TcpConnectionTable {
         }
     }
 
-    /// Find or create connection for the given 4-tuple.
-    pub fn lookup_or_create(&mut self, src: u16, dst: u16, iss: u32) -> Option<&mut TcpConnection> {
+    /// Look up connection by port pair.
+    pub fn lookup(&mut self, local_port: u16, remote_port: u16) -> Option<&mut TcpConnection> {
         for conn in self.connections.iter_mut() {
             if let Some(c) = conn {
-                if c.src_port == src && c.dst_port == dst {
+                if c.src_port == local_port && c.dst_port == remote_port {
                     return Some(c);
                 }
             }
@@ -278,7 +277,7 @@ pub fn process_segment(
 
 /// Create TCP SYN segment for outgoing connection.
 pub fn make_syn(local_port: u16, remote_port: u16, iss: u32, window: u16) -> Vec<u8> {
-    let mut seg = vec![0u8; TcpHeader::SIZE];
+    let mut seg = alloc::vec![0u8; TcpHeader::SIZE];
     let header = seg.as_mut_ptr() as *mut TcpHeader;
     unsafe {
         (*header).src_port = u16::from_be(local_port);
@@ -295,7 +294,7 @@ pub fn make_syn(local_port: u16, remote_port: u16, iss: u32, window: u16) -> Vec
 
 /// Create TCP ACK segment.
 pub fn make_ack(local_port: u16, remote_port: u16, seq: u32, ack: u32, window: u16) -> Vec<u8> {
-    let mut seg = vec![0u8; TcpHeader::SIZE];
+    let mut seg = alloc::vec![0u8; TcpHeader::SIZE];
     let header = seg.as_mut_ptr() as *mut TcpHeader;
     unsafe {
         (*header).src_port = u16::from_be(local_port);
@@ -307,5 +306,27 @@ pub fn make_ack(local_port: u16, remote_port: u16, seq: u32, ack: u32, window: u
         (*header).checksum = 0;
         (*header).urgent_ptr = 0;
     }
+    seg
+}
+
+/// Create TCP segment with payload data for socket send.
+pub fn make_segment_with_data(local_port: u16, remote_port: u16, data: &[u8]) -> alloc::vec::Vec<u8> {
+    let header_size = TcpHeader::SIZE;
+    let mut seg = alloc::vec![0u8; header_size + data.len()];
+    
+    let header = seg.as_mut_ptr() as *mut TcpHeader;
+    unsafe {
+        (*header).src_port = u16::from_be(local_port);
+        (*header).dst_port = u16::from_be(remote_port);
+        (*header).seq_num = 0; // Will be set by connection state
+        (*header).ack_num = 0;
+        (*header).data_offset_flags = (5 << 12) | TcpHeader::FLAG_ACK | TcpHeader::FLAG_PSH;
+        (*header).window = 65535;
+        (*header).checksum = 0;
+        (*header).urgent_ptr = 0;
+    }
+    
+    // Copy data after header
+    seg[header_size..].copy_from_slice(data);
     seg
 }

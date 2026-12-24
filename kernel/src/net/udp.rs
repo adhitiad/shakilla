@@ -5,6 +5,9 @@
 //!
 //! Connectionless datagram service with optional checksum.
 
+use crate::drivers::virtio::net::VirtioNetDriver;
+use super::ip;
+
 /// UDP header structure (8 bytes).
 #[repr(C,packed)]
 pub struct UdpHeader {
@@ -79,7 +82,7 @@ pub struct UdpSocket {
     pub remote_addr: Option<[u8; 4]>,
 }
 
-static UDP_SOCKET_TABLE: spin::Mutex<[Option<UdpSocket>; 256]> = spin::Mutex::new([None; 256]);
+static UDP_SOCKET_TABLE: spin::Mutex<[Option<UdpSocket>; 256]> = spin::Mutex::new([const { None }; 256]);
 
 /// Bind socket to local port.
 pub fn bind(port: u16) -> Result<usize, &'static str> {
@@ -97,13 +100,68 @@ pub fn bind(port: u16) -> Result<usize, &'static str> {
     Err("no socket available")
 }
 
-/// Send UDP datagram.
-pub fn send(socket: usize, _dst_port: u16, _dst_ip: [u8; 4], data: &[u8]) -> Result<usize, &'static str> {
-    let mut table = UDP_SOCKET_TABLE.lock();
-    if let Some(_s) = &mut table[socket] {
-        // Validate socket
-        Ok(data.len())
+/// Send UDP datagram through the network.
+pub fn send(socket: usize, dst_port: u16, dst_ip: [u8; 4], data: &[u8]) -> Result<usize, &'static str> {
+    let table = UDP_SOCKET_TABLE.lock();
+    if let Some(s) = &table[socket] {
+        // Build UDP header
+        let udp_len = (UdpHeader::SIZE + data.len()) as u16;
+        let header = UdpHeader::new(s.local_port, dst_port, udp_len);
+        
+        // Build complete UDP datagram
+        let mut datagram = alloc::vec![0u8; UdpHeader::SIZE + data.len()];
+        let header_bytes = unsafe {
+            core::slice::from_raw_parts(
+                &header as *const _ as *const u8,
+                UdpHeader::SIZE,
+            )
+        };
+        datagram[..UdpHeader::SIZE].copy_from_slice(header_bytes);
+        datagram[UdpHeader::SIZE..].copy_from_slice(data);
+        
+        // Calculate and set checksum
+        let checksum = header.checksum(&datagram[UdpHeader::SIZE..], &s.remote_addr.unwrap_or([0; 4]), &dst_ip);
+        datagram[3] = (checksum >> 8) as u8;
+        datagram[4] = checksum as u8;
+        
+        // Build IP packet
+        let src_ip = ip::LOCAL_IP.lock();
+        let ip_packet = ip::construct_packet(*src_ip, dst_ip, ip::protocol::UDP, &datagram);
+        
+        // Send via virtio-net
+        let sent = VirtioNetDriver::send_ip_packet(&ip_packet)?;
+        Ok(sent)
     } else {
         Err("invalid socket")
     }
+}
+
+/// Send raw UDP datagram (internal helper for socket layer).
+pub fn send_raw(src_port: u16, dst_port: u16, dst_ip: [u8; 4], data: &[u8]) -> Result<usize, &'static str> {
+    // Build UDP header
+    let udp_len = (UdpHeader::SIZE + data.len()) as u16;
+    let header = UdpHeader::new(src_port, dst_port, udp_len);
+    
+    // Build complete UDP datagram
+    let mut datagram = alloc::vec![0u8; UdpHeader::SIZE + data.len()];
+    let header_bytes = unsafe {
+        core::slice::from_raw_parts(
+            &header as *const _ as *const u8,
+            UdpHeader::SIZE,
+        )
+    };
+    datagram[..UdpHeader::SIZE].copy_from_slice(header_bytes);
+    datagram[UdpHeader::SIZE..].copy_from_slice(data);
+    
+    // Calculate and set checksum
+    let checksum = header.checksum(&datagram[UdpHeader::SIZE..], &[0; 4], &dst_ip);
+    datagram[2] = (checksum >> 8) as u8;
+    datagram[3] = checksum as u8;
+    
+    // Build IP packet
+    let src_ip = ip::LOCAL_IP.lock();
+    let ip_packet = ip::construct_packet(*src_ip, dst_ip, ip::protocol::UDP, &datagram);
+    
+    // Send via virtio-net
+    VirtioNetDriver::send_ip_packet(&ip_packet)
 }
