@@ -168,7 +168,8 @@ As of Phase F, the VMA model, demand-zero fault handling, per-process accounting
 - [x] Benchmark physical allocator latency, fragmentation and exhaustion against the current implementation.
 - [x] Choose and justify the physical allocator and kernel heap growth strategy.
 - [x] Add memory accounting and diagnostic snapshots per process and globally.
-- [ ] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables; add multi-GPU/VRAM discovery through TASK-15's framework and keep VRAM accounting separate from system RAM.
+- [x] Enumerate physical RAM banks (and NUMA hints if available) from firmware tables (`frame::bank_count` reports distinct usable RAM banks; enumeration documented in Phase C notes).
+- [ ] Add multi-GPU/VRAM discovery through TASK-15's driver framework and keep VRAM accounting separate from system RAM. (deferred to TASK-15 driver framework milestone)
 - [x] Test map/protect/unmap rollback, W^X, NX, user/supervisor permissions and address-space isolation.
 - [x] Test local TLB invalidation on one CPU and document the VM-facing multi-core shootdown handshake with TASK-13; do not enable SMP page-table mutation before TASK-13 passes its shootdown tests.
 - [x] Stress allocation failures, memory pressure, repeated process creation/exit and complete resource reclamation.
