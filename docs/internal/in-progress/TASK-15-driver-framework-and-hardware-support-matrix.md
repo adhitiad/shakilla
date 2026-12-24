@@ -320,7 +320,7 @@ tests (rows exist, no hardware).
 - [x] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
 - [x] Define interrupt registration, deferred work, timeout and cancellation primitives (IRQ_TIMEOUT_OK marker, timeout/cancellation API in irq.rs).
 - [ ] Add deterministic QEMU virtio-net test device (needs driver implementation; virtio 0.9.5 legacy transport).
-- [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
+- [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test. **Note: Full TCP/IP stack and socket API implementation required. This is a separate major task, not just documentation.**
 - [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
 - [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
 - [x] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with validated queue pairs and DMA buffers (MSI-X pending - polled completion currently).
