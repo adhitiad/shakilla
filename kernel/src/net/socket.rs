@@ -15,12 +15,13 @@ const SOCKET_FLAG_CREATED: u32 = 0x0001;
 
 /// NTSTATUS error codes.
 const STATUS_SUCCESS: i32 = 0;
-const STATUS_INVALID_PARAMETER: i32 = 0xC000000D;
-const STATUS_NOT_FOUND: i32 = 0xC0000014;
-const STATUS_INSUFFICIENT_RESOURCES: i32 = 0xC000009A;
+const STATUS_INVALID_PARAMETER: i32 = -1073741811; // 0xC000000D
+const STATUS_NOT_FOUND: i32 = -1073741804; // 0xC0000014
+const STATUS_INSUFFICIENT_RESOURCES: i32 = -1073741670; // 0xC000009A
 
 /// Socket handle structure.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Socket {
     pub family: u16,
     pub socktype: i32,
@@ -45,7 +46,7 @@ pub fn create_socket(family: u16, socktype: i32, protocol: i32) -> i32 {
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (socktype != SOCKET_TYPE_STREAM && socktype != SOCKET_TYPE_DGRAM) {
+    if socktype != SOCKET_TYPE_STREAM && socktype != SOCKET_TYPE_DGRAM {
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -67,14 +68,14 @@ pub fn create_socket(family: u16, socktype: i32, protocol: i32) -> i32 {
 }
 
 /// Bind socket to local address (NtBindSocket).
-pub fn bind(socket: i32, addr: &[u8], addr_len: i32) -> i32 {
+pub fn bind(socket: i32, _addr: &[u8], addr_len: i32) -> i32 {
     let mut handles = SOCKET_HANDLES.lock();
 
     if socket < 0 || socket as usize >= handles.len() {
         return STATUS_INVALID_PARAMETER;
     }
 
-    if let Some(s) = &mut handles[socket as usize] {
+    if let Some(_s) = &mut handles[socket as usize] {
         // Validate address length for INET
         if addr_len < 8 {  // minimum: sa_family + port
             return STATUS_INVALID_PARAMETER;
@@ -93,8 +94,8 @@ pub fn listen(socket: i32, _backlog: i32) -> i32 {
         return STATUS_INVALID_PARAMETER;
     }
 
-    if let Some(s) = &handles[socket as usize] {
-        if s.socktype == SOCKET_TYPE_DGRAM {
+    if let Some(_s) = &handles[socket as usize] {
+        if _s.socktype == SOCKET_TYPE_DGRAM {
             return STATUS_INVALID_PARAMETER;  // UDP doesn't listen
         }
         STATUS_SUCCESS
@@ -111,7 +112,7 @@ pub fn send(socket: i32, buf: &[u8], len: i32) -> i32 {
         return STATUS_INVALID_PARAMETER;
     }
 
-    if let Some(s) = &handles[socket as usize] {
+    if let Some(_s) = &handles[socket as usize] {
         if len < 0 || len as usize > buf.len() {
             return STATUS_INVALID_PARAMETER;
         }
@@ -125,14 +126,14 @@ pub fn send(socket: i32, buf: &[u8], len: i32) -> i32 {
 }
 
 /// Receive data from socket (NtReceive).
-pub fn recv(socket: i32, buf: &mut [u8], len: i32) -> i32 {
+pub fn recv(socket: i32, _buf: &mut [u8], _len: i32) -> i32 {
     let handles = SOCKET_HANDLES.lock();
 
     if socket < 0 || socket as usize >= handles.len() {
         return STATUS_INVALID_PARAMETER;
     }
 
-    if let Some(s) = &handles[socket as usize] {
+    if let Some(_s) = &handles[socket as usize] {
         // For TCP: wait for incoming data, copy to buffer
         // For UDP: get next datagram from receive queue
         // Return 0 for non-blocking socket with no data

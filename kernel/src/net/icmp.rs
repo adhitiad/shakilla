@@ -58,12 +58,12 @@ impl IcmpHeader {
 
         let mut sum: u32 = 0;
         for i in (0..bytes.len()).step_by(2) {
-            sum += u32::from_be_bytes([bytes[i], bytes[i + 1]]);
+            sum += u32::from(bytes[i]) << 8 | u32::from(bytes[i + 1]);
         }
         while sum > 0xFFFF {
             sum = (sum & 0xFFFF) + (sum >> 16);
         }
-        !sum
+        (!sum) as u16
     }
 }
 

@@ -46,7 +46,7 @@ impl ArpPacket {
         self.sender_mac = sender_mac;
         self.sender_ip = sender_ip;
         self.target_mac = target_mac;
-        std::mem::swap(&mut self.target_mac, &mut self.sender_mac);
+        core::mem::swap(&mut self.target_mac, &mut self.sender_mac);
     }
 }
 

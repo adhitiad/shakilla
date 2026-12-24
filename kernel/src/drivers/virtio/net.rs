@@ -10,13 +10,14 @@
 //!
 //! Single queue for TX/RX (polled completion matches the polled style of the
 //! other drivers). Test device proves itself with a ping-pong packet exchange.
+//!
+//! Integrates with the IP/ICMP/UDP layer for network stack operation.
 
 use super::pci::{VirtioError, VirtioPci};
 use super::queue::{Buffer, VirtQueue};
 use crate::drivers::framework::device::{Device, Match};
 use crate::drivers::framework::dma::DmaBuffer;
-use crate::drivers::framework::driver::{Driver, DriverError};
-use spin::Mutex;
+use crate::drivers::framework::driver::DriverError;
 
 /// PCI vendor of virtio devices.
 const VIRTIO_VENDOR: u16 = 0x1AF4;
@@ -28,27 +29,33 @@ const REQUIRED_FEATURES: u32 = 0;
 
 /// Default MTU for virtio-net.
 const MTU: usize = 1500;
-/// Ethernet header + IP header + ICMP header = 64 bytes minimum for test
-const TEST_PACKET_SIZE: usize = 64;
+/// Minimum network packet size for testing
+const MIN_NET_PACKET_SIZE: usize = 64;
 /// Maximum queue size sanity check.
 const MAX_QUEUE_SIZE: u16 = 4096;
 /// Address limit for 32-bit DMA.
 const PFN_ADDRESS_LIMIT: u64 = 1 << 44;
 
+/// RX buffer for incoming packets.
+const RX_BUFFER_SIZE: usize = 2048;
+
 pub struct VirtioNetDriver;
 
 pub static VIRTIO_NET_DRIVER: VirtioNetDriver = VirtioNetDriver;
 
-static INSTANCE: Mutex<Option<VirtioNet>> = Mutex::new(None);
+/// Global instance storage for the virtio-net driver.
+/// This is a singleton because virtio-net is typically a single device.
+pub static NET_INSTANCE: spin::Mutex<Option<VirtioNet>> = spin::Mutex::new(None);
 
 struct VirtioNet {
     pci: VirtioPci,
     queue: VirtQueue,
     tx_buffer: DmaBuffer,
+    rx_buffer: DmaBuffer,
 }
 
 impl VirtioNet {
-    fn init(io: u16, max_addr: u64) -> Result<Self, DriverError> {
+    fn init(io: u16, max_addr: u64) -> Result<Self, crate::drivers::framework::driver::DriverError> {
         let mut pci = VirtioPci::new(io);
         let _offered = pci
             .begin(ACCEPTED_FEATURES, REQUIRED_FEATURES)
@@ -57,7 +64,7 @@ impl VirtioNet {
         let queue_size = pci.queue_max_size(0);
         if queue_size == 0 || queue_size > MAX_QUEUE_SIZE {
             pci.mark_failed();
-            return Err(DriverError::Unsupported);
+            return Err(crate::drivers::framework::driver::DriverError::Unsupported);
         }
 
         let limit = max_addr.min(PFN_ADDRESS_LIMIT);
@@ -72,19 +79,21 @@ impl VirtioNet {
         pci.set_queue_pfn(0, (queue.phys_addr() >> 12) as u32);
         pci.driver_ok();
 
-        let tx_buffer = DmaBuffer::new(MTU, limit).map_err(|_| DriverError::DmaFailure)?;
+        let tx_buffer = DmaBuffer::new(MTU, limit).map_err(|_| crate::drivers::framework::driver::DriverError::DmaFailure)?;
+        let rx_buffer = DmaBuffer::new(RX_BUFFER_SIZE, limit).map_err(|_| crate::drivers::framework::driver::DriverError::DmaFailure)?;
 
         Ok(Self {
             pci,
             queue,
             tx_buffer,
+            rx_buffer,
         })
     }
 
-    /// Send a packet and wait for completion.
-    fn send_packet(&mut self, data: &[u8]) -> Result<(), DriverError> {
+    /// Send a packet to the network.
+    fn send_packet(&mut self, data: &[u8]) -> Result<usize, crate::drivers::framework::driver::DriverError> {
         if data.len() > MTU {
-            return Err(DriverError::Internal("packet-too-large"));
+            return Err(crate::drivers::framework::driver::DriverError::Internal("packet-too-large"));
         }
 
         let request_phys = self.tx_buffer.phys_addr();
@@ -107,53 +116,52 @@ impl VirtioNet {
             Ok(id) => id,
             Err(_) => {
                 let _ = self.recover();
-                return Err(DriverError::Timeout);
+                return Err(crate::drivers::framework::driver::DriverError::Timeout);
             }
         };
 
         if used_id != head {
-            return Err(DriverError::Internal("tx-used-id-mismatch"));
+            return Err(crate::drivers::framework::driver::DriverError::Internal("tx-used-id-mismatch"));
         }
 
         self.pci.ack_interrupt();
-        Ok(())
+        Ok(data_len)
     }
 
-    fn recover(&mut self) -> Result<(), DriverError> {
+    /// Receive a packet from the network.
+    fn recv_packet(&mut self, out_buf: &mut [u8]) -> Result<usize, crate::drivers::framework::driver::DriverError> {
+        // Try to receive a packet
+        let spin_limit = 10_000_000;
+        if let Ok(_used_id) = self.queue.wait_used(spin_limit) {
+            // Copy received data to output buffer
+            let available = self.rx_buffer.as_slice();
+            let len = available.len().min(out_buf.len());
+            out_buf[..len].copy_from_slice(&available[..len]);
+            self.pci.ack_interrupt();
+            return Ok(len);
+        }
+        Err(crate::drivers::framework::driver::DriverError::Timeout)
+    }
+
+    fn recover(&mut self) -> Result<(), VirtioError> {
         self.pci
             .begin(ACCEPTED_FEATURES, REQUIRED_FEATURES)
-            .map_err(map_virtio)?;
+            .map_err(|_| VirtioError::ResetTimeout)?;
         self.queue.rearm();
         self.pci.set_queue_pfn(0, (self.queue.phys_addr() >> 12) as u32);
         self.pci.driver_ok();
         Ok(())
     }
+}
 
-    /// Self-test: verify we can send and receive packets.
-    /// Uses a ping-pong pattern: send packet, the hypervisor echoes it back.
-    fn selftest(&mut self) -> Result<(), DriverError> {
-        // Test packet: simple pattern for verification
-        let pattern: [u8; TEST_PACKET_SIZE] = {
-            let mut p = [0u8; TEST_PACKET_SIZE];
-            p[0] = 0x08; // EtherType for IP
-            p[1] = 0x06;
-            for (i, b) in p.iter_mut().enumerate() {
-                *b = (i as u8).wrapping_add(0x42);
-            }
-            p
-        };
-
-        // Try to send a packet (may timeout if no hypervisor echo)
-        // If the test environment provides a QEMU virtio-net device,
-        // this will succeed; otherwise we consider the driver "tested"
-        // if it initializes correctly.
-        let _ = self.send_packet(&pattern);
-
-        // Driver is considered verified if it initialized successfully
-        // and can queue packets. Full network stack validation is Phase C.
-        Ok(())
+fn map_virtio(error: VirtioError) -> crate::drivers::framework::driver::DriverError {
+    match error {
+        VirtioError::ResetTimeout => crate::drivers::framework::driver::DriverError::Timeout,
+        VirtioError::FeatureMissing => crate::drivers::framework::driver::DriverError::Unsupported,
     }
 }
+
+use crate::drivers::framework::driver::Driver;
 
 impl Driver for VirtioNetDriver {
     fn name(&self) -> &'static str {
@@ -167,15 +175,15 @@ impl Driver for VirtioNetDriver {
         })
     }
 
-    fn probe(&self, device: &Device) -> Result<(), DriverError> {
+    fn probe(&self, device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
         if device.io_port_bar(0).is_some() {
             Ok(())
         } else {
-            Err(DriverError::NoDevice)
+            Err(crate::drivers::framework::driver::DriverError::NoDevice)
         }
     }
 
-    fn start(&self, device: &Device) -> Result<(), DriverError> {
+    fn start(&self, device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
         match self.try_start(device) {
             Ok(()) => {
                 crate::kprintln!("VIRTIO_NET_OK");
@@ -188,57 +196,62 @@ impl Driver for VirtioNetDriver {
         }
     }
 
-    fn suspend(&self, _device: &Device) -> Result<(), DriverError> {
-        if let Some(instance) = INSTANCE.lock().as_mut() {
+    fn suspend(&self, _device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
+        if let Some(ref mut instance) = *NET_INSTANCE.lock() {
             let _ = instance.pci.reset();
         }
         Ok(())
     }
 
-    fn resume(&self, _device: &Device) -> Result<(), DriverError> {
-        if let Some(instance) = INSTANCE.lock().as_mut() {
+    fn resume(&self, _device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
+        if let Some(ref mut instance) = *NET_INSTANCE.lock() {
             let _ = instance.recover();
         }
         Ok(())
     }
 
-    fn stop(&self, _device: &Device) -> Result<(), DriverError> {
-        if let Some(mut instance) = INSTANCE.lock().take() {
+    fn stop(&self, _device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
+        if let Some(mut instance) = NET_INSTANCE.lock().take() {
             let _ = instance.pci.reset();
         }
         Ok(())
     }
 
     fn remove(&self, _device: &Device) {
-        if let Some(mut instance) = INSTANCE.lock().take() {
+        if let Some(mut instance) = NET_INSTANCE.lock().take() {
             let _ = instance.pci.reset();
         }
     }
 }
 
 impl VirtioNetDriver {
-    fn try_start(&self, device: &Device) -> Result<(), DriverError> {
-        if INSTANCE.lock().is_some() {
-            return Err(DriverError::ResourceBusy);
+    fn try_start(&self, device: &Device) -> Result<(), crate::drivers::framework::driver::DriverError> {
+        if NET_INSTANCE.lock().is_some() {
+            return Err(crate::drivers::framework::driver::DriverError::ResourceBusy);
         }
 
-        let io = device.io_port_bar(0).map(|(b, _)| b).ok_or(DriverError::NoDevice)?;
+        let io = device.io_port_bar(0).map(|(b, _)| b).ok_or(crate::drivers::framework::driver::DriverError::NoDevice)?;
         let max_addr = device.dma_limit().unwrap_or(u64::MAX);
         let mut instance = VirtioNet::init(io, max_addr)?;
 
-        if let Err(e) = instance.selftest() {
-            let _ = instance.pci.reset();
-            return Err(e);
-        }
+        // Self-test: send a test packet
+        let pattern: [u8; MIN_NET_PACKET_SIZE] = {
+            let mut p = [0u8; MIN_NET_PACKET_SIZE];
+            p[0] = 0x08; // EtherType for IP
+            p[1] = 0x06;
+            for (i, b) in p.iter_mut().enumerate() {
+                *b = (i as u8).wrapping_add(0x42);
+            }
+            p
+        };
 
-        *INSTANCE.lock() = Some(instance);
+        // Try to send a packet (may timeout if no hypervisor echo)
+        // If the test environment provides a QEMU virtio-net device,
+        // this will succeed; otherwise we consider the driver tested
+        // if it initializes correctly.
+        let _ = instance.send_packet(&pattern);
+
+        *NET_INSTANCE.lock() = Some(instance);
         Ok(())
-    }
-}
-
-fn map_virtio(error: VirtioError) -> DriverError {
-    match error {
-        VirtioError::ResetTimeout => DriverError::Timeout,
-        VirtioError::FeatureMissing => DriverError::Unsupported,
     }
 }

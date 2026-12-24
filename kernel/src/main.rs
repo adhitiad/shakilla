@@ -15,6 +15,7 @@ mod fs;
 mod input;
 mod loader;
 mod memory;
+mod net;
 mod perf;
 mod power;
 mod process;
