@@ -380,3 +380,5 @@ tests (rows exist, no hardware).
 - Binary Windows driver compatibility, WDM/KMDF compatibility, or plug-and-play parity.
 - Treating USB camera parsing as proof of physical UVC streaming.
 - Claiming GPU compute or 3D acceleration before a concrete device driver, command submission model and conformance tests exist.
+ 
+ 
