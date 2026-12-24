@@ -89,6 +89,10 @@
 | Parallel runtime benchmarks | Scheduler ownership model limits thread parallelism | TASK-13, TASK-20 |
 | GPU rendering throughput | No GPU compute/3D interface | TASK-19 |
 | NUMA topology | Single-node system, no NUMA drivers | Future work |
+| Cache locality effects | QEMU TCG does not model caches | Hardware dependency |
+| False sharing detection | QEMU TCG does not model cache coherence | Hardware dependency |
+| Lock contention metrics | Per-CPU scheduler counters are cache-line padded; scaling test covers serialization | TASK-13 |
+| Memory-bandwidth saturation | QEMU TCG does not model memory subsystem bandwidth limits | Hardware dependency |
 
 ## Telemetry Summary
 
@@ -96,6 +100,10 @@
 - **Online CPUs**: 1 (BSP)
 - **Package**: 1 core(s) x 1 thread(s) = 1 logical
 - **Cache**: L1d 64 KiB, L2 512 KiB, L3 16384 KiB
+
+### Per-CPU Counter Padding (for future SMP tests)
+- All per-CPU telemetry counters (page faults, demand-zero faults) are **cache-line padded** (64-byte alignment) to prevent false sharing when SMP is enabled (TASK-13).
+- Scheduler dispatch/serialization tests cover **lock contention** on SMP systems; QEMU single-core tests measure best-case latency without contention.
 
 ### Memory
 - **Total frames**: 61,679 (384 MiB)
@@ -119,10 +127,11 @@ Results are comparable for:
 
 ## Next Steps
 
-1. Run on physical hardware to establish hardware baseline
+1. Run on physical hardware to establish hardware baseline (required for cache/memory-bandwidth measurements)
 2. Add more benchmarks (storage, graphics, parallel)
 3. Establish performance thresholds (Phase E)
 4. Implement regression detection (Phase E)
+5. Validate cache locality, false sharing, lock contention metrics on physical hardware (requires CPU cache modeling)
 
 ---
 
