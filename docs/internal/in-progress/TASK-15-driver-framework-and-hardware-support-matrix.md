@@ -315,7 +315,7 @@ tests (rows exist, no hardware).
 ## Checklist
 
 - [x] Document driver object model, lifecycle, resource ownership and concurrency rules.
-- [ ] Document PCI/firmware discovery and the interrupt routing model.
+- [x] Document PCI/firmware discovery and the interrupt routing model.
 - [x] Add a versioned device support matrix with vendor/device IDs and evidence level.
 - [x] Define DMA allocation, mapping, cache-coherency and buffer ownership rules.
 - [ ] Define interrupt registration, deferred work, timeout and cancellation primitives.
