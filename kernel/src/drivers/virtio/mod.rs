@@ -13,10 +13,12 @@
 //! audit. The modern (virtio 1.x) capability-based transport is a follow-up.
 
 pub mod blk;
+pub mod net;
 mod pci;
 mod queue;
 
 /// Register the virtio drivers with the framework registry.
 pub fn register() {
     let _ = crate::drivers::framework::registry::register_driver(&blk::VIRTIO_BLK_DRIVER);
+    let _ = crate::drivers::framework::registry::register_driver(&net::VIRTIO_NET_DRIVER);
 }
