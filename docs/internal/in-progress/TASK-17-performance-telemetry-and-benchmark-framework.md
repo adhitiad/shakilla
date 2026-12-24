@@ -139,7 +139,7 @@ Phase A is implemented (`kernel/src/perf/clock/`) and documented in
 - [x] Record environment/build metadata and exact commit SHA with every result (via `META_OK` marker and JSON metadata envelope).
 - [x] Validate that instrumentation can be disabled and quantify its overhead.
 - [x] Add CI correctness checks for benchmark schema and runner behavior (`xtask verify-bench`); keep noisy performance thresholds advisory until stable baselines exist.
-- [ ] Publish the first baseline report with explicit unsupported/unmeasured metrics.
+- [x] Publish the first baseline report with explicit unsupported/unmeasured metrics (see `docs/public/reports/baseline/TASK-17-baseline-report.md`).
 
 ## Acceptance criteria
 
