@@ -1,7 +1,7 @@
 # Project Status and Evidence
 
-- Last reviewed: 2026-12-23 at commit `b7d226d` (main)
-- Next review due: at the next release tag, or 2027-03-23, whichever comes first
+- Last reviewed: 2026-12-24 at commit `290552c`
+- Next review due: at the next release tag, or 2027-03-24, whichever comes first
 - Purpose: one auditable place for what each subsystem has actually been
   verified to do, with the evidence that proves it.
 
