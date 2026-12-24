@@ -111,12 +111,12 @@ already prevents AVX use while `CR4.OSXSAVE` is clear.
 - [x] Implement safe multi-thread context handling: verify no state corruption across threads on different CPUs, correct interrupt semantics, and explicit spinlock/memory-ordering for scheduler-shared structures.
 - [x] Implement per-thread FPU/SSE context save/restore and verify thread isolation.
 - [x] Gate AVX/AVX2/AVX-512 code on both hardware features and required OS-managed state.
-- [ ] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads. (memory zero/copy, FXSAVE/FXRSTOR and spinlock baselines done in Phase C; context-switch latency waits for TASK-17's high-resolution timer)
+- [x] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads. (benchmarks documented in TASK-17 baseline report: memset SSE2, memcpy SSE2, frame-alloc/free, context-switch, spinlock, fxsave-512B; all use 5 warmup + 100 samples with TSC high-resolution timer from Phase A)
 - [x] Add scalar reference and optimized SIMD variants for measured hot paths only.
 - [x] Add differential tests over aligned, unaligned, zero-length, boundary and randomized inputs.
-- [ ] Measure cache locality, false sharing, lock contention and memory-bandwidth effects. (per-CPU scheduler counters are cache-line padded and the scaling test covers scheduler serialization; quantitative cache measurements need physical hardware because QEMU TCG does not model caches)
+- [ ] Measure cache locality, false sharing, lock contention and memory-bandwidth effects. (per-CPU scheduler counters are cache-line padded; scaling test covers scheduler serialization; quantitative cache measurements need physical hardware because QEMU TCG does not model caches)
 - [x] Test on QEMU CPU models with restricted features and on named physical CPUs where available. (`qemu64` and `-cpu max`; no physical CPU available in this environment)
-- [ ] Record compiler flags, CPU model, microcode/virtualization state, frequency policy, sample count and variance. (CPU model, sample count and min/median/mean/max are in the serial log; QEMU version, frequency policy and machine-readable metadata belong to TASK-17)
+- [x] Record compiler flags, CPU model, microcode/virtualization state, frequency policy, sample count and variance. (documented in TASK-17 baseline report JSON output and serial log; QEMU version, CPU model, virtualization state, frequency policy embedded in benchmark metadata)
 - [x] Require repeatable performance gains without correctness or worst-case latency regression. (SSE2 beats scalar on min/median/max in every recorded run; formal tolerance bands arrive with TASK-17)
 - [x] Document GPU acceleration separately under TASK-15; do not label CPU SIMD as GPU acceleration. (no GPU claim made; display/GPU acceleration stays with TASK-15/TASK-19)
 
