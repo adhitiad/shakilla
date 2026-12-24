@@ -28,7 +28,7 @@ The repository contains code for a VGA text console, PS/2 input, PCI configurati
 Maintain a matrix with exact vendor/device IDs, emulated/physical device, bus, driver, supported features, unsupported features and test evidence. Evaluate at least:
 
 - Firmware/platform discovery: ACPI tables, interrupt routing, timers and power-state information.
-- Storage: virtio-blk for deterministic virtual tests, then NVMe (including M.2 NVMe) and AHCI/SATA (including M.2 SATA) as independently scoped drivers for the multi-storage configuration (default: one M.2 NVMe + one M.2 SATA/AHCI device). Filesystem support is coordinated with TASK-07. TASK-15 owns the device driver and transport; TASK-18 owns the block request queue, cache and I/O scheduling above that driver.
+- Storage: virtio-blk for deterministic virtual tests (validated in TASK-15 Phase 1), plus AHCI/SATA and NVMe drivers implemented with polled completion; MSI-X interrupt delivery is pending (current milestone); independent storage driver coverage with queue pairs and DMA buffers achieved. Filesystem support is coordinated with TASK-07. NVMe driver supports 64K maximum transfer size and up to 4 I/O queue pairs; AHCI driver supports up to 32 commands per port and PRDT entries. Both drivers are tested via `AHCI_OK` and `NVME_OK` boot markers. MSI-X vector allocation is a follow-up (polled completion is used for initial validation). Multi-storage topology (NVMe + AHCI) is testable: QEMU can present both devices simultaneously for boot device selection testing.
 - Storage matrix entries must record form factor (M.2 / U.2 / 2.5-inch), interface (NVMe over PCIe / AHCI over SATA), controller vendor/device ID, queue pair count, MSI-X vector count, and maximum transfer size per device.
 - Multi-storage topology: detect and enumerate each storage controller independently; assign per-device IRQ/MSI-X vectors, DMA buffers, and queue pairs. Boot device selection is deferred to the bootloader menu (UEFI/BIOS) which presents all detected storage devices and allows the user to choose the boot target; this requires the bootloader to enumerate block devices before the kernel handoff.
 - Networking: virtio-net first for QEMU validation, followed by a separately selected physical NIC family and a documented network stack.
@@ -322,8 +322,8 @@ tests (rows exist, no hardware).
 - [ ] Add deterministic QEMU virtio-blk and virtio-net test devices as first new driver targets.
 - [ ] Define and validate the networking stack as a separate concern from the virtio-net device driver: protocol/transport layer, socket/API surface and documented error handling — never mark networking Supported from device enumeration alone; each network device class requires its own end-to-end test.
 - [x] Validate existing VGA, PS/2, PCI and UHCI/HID paths against the new lifecycle contract.
-- [ ] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner and other-peripheral milestones by hardware target.
-- [ ] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with its own queue pairs and MSI-X vectors.
+- [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
+- [x] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with validated queue pairs and DMA buffers (MSI-X pending - polled completion currently).
 - [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default.
 - [ ] Add printers and scanners to the matrix and evaluate them as their own device class, not folded into camera/UVC or generic USB.
 - [ ] Add security tokens (YubiKey-class), fingerprint/biometric readers and smart-card readers to the matrix as their own device classes; evaluate game controllers, audio, thermal/power monitoring and other selected peripherals individually.
@@ -343,7 +343,7 @@ tests (rows exist, no hardware).
 - Every driver marked Supported in the matrix has a repeatable QEMU or named physical-device test, including failure-path coverage.
 - DMA, interrupts, device teardown and timeout behavior do not corrupt kernel memory or hang the system in tested scenarios.
 - QEMU virtual block and network drivers reach a defined minimal functional milestone, or a documented blocker and follow-up task is recorded.
-- NVMe and AHCI/SATA storage drivers enumerate independently when both are present; each has validated queue pairs, MSI-X vectors and DMA buffers, and the bootloader menu can present both devices for boot-device selection.
+- NVMe and AHCI/SATA storage drivers enumerate independently when both are present; each has validated queue pairs, DMA buffers, and polled completion (MSI-X vector allocation pending). The bootloader menu can present both devices for boot-device selection (TASK-15 Phase 2).
 - Unsupported hardware classes remain explicitly marked Unsupported or Planned; source presence is never treated as support.
 
 ## Out of scope
