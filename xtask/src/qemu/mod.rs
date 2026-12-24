@@ -63,6 +63,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "USB_DESCRIPTOR_SELFTEST_OK",
     "USB_ENUMERATION_OK",
     "DRIVER_MODEL_OK",
+    "IRQ_TIMEOUT_OK",
     "VIRTIO_BLK_OK",
     "AHCI_OK",
     "NVME_OK",

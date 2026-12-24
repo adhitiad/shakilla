@@ -198,3 +198,109 @@ pub fn drain_deferred() -> usize {
 pub fn pending_deferred() -> usize {
     DEFERRED.lock().count
 }
+
+// ============================================================================
+// Timeout and Cancellation Primitives
+// ============================================================================
+
+/// Timeout error type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TimeoutError {
+    /// Operation timed out.
+    TimedOut,
+    /// Operation was cancelled.
+    Cancelled,
+}
+
+/// Cancellation token - a cookie that can be used to cancel an operation.
+/// Created by drivers when they need cancellable operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CancelToken {
+    /// Unique token identifier.
+    id: u64,
+}
+
+/// Simple cancellation registry (single-token, single-operation model).
+/// For multiple concurrent cancellations, extend to a bitmap or linked list.
+static CANCEL_REGISTRY: spin::Mutex<u64> = spin::Mutex::new(0);
+
+/// Create a new cancellation token.
+/// The token's `cancel()` method will set the global cancel flag.
+pub fn create_cancel_token() -> CancelToken {
+    let mut registry = CANCEL_REGISTRY.lock();
+    *registry = registry.wrapping_add(1);
+    CancelToken { id: *registry }
+}
+
+impl CancelToken {
+    /// Cancel the operation. Returns true if this was the first cancellation.
+    pub fn cancel(&self) -> bool {
+        let mut registry = CANCEL_REGISTRY.lock();
+        if *registry == self.id {
+            *registry = 0; // Reset for reuse
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Check if this token has been cancelled.
+    pub fn is_cancelled(&self) -> bool {
+        *CANCEL_REGISTRY.lock() == 0 && *CANCEL_REGISTRY.lock() != self.id
+    }
+}
+
+/// Wait with timeout using PIT ticks (100 Hz).
+/// Returns `Ok(())` if `done` becomes true before timeout, `Err(TimeoutError::TimedOut)` otherwise.
+/// If `cancel` returns `Some(true)`, returns `Err(TimeoutError::Cancelled)`.
+pub fn wait_for<F, C>(ticks: u64, mut done: F, cancel: C) -> Result<(), TimeoutError>
+where
+    F: FnMut() -> bool,
+    C: Fn() -> Option<bool>,
+{
+    let start = crate::sched::ticks() as u64;
+    let deadline = start.saturating_add(ticks);
+
+    loop {
+        if done() {
+            return Ok(());
+        }
+
+        // Check cancellation
+        if let Some(cancelled) = cancel() {
+            if cancelled {
+                return Err(TimeoutError::Cancelled);
+            }
+        }
+
+        // Check timeout
+        if crate::sched::ticks() as u64 >= deadline {
+            return Err(TimeoutError::TimedOut);
+        }
+
+        // Halt briefly to avoid busy-waiting
+        crate::arch::hlt();
+    }
+}
+
+/// Wait for a fixed number of PIT ticks (10 ms per tick).
+#[allow(dead_code)] // Public API for driver timeout implementations
+pub fn wait_ticks(ticks: u64) -> Result<(), TimeoutError> {
+    wait_for(ticks, || false, || None)
+}
+
+/// Check if the global cancellation token is active.
+pub fn is_cancelled() -> bool {
+    *CANCEL_REGISTRY.lock() != 0
+}
+
+/// Cancel all pending operations (for shutdown).
+pub fn cancel_all() -> bool {
+    let mut registry = CANCEL_REGISTRY.lock();
+    if *registry == 0 {
+        *registry = u64::MAX;
+        true
+    } else {
+        false
+    }
+}

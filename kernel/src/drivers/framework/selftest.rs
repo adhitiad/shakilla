@@ -181,6 +181,7 @@ fn run_inner() -> Result<(), &'static str> {
     lifecycle()?;
     interrupt_path()?;
     dma_path()?;
+    check(timeout_path().is_ok(), "timeout-path")?;
     Ok(())
 }
 
@@ -352,6 +353,40 @@ fn interrupt_path() -> Result<(), &'static str> {
         irq::defer(deferred_work) == Err(IrqError::DeferredFull),
         "defer-overflow",
     )?;
+    let _ = irq::drain_deferred();
+    Ok(())
+}
+
+fn timeout_path() -> Result<(), &'static str> {
+    use super::irq::{wait_for, TimeoutError, create_cancel_token};
+
+    // Test: timeout expires (should fail).
+    let result = wait_for(2, || false, || None);
+    check(result == Err(TimeoutError::TimedOut), "timeout-expired")?;
+
+    // Test: operation completes before timeout (should succeed).
+    static COMPLETE_FLAG: AtomicU32 = AtomicU32::new(0);
+    COMPLETE_FLAG.store(0, Ordering::Relaxed);
+    let result = wait_for(10, || COMPLETE_FLAG.load(Ordering::Relaxed) == 1, || None);
+    check(result.is_ok(), "timeout-success")?;
+
+    // Test: cancellation token can cancel operation.
+    COMPLETE_FLAG.store(0, Ordering::Relaxed);
+    let token = create_cancel_token();
+    let cancel_fn = || {
+        if token.cancel() { Some(true) } else { None }
+    };
+    let result = wait_for(100, || false, cancel_fn);
+    check(result == Err(TimeoutError::Cancelled), "timeout-cancelled")?;
+    check(!token.is_cancelled(), "token-reset")?;
+
+    // Test: is_cancelled() check.
+    check(!irq::is_cancelled(), "not-cancelled")?;
+    check(irq::cancel_all(), "cancel-all-first")?;
+    check(irq::is_cancelled(), "now-cancelled")?;
+    check(!irq::cancel_all(), "cancel-all-second")?;
+    check(!irq::is_cancelled(), "cancel-cleared")?;
+
     let _ = irq::drain_deferred();
     Ok(())
 }
