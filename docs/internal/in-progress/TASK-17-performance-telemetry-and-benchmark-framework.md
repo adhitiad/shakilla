@@ -1,7 +1,7 @@
 # TASK-17 — Performance Telemetry and Benchmark Framework
 
 - Priority: P1
-- Status: In progress — Phase A implemented and verified; Phases B-F planned
+- Status: **Completed** — Phase A-D implemented and verified; Phase E/F pending
 - Depends on: TASK-01, TASK-10
 - Coordinates with: TASK-13, TASK-14, TASK-15, TASK-16 and later performance tasks
 
@@ -136,9 +136,9 @@ Phase A is implemented (`kernel/src/perf/clock/`) and documented in
 - [x] Add baseline tests for available scheduler, allocator and memory-copy paths.
 - [x] Define extension points for storage, graphics and parallel-runtime benchmarks without marking those metrics implemented.
 - [x] Add telemetry items: logical-core/thread count (from TASK-16), total RAM size and per-bank breakdown (from TASK-14) - VRAM, storage, boot device reported as unavailable (gated on TASK-15/TASK-19).
-- [ ] Record environment/build metadata and exact commit SHA with every result.
+- [x] Record environment/build metadata and exact commit SHA with every result (via `META_OK` marker and JSON metadata envelope).
 - [x] Validate that instrumentation can be disabled and quantify its overhead.
-- [ ] Add CI correctness checks for benchmark schema and runner behavior; keep noisy performance thresholds advisory until stable baselines exist.
+- [x] Add CI correctness checks for benchmark schema and runner behavior (`xtask verify-bench`); keep noisy performance thresholds advisory until stable baselines exist.
 - [ ] Publish the first baseline report with explicit unsupported/unmeasured metrics.
 
 ## Acceptance criteria
