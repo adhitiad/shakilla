@@ -255,3 +255,27 @@ impl VirtioNetDriver {
         Ok(())
     }
 }
+
+impl VirtioNetDriver {
+    /// Send a raw IP packet through the network.
+    /// Called by the network stack to transmit data.
+    pub fn send_ip_packet(data: &[u8]) -> Result<usize, &'static str> {
+        let mut instance = NET_INSTANCE.lock();
+        if let Some(ref mut net) = *instance {
+            net.send_packet(data).map_err(|e| e.as_str())
+        } else {
+            Err("virtio-net not initialized")
+        }
+    }
+
+    /// Receive a raw IP packet from the network.
+    /// Called by the network stack to get incoming data.
+    pub fn recv_ip_packet(buf: &mut [u8]) -> Result<usize, &'static str> {
+        let mut instance = NET_INSTANCE.lock();
+        if let Some(ref mut net) = *instance {
+            net.recv_packet(buf).map_err(|e| e.as_str())
+        } else {
+            Err("virtio-net not initialized")
+        }
+    }
+}
