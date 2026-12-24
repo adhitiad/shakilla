@@ -612,9 +612,14 @@ FILE_END). All other information classes return
   rejects the run.
 - The measurement contract, metric schema version 1, counter/overflow
   semantics, known precision limits and privilege boundary are specified in
-  [performance.md](../internal/subsystems/performance.md). Telemetry counters,
-  the trace ring and the benchmark runner are later TASK-17 phases; the
-  existing `kernel/src/bench.rs` harness still reports raw TSC cycles.
+  [performance.md](../internal/subsystems/performance.md). Telemetry counters
+  and the trace ring (Phase B) provide per-CPU and global snapshot with bounded
+  ring capacity (256) and explicit dropped-event accounting; they are disabled
+  by default with measured overhead. The benchmark runner (Phase B-D) provides
+  warm-up, 100 timed samples, min/median/mean/p95/p99/variance/throughput and
+  build metadata (commit, profile, tool, timestamp) in JSON output. All phases
+  require QEMU exit code 33 and markers `CLOCK_OK`, `CLOCK_FALLBACK_OK`,
+  `TELEMETRY_OK`, `TRACE_OK`, `BENCH_SELFTEST_OK`, `META_OK`, `BENCH_FRAMEWORK_OK`.
 
 ## PE loader (`loader/`)
 
