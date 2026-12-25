@@ -3,6 +3,8 @@
 //! Shakilla currently supports USB 1.1 via the UHCI specification.
 //! The UHCI controller is detected via PCI enumeration, initialized, and
 //! polled for device connection events.
+//!
+//! USB 3.0 support is provided via xHCI (eXtensible Host Controller Interface).
 
 #![allow(dead_code)] // USB scaffolding consumed by TASK-15 driver framework
 #![allow(static_mut_refs)] // Deferred to the TASK-15 interior-mutability refactor
@@ -30,14 +32,16 @@ pub mod uvc_parse;
 pub mod uvc_payload;
 pub mod uvc_selftest;
 pub mod uvc_stream;
+pub mod xhci;
 
 pub use usb_device::usb_enumerate_devices;
 pub use usb_device::usb_poll;
 
-/// Initialize all USB subsystems.
+/// Initialize all USB subsystems (UHCI, xHCI).
 pub fn usb_init() {
     crate::kprintln!("[USB] Initializing USB subsystem...");
     uhci::uhci_init();
+    xhci::xhci_init();
 
     // Run descriptor parsing self-test with malformed fixtures. A failure is a
     // boot failure: the QEMU test contract requires the success marker and

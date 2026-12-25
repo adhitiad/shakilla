@@ -77,6 +77,7 @@ pub fn register_drivers() {
     let _ = registry::register_driver(&PS2_KEYBOARD);
     let _ = registry::register_driver(&ATA_PRIMARY);
     let _ = registry::register_driver(&UHCI);
+    let _ = registry::register_driver(&XHCI);
 }
 
 static VGA_TEXT: VgaTextDriver = VgaTextDriver;
@@ -218,6 +219,37 @@ impl Driver for UhciDriver {
         // adapter verifies that the controller it was discovered for really
         // came up instead of pretending to initialize it again.
         if crate::usb::uhci::uhci_controller().is_some() {
+            Ok(())
+        } else {
+            Err(DriverError::NoDevice)
+        }
+    }
+}
+
+static XHCI: XhciDriver = XhciDriver;
+
+struct XhciDriver;
+
+impl Driver for XhciDriver {
+    fn name(&self) -> &'static str { "xhci" }
+
+    fn matches(&self, device: &Device) -> bool {
+        device.matches(&Match::PciClass {
+            class: crate::usb::xhci::XHCI_USB_CLASS,
+            subclass: crate::usb::xhci::XHCI_USB_SUBCLASS,
+            prog_if: Some(crate::usb::xhci::XHCI_PROG_IF),
+        })
+    }
+
+    fn probe(&self, device: &Device) -> Result<(), DriverError> {
+        let (_base, len) = device.mmio_bar(0).ok_or(DriverError::NoDevice)?;
+        if len >= 0x1000 { Ok(()) } else { Err(DriverError::Internal("MMIO too small")) }
+    }
+
+    fn start(&self, _device: &Device) -> Result<(), DriverError> {
+        // xHCI controller discovered via PCI enumeration and initialized
+        // by usb::xhci_init. The adapter verifies initialization succeeded.
+        if crate::usb::xhci::xhci_controller().is_some() {
             Ok(())
         } else {
             Err(DriverError::NoDevice)
