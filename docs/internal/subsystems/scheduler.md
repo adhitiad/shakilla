@@ -250,6 +250,18 @@ The K-fix batch and TASK-06 resolved the former K1–K3 defects:
 - Auto-reset events are consumed on signal even without a waiter (deviation
   D4a).
 
+## Watchdog and lockup detection (TASK-13)
+
+The scheduler includes a watchdog mechanism for lockup detection:
+
+- `sched::watchdog` module tracks the last PIT tick count
+- `record_watchdog_tick()` is called from `timer_preempt` on every IRQ0 tick
+- `is_lockup()` can be called to check if the scheduler appears stuck
+- `sched_watchdog_status()` provides diagnostics for monitoring tick progress
+
+The watchdog uses a threshold of 100 ticks (~1 second at 100 Hz) to detect
+scheduler lockups. This infrastructure supports TASK-13 verification.
+
 ## Evidence and commits
 
 All checklist items below have associated commit links and QEMU test markers:
@@ -262,6 +274,7 @@ All checklist items below have associated commit links and QEMU test markers:
 | Multi-CPU scheduling with IPI-driven preemption | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `PRIORITY_OK`, cross-process rotation verified |
 | Fairness verification and deadline wakeups | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `PREEMPT_OK`, scheduler counters |
 | Lock ordering and try_lock behavior | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `sched::wake::wake_waiters` tested |
+| Watchdog/lockup detection (TASK-13) | [c8f736e](https://github.com/adhitiad/shakilla/commit/c8f736e) | `record_tick()` integrated, `is_lockup()` available |
 | Scheduling latency baseline | Phase A clock (TASK-17) | 490/501/598 ns min/median/mean |
 | QEMU test profiles (-smp 1/2/4) | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | All profiles pass with marker `USER_EXIT_OK` (33) |
 

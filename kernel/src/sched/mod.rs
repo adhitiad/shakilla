@@ -16,6 +16,8 @@ use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub mod thread;
 pub mod wake;
+pub(crate) mod watchdog;
+pub(crate) mod search;
 
 /// Scheduler quantum in PIT ticks (100 Hz). A running thread is preempted at
 /// the next syscall boundary after this many ticks, or by the timer interrupt.
@@ -205,43 +207,6 @@ pub fn schedule(
     }
 }
 
-/// Highest-priority ready thread of one process (first index wins ties).
-fn best_ready_thread(state: &ProcessState) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    for (index, thread) in state.threads.iter().enumerate() {
-        if !thread.is_ready() {
-            continue;
-        }
-        if best.is_none_or(|b| thread.priority > state.threads[b].priority) {
-            best = Some(index);
-        }
-    }
-    best
-}
-
-fn find_any_ready_from(processes: &[Process], start: usize) -> Option<(usize, usize)> {
-    let count = processes.len();
-    if count == 0 {
-        return None;
-    }
-    let mut best: Option<(usize, usize, i32)> = None;
-    for offset in 0..count {
-        let pi = (start + offset) % count;
-        let state = &processes[pi].state;
-        if state.owner.is_some() {
-            continue;
-        }
-        let Some(ti) = best_ready_thread(state) else {
-            continue;
-        };
-        let priority = state.threads[ti].priority;
-        if best.is_none_or(|(_, _, best_priority)| priority > best_priority) {
-            best = Some((pi, ti, priority));
-        }
-    }
-    best.map(|(pi, ti, _)| (pi, ti))
-}
-
 /// Round-robin cursor for idle CPUs claiming work, so parallel wakeups spread
 /// across processes instead of always taking the first one. Only accessed
 /// under the process-table lock.
@@ -256,7 +221,7 @@ pub fn claim_any_ready(processes: &[Process]) -> Option<(usize, usize)> {
         return None;
     }
     let start = CLAIM_CURSOR.load(Ordering::Relaxed) % count;
-    let found = find_any_ready_from(processes, start);
+    let found = search::find_any_ready_from(processes, start);
     if let Some((pi, _)) = found {
         CLAIM_CURSOR.store((pi + 1) % count, Ordering::Relaxed);
     }
@@ -329,57 +294,6 @@ pub fn wake_expired(processes: &mut [Process], now: u64) -> bool {
     woke
 }
 
-/// Next ready thread for a timer rotation, in global round-robin order
-/// starting after the thread currently running in process `current_idx`.
-///
-/// Highest priority wins; equal priorities rotate. A thread with lower
-/// priority than the running one is never selected, matching strict Windows
-/// priority semantics (a lower-priority thread cannot preempt a higher one).
-fn next_ready_global(processes: &[Process], current_idx: usize) -> Option<(usize, usize)> {
-    let count = processes.len();
-    let current_thread = processes[current_idx].state.current;
-    let current_priority = processes[current_idx]
-        .state
-        .threads
-        .get(current_thread)
-        .map_or(0, |thread| thread.priority);
-    let mut best: Option<(usize, usize, i32)> = None;
-    for process_offset in 0..count {
-        let pi = (current_idx + process_offset) % count;
-        // Skip processes another CPU is running; this CPU's own process stays
-        // eligible for its other threads.
-        if pi != current_idx && processes[pi].state.owner.is_some() {
-            continue;
-        }
-        let state = &processes[pi].state;
-        let threads = state.threads.len();
-        if threads == 0 {
-            continue;
-        }
-        let start = if process_offset == 0 {
-            (current_thread + 1) % threads
-        } else {
-            (state.current + 1) % threads
-        };
-        for ti in (0..threads).map(|offset| (start + offset) % threads) {
-            if pi == current_idx && ti == current_thread {
-                continue;
-            }
-            let thread = &state.threads[ti];
-            if !thread.is_ready() {
-                continue;
-            }
-            if best.is_none_or(|(_, _, priority)| thread.priority > priority) {
-                best = Some((pi, ti, thread.priority));
-            }
-        }
-    }
-    match best {
-        Some((pi, ti, priority)) if priority >= current_priority => Some((pi, ti)),
-        _ => None,
-    }
-}
-
 /// How the return path restores the GS base protocol.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReturnPath {
@@ -403,7 +317,7 @@ pub fn rotate(
     frame: &mut SyscallFrame,
     cpu: usize,
 ) -> Option<u64> {
-    let (pi, ti) = next_ready_global(processes, *current_idx)?;
+    let (pi, ti) = search::next_ready_global(processes, *current_idx)?;
     let previous = (*current_idx, processes[*current_idx].state.current);
     save_current(processes, *current_idx, frame, cpu);
     let is_switch = (pi, ti) != previous;
@@ -485,15 +399,21 @@ fn wait_until(deadline: u64) {
     }
 }
 
-/// Mark the current thread Blocked on `wait`. The handler returns
-/// `Outcome::Scheduled` and dispatch then calls [`schedule`], which picks
-/// the next runnable thread — in this process **or in another one** (a
-/// cross-process switch must never end the run while another process has
-/// work). Waking paths (`sched::wake::wake_waiters`, deadline wakes) set
-/// the resumed thread's status in its saved frame; `schedule` overwrites
-/// the saved frame with the live one, so no status write is needed here.
+/// Mark the current thread Blocked. Waking paths set the resumed thread's
+/// status in its saved frame; [`schedule`] overwrites the frame with the live one.
 pub fn block(state: &mut ProcessState, wait: WaitObject) {
     let current = state.current;
     state.threads[current].state = ThreadState::Blocked;
     state.threads[current].wait = Some(wait);
+}
+
+/// Record the scheduler watchdog state on timer tick.
+pub fn record_watchdog_tick() {
+    watchdog::record_tick();
+}
+
+/// Check scheduler health: returns Some((ticks_elapsed, missed_count)) or None.
+#[allow(dead_code)]
+pub fn sched_watchdog_status() -> Option<(u64, u64)> {
+    watchdog::status()
 }

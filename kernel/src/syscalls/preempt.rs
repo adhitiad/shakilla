@@ -69,13 +69,16 @@ fn syscall_to_interrupt(frame: &mut InterruptFrame, user: &SyscallFrame) {
     frame.rsp = user.user_rsp;
 }
 
-/// Every IRQ0 tick on the bootstrap processor: rotate its ring-3 thread when
-/// the quantum expired, then decide which application processors need a
+/// Every IRQ0 tick on the bootstrap processor: rotate its ring-3 thread when the
+/// quantum expired, then decide which application processors need a
 /// reschedule IPI. Called with interrupts disabled.
 ///
 /// The 8259 delivers IRQ0 to the BSP only, so this path always runs on CPU 0;
 /// it is the system's single timekeeper for AP preemption.
 pub fn timer_preempt(frame: &mut InterruptFrame) {
+    // Record watchdog state on each tick
+    crate::sched::record_watchdog_tick();
+
     // Ring-0 interrupts (a syscall in progress) are never preempted: the
     // kernel may hold scheduler locks or be mid-syscall.
     if frame.cs & 3 == 3 {

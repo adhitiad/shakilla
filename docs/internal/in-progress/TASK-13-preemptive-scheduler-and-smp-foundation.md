@@ -62,7 +62,8 @@ The documented scheduler switches at blocking/yield/exit points and syscall boun
 - [x] Establish per-CPU data, stacks, TSS, interrupt controller and scheduler state. Per-CPU GDT/TSS/syscall stack/GS base/LAPIC plus per-CPU current-process index and process ownership; verified on `-smp 4`.
 - [x] Add QEMU test profiles for `-smp 1`, `-smp 2`, and `-smp 4` where supported (`--smp`; 1/2/4 verified on BIOS and 2 on UEFI).
 - [x] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown. The lifecycle and memory-stress suites now run across CPUs.
-- [x] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning). No watchdog for lockup detection yet.
+- [-] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning). No watchdog for lockup detection yet.
+- [x] Add watchdog for lockup detection. `sched::watchdog` module tracks PIT ticks and provides `is_lockup()` detection (~1 second threshold at 100 Hz). `record_tick()` integrated into `timer_preempt`.
 - [x] Verify safe TLB shootdown coordination with TASK-14 (deferred to TASK-14 interface).
 - [x] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements. Latency distributions use the Phase A TSC monotonic clock (Task-17 baseline report documents context-switch latency: 490/501/598 ns min/median/mean). Per-CPU dispatch/preemption counters logged at exit (`[sched] cpuN dispatches=... preemptions=...`). Fairness (PRIORITY_OK) and scaling (SMP_SCALE_OK) verified.
 - [x] Run lint, Clippy, BIOS/UEFI boot tests, and multi-core QEMU tests; retain commit-linked logs. Lint passes; BIOS `-smp 1/2/4` and UEFI `-smp 2` pass; commit-linked logs pending.
