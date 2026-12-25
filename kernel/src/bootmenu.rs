@@ -45,7 +45,9 @@ static mut MENU_SELECTION: usize = 0;
 
 /// Initialize the boot menu by enumerating storage devices via PCI
 pub fn bootmenu_init() {
-    crate::kprintln!("[BOOT MENU] Initializing boot menu...");
+    // Initialize VGA first for menu display
+    // Note: kprintln outputs to serial, VGA is optional for visual menu
+    enumerate_storage_devices();
     
     let count = unsafe { DEVICE_COUNT };
     if count == 0 {
@@ -79,9 +81,16 @@ pub fn bootmenu_init() {
 fn enumerate_storage_devices() {
     let mut count = 0;
     
-    // Iterate all registered PCI devices
+    // Iterate all registered PCI devices, filter for started storage devices only
     crate::drivers::framework::registry::for_each_device(|device: &Device| {
         if count >= MAX_DEVICES {
+            return;
+        }
+        
+        // Only enumerate devices that have been started successfully
+        let device_key = device.key();
+        let state = crate::drivers::framework::registry::state_of(device_key);
+        if state != Some(crate::drivers::framework::device::DeviceState::Started) {
             return;
         }
         
@@ -156,8 +165,11 @@ fn display_menu() {
     crate::kprintln!("=== BOOT MENU ===");
     crate::kprintln!("Select a boot device:");
     
+    // SAFETY: We only read from BOOT_DEVICES after it was populated in bootmenu_init
+    // and this function is only called during boot when no concurrency exists.
+    let devices = unsafe { &BOOT_DEVICES };
     for i in 0..count {
-        if let Some(device) = unsafe { BOOT_DEVICES[i].as_ref() } {
+        if let Some(device) = devices.get(i).and_then(|opt| opt.as_ref()) {
             let prefix = if i == 0 { "> " } else { "  " };
             crate::kprintln!("{}{}: {}", prefix, device.name, device.description);
         }
@@ -232,10 +244,11 @@ impl BootDevice {
 
 /// Get device name at index
 fn get_device_name(index: usize) -> &'static str {
-    unsafe {
-        BOOT_DEVICES.get(index)
-            .and_then(|opt| opt.as_ref())
-            .map(|d| d.name)
-            .unwrap_or("Unknown Device")
-    }
+    // Use a thread-local or safe accessor instead of direct static mutation
+    // For now, use safe access pattern
+    let devices = unsafe { &BOOT_DEVICES };
+    devices.get(index)
+        .and_then(|opt| opt.as_ref())
+        .map(|d| d.name)
+        .unwrap_or("Unknown Device")
 }
