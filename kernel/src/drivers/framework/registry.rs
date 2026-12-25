@@ -428,14 +428,23 @@ pub fn error_of(key: DeviceKey) -> Option<DriverError> {
 /// Devices in Removed or Failed state are still iterated.
 ///
 /// Extension point (Phase C) for task list enumeration and device status UI.
-#[allow(dead_code)]
+///
+/// Device identities are snapshotted under the registry lock and the lock is
+/// released before `f` runs. `REGISTRY` is a non-reentrant spin lock, so a
+/// callback that calls back into the registry (for example `state_of`) would
+/// otherwise deadlock; this honours the module contract that callbacks run
+/// without the lock held. The snapshot means devices registered *during* the
+/// iteration are not visited by this pass.
 pub fn for_each_device<F>(mut f: F)
 where
     F: FnMut(&Device),
 {
-    let registry = REGISTRY.lock();
-    for entry in &registry.devices {
-        f(&entry.device);
+    let snapshot: Vec<Device> = {
+        let registry = REGISTRY.lock();
+        registry.devices.iter().map(|entry| entry.device).collect()
+    };
+    for device in &snapshot {
+        f(device);
     }
 }
 
