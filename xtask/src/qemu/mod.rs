@@ -71,6 +71,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "SLEEP_PATH_OK",
     "RESTART_PATH_OK",
     "DRIVER_SUSPEND_RESUME_OK",
+    "BOOT_MENU_OK",
     "AHCI_OK",
     "NVME_OK",
     "FRAMEBUFFER_OK",

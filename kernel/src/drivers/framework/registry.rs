@@ -424,3 +424,15 @@ pub fn error_of(key: DeviceKey) -> Option<DriverError> {
         .and_then(|entry| entry.error)
 }
 
+/// Iterate over all discovered devices, calling `f` for each.
+/// Devices in Removed or Failed state are still iterated.
+pub fn for_each_device<F>(mut f: F)
+where
+    F: FnMut(&Device),
+{
+    let registry = REGISTRY.lock();
+    for entry in &registry.devices {
+        f(&entry.device);
+    }
+}
+

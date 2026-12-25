@@ -3,7 +3,7 @@
   "instructions": [
     ".agents/rules/*.md"
   ],
-  "skills": [
-    ".agents/skills"
+  "plugins": [
+    "superpowers@git+https://github.com/obra/superpowers.git"
   ]
 }

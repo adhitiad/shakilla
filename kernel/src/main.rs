@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod arch;
 mod bench;
+mod bootmenu;
 mod build_info;
 mod console;
 mod drivers;
@@ -140,6 +141,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     } else {
         kprintln!("DRIVER_SUSPEND_RESUME_SKIP no-started-devices");
     }
+
+    // Initialize boot menu for device selection (TASK-51)
+    // Shows menu when multiple storage devices are present.
+    bootmenu::bootmenu_init();
 
     // Phase C baselines run before SMP start so the numbers are single-CPU and
     // deterministic; context-switch/syscall latency waits for TASK-17's timer.

@@ -146,12 +146,7 @@ impl Process {
     /// True when every thread has exited (the process is a zombie until its
     /// last handle and wait reference drops).
     pub fn has_exited(&self) -> bool {
-        !self.state.threads.is_empty()
-            && self
-                .state
-                .threads
-                .iter()
-                .all(|t| t.state == ThreadState::Exited)
+        self.state.threads.iter().all(|t| t.state == ThreadState::Exited)
     }
 }
 
