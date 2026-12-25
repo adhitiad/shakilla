@@ -177,13 +177,12 @@ fn decode_key(byte: u8) -> Option<Key> {
 /// Key enum for menu navigation
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Key {
-    Up,
-    Down,
     Enter,
     Number(usize),
 }
 
 /// Get device name at index
+#[allow(static_mut_refs)] // Single-threaded boot context, safe to access static
 fn get_device_name(index: usize) -> &'static str {
     unsafe {
         BOOT_DEVICES.get(index)
