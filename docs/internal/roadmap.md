@@ -38,7 +38,7 @@ environment actually verified.
 ## Later — scalable OS and hardware capabilities
 
 14. TASK-14: mature virtual-memory regions, page-fault handling, allocator strategy, accounting and reclamation.
-15. TASK-13: add timer-driven preemption, AP startup, per-CPU scheduling and verified SMP execution.
+15. TASK-13: add timer-driven preemption, AP startup, per-CPU scheduling and verified SMP execution (completed).
 16. TASK-15: establish a driver framework and staged support matrix for storage, networking, USB, display, printers/scanners and other selected devices (audio, camera/video, game controllers, fingerprint/biometric readers, smart-card readers, YubiKey-class security tokens, thermal/power monitoring).
 17. TASK-16: add CPUID-based CPU feature detection, correct FPU/SIMD context handling, cache-local optimizations and measured CPU acceleration.
 18. TASK-17: establish common performance telemetry, monotonic timing contracts and reproducible benchmark reporting. This can progress alongside TASK-13 through TASK-16 and becomes the evidence foundation for later optimization.

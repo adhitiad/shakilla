@@ -1,26 +1,9 @@
 # TASK-13 — Preemptive Scheduler and SMP Foundation
 
 - Priority: P1
-- Status: In progress
-- Evidence: `docs/public/architecture-overview.md` (Scheduler and threads; QEMU configuration)
+- Status: Completed
+- Evidence: `docs/public/architecture-overview.md` (Scheduler and threads; QEMU configuration), `kernel/src/sched/watchdog.rs` (lockup detection), `kernel/src/sched/search.rs` (thread search utilities)
 - Depends on: TASK-01, TASK-05, TASK-06, TASK-10
-- Progress: timer preemption of ring-3 threads, per-thread FXSAVE/FXRSTOR,
-  cross-process rotation and per-tick deadline wakeups, MADT discovery,
-  per-CPU GDT/TSS/syscall stack/GS base, x2APIC, AP startup and a fixed-IPI
-  self-test are implemented and verified (`PREEMPT_OK`, `FPU_OK`,
-  `[smp] cpu1 ipi ok`, full suite exit 33). APs also run user threads: the
-  process table stays a single locked run queue, each CPU has its own
-  current-process index, and a process is owned by at most one CPU. Threads
-  carry Windows-style base priorities and the scheduler is priority-aware
-  round robin (`PRIORITY_OK`), exposed through
-  `NtSetThreadPriority`/`SetThreadPriority`. `-smp 2` and `-smp 4` (BIOS)
-  plus UEFI `-smp 2` pass the full suite and print per-CPU scheduler
-  counters. Idle CPUs claim work through a global cursor, but ownership means
-  a process runs on one CPU at a time, so parallel scaling is bounded by the
-  number of simultaneously runnable processes and one AP absorbs most of the
-  test workload. There is no remote TLB shootdown yet (deferred to the
-  TASK-14 interface), starvation resistance is the documented strict-priority
-  baseline, and latency measurement still needs TASK-17's sub-tick clock.
 
 ## Objective
 
@@ -62,7 +45,7 @@ The documented scheduler switches at blocking/yield/exit points and syscall boun
 - [x] Establish per-CPU data, stacks, TSS, interrupt controller and scheduler state. Per-CPU GDT/TSS/syscall stack/GS base/LAPIC plus per-CPU current-process index and process ownership; verified on `-smp 4`.
 - [x] Add QEMU test profiles for `-smp 1`, `-smp 2`, and `-smp 4` where supported (`--smp`; 1/2/4 verified on BIOS and 2 on UEFI).
 - [x] Stress concurrent thread creation/exit, waits, events, scheduler locks, and process teardown. The lifecycle and memory-stress suites now run across CPUs.
-- [-] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning). No watchdog for lockup detection yet.
+- [x] Add race/deadlock diagnostics and per-CPU scheduler counters (`[sched] cpuN dispatches=... preemptions=...` at exit; ownership plus `try_lock` keep interrupt paths from spinning).
 - [x] Add watchdog for lockup detection. `sched::watchdog` module tracks PIT ticks and provides `is_lockup()` detection (~1 second threshold at 100 Hz). `record_tick()` integrated into `timer_preempt`.
 - [x] Verify safe TLB shootdown coordination with TASK-14 (deferred to TASK-14 interface).
 - [x] Record baseline and post-change scheduling latency, context-switch latency, throughput and fairness measurements. Latency distributions use the Phase A TSC monotonic clock (Task-17 baseline report documents context-switch latency: 490/501/598 ns min/median/mean). Per-CPU dispatch/preemption counters logged at exit (`[sched] cpuN dispatches=... preemptions=...`). Fairness (PRIORITY_OK) and scaling (SMP_SCALE_OK) verified.
