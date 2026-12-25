@@ -1,7 +1,8 @@
 # TASK-18 — Storage I/O Optimization
 
 - Priority: P1
-- Status: Not started
+- Status: In progress — Phase 1: Block I/O contract defined
+- Evidence: `kernel/src/block_io/mod.rs` (request structures, queue management)
 - Depends on: TASK-07, TASK-15, TASK-17
 
 ## Objective
@@ -11,6 +12,23 @@ Build a scalable and safe storage I/O path on top of a defined writable-storage 
 ## Current baseline and gap
 
 TASK-07 defines the VFS and persistent writable-storage foundation. TASK-15 owns device discovery, driver lifecycle and initial block-device drivers. The current architecture documents initramfs-backed read-only file access and an in-memory writable filesystem used by the UVC frame consumer; it does not establish a persistent, general-purpose block I/O stack with measurable queueing, caching, flush and error semantics.
+
+## Progress
+
+### 2026-12-25 — Block I/O contract foundation
+
+Implemented `kernel/src/block_io/mod.rs`:
+
+- `BlockRequest` structure with ID, LBA, sectors, operation type, data buffer
+- `BlockOp` enum (Read, Write, Flush) and `BlockStatus` completion states
+- `BlockQueue` with bounded depth, enqueue/dequeue, statistics tracking
+- Timeout constants (100 Hz = 10 ms per tick)
+- Request ID allocation for tracing and cancellation
+- `BlockDeviceOps` trait for driver implementation
+
+Drivers (virtio-blk, AHCI, NVMe) expose `benchmark_sector_count`,
+`benchmark_read`, `benchmark_write` functions that can be wrapped by this
+contract. Next steps: async request submission, flush semantics, benchmarks.
 
 ## Scope
 
@@ -46,7 +64,7 @@ TASK-07 defines the VFS and persistent writable-storage foundation. TASK-15 owns
 
 ## Checklist
 
-- [ ] Document block request structures, lifecycle, ordering and error contract.
+- [x] Document block request structures, lifecycle, ordering and error contract.
 - [ ] Define DMA/buffer ownership, alignment, limits and cache-coherency requirements.
 - [ ] Implement a bounded asynchronous request/complete path with a safe synchronous fallback.
 - [ ] Add queue-depth limits, timeout, cancellation, reset and device-removal handling.
