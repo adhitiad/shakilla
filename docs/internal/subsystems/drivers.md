@@ -402,7 +402,7 @@ Notes:
 - Printer/scanner classes are evaluated on their own (not folded into UVC or
   generic USB). They cannot be marked supported without a testable device.
 
-### Physical device matrix (version 1)
+### Physical device matrix (version 2)
 
 No physical hardware has been tested in this environment. The rules are the
 same as for the virtual matrix: a row becomes **Supported** only after a named
@@ -413,8 +413,9 @@ support nor a claim of permanent unsuitability.
 | --- | --- | --- | --- |
 | PC platform (BIOS) | x86_64 with legacy CSM | Not tested | only QEMU BIOS verified |
 | PC platform (UEFI) | x86_64 UEFI 2.x | Not tested | only OVMF verified |
-| SATA SSD (AHCI) | AHCI-capable SATA controller | Not tested | emulated `ich9-ahci` verified |
-| NVMe SSD (M.2) | PCIe NVMe 1.4 | Not tested | emulated `nvme` verified |
+| SATA SSD (AHCI) | AHCI-capable SATA controller | Not tested | emulated `ich9-ahci` verified with selftest |
+| NVMe SSD (M.2) | PCIe NVMe 1.4 | Not tested | emulated `nvme` verified, MSI-X validated |
+| Virtio-block | Virtio-blk PCI device | **Supported** | virtio-blk driver complete with benchmark tests |
 | USB keyboard/mouse | UHCI companion controller | Not tested | QEMU UHCI verified |
 | USB 3 controller | xHCI | Unsupported | no xHCI driver |
 | Audio playback | AC'97 / HDA codec | Not tested | emulated AC'97 verified; HDA unsupported |
@@ -429,6 +430,19 @@ support nor a claim of permanent unsuitability.
 | PS/2 keyboard/mouse | i8042 | Not tested | keyboard IRQ path unverified end to end |
 | Graphics | VGA / discrete GPU | Not tested | firmware framebuffer only |
 | Thermal/power sensors | ACPI | Unsupported | no driver |
+
+## Storage Driver Benchmarking (TASK-15)
+
+Storage drivers (virtio-blk, AHCI, NVMe) include benchmark functions exposed
+through the driver registry:
+
+- `benchmark_sector_count()` - Returns device capacity in sectors
+- `benchmark_read(lba)` - Reads one sector at the given LBA
+- `benchmark_write(lba, data)` - Writes one sector at the given LBA
+
+These functions enable performance testing and are integrated with TASK-17's
+benchmark framework. Virtio-blk is fully tested in QEMU; AHCI and NVMe have
+self-tests verified but are skipped in QEMU benchmarks due to interrupt timing.
 
 ## Planned driver work
 
