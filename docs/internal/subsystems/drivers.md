@@ -371,7 +371,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | Virtio net | `1AF4:1000`, QEMU `virtio-net-pci` | PCI | `virtio-net` | legacy I/O transport, single TX/RX queue, polled completion, socket API (TCP/UDP create/bind) | modern virtio 1.x, multiqueue, MSI-X, interrupt completion, real packet I/O, physical NIC | `VIRTIO_NET_OK` (driver binds); `NETWORK_TEST_OK` (socket API self-test) | Tested-QEMU |
 | NVMe | QEMU `nvme`, PCI class 01/08/02 | PCI | `nvme` | admin + one I/O queue pair, Identify Namespace, 512-byte LBA read/write | MSI-X, multiple queues, namespace management, non-512 LBA formats, hotplug | `NVME_OK` (write/read-back of the last block) | Tested-QEMU |
 | AHCI/SATA | QEMU `ich9-ahci`, PCI class 01/06/01 | PCI | `ahci` | one ATA port, IDENTIFY, LBA48 DMA read/write, 64-bit DMA when CAP.S64A, legacy INTx interrupt-driven | MSI (QEMU AHCI cannot signal it), NCQ, hotplug, port multipliers, MSI-X, multi-port | `AHCI_OK` (write/read-back of the last sector) | Tested-QEMU |
-| xHCI | PCI class 0C/03/30 | PCI | — | — | — | none | Planned |
+| xHCI | QEMU `qemu-xhci`, PCI class 0C/03/30 | PCI | `xhci` | Controller bring-up, command/event rings, device slots, Address Device, EP0 control transfers, USB device enumeration (`0x80\|slot` logical addresses) | Interrupt/bulk/isochronous endpoint rings, SuperSpeed devices, hotplug removal | `XHCI_OK` (enumerates QEMU `usb-kbd` into slot 1); lifecycle Started | Tested-QEMU |
 | Display/GPU | firmware linear framebuffer (VBE/GOP window) | platform | `boot-framebuffer` | geometry validation, Rgb/Bgr/Gray, bounds-checked drawing, readback self-test | mode setting, double buffering, GPU acceleration | `FRAMEBUFFER_OK 1280x720` | Tested-QEMU |
 | QEMU VGA adapter | `1234:1111` | PCI | — | firmware owns the mode; pixels reachable through the boot framebuffer | PCI-level mode setting | none | Registered |
 | virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
@@ -417,7 +417,7 @@ support nor a claim of permanent unsuitability.
 | NVMe SSD (M.2) | PCIe NVMe 1.4 | Not tested | emulated `nvme` verified, MSI-X validated |
 | Virtio-block | Virtio-blk PCI device | **Supported** | virtio-blk driver complete with benchmark tests |
 | USB keyboard/mouse | UHCI companion controller | Not tested | QEMU UHCI verified |
-| USB 3 controller | xHCI | Unsupported | no xHCI driver |
+| USB 3 controller | xHCI | Not tested | emulated `qemu-xhci` verified (EP0 control transfers + device enumeration, `XHCI_OK`); physical hardware not tested; interrupt/bulk/iso endpoint rings not implemented |
 | Audio playback | AC'97 / HDA codec | Not tested | emulated AC'97 verified; HDA unsupported |
 | Audio capture | microphone via codec | Unsupported | no capture path |
 | UVC camera | USB video class | Not tested | synthetic pipeline only |
@@ -451,7 +451,8 @@ self-tests verified but are skipped in QEMU benchmarks due to interrupt timing.
 - Verify PS/2 keyboard IRQ delivery end-to-end (monitor `sendkey` vs
   `-serial`/`-monitor` configuration, possible keycode mapping issue).
 - virtio-blk/net, NVMe and AHCI drivers on top of the framework; then the
-  graphics, xHCI, audio and peripheral milestones listed in TASK-15.
+  graphics, xHCI endpoint rings (interrupt/bulk/isochronous beyond the landed
+  EP0/enumeration path), audio and peripheral milestones listed in TASK-15.
 - Evaluate the DSDT `\_Sx_` packages to enumerate S1/S3/S4/S5 and complete the
   sleep path (suspend/resume hooks exist; entry/wake is not implemented).
 

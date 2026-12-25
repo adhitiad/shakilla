@@ -168,13 +168,20 @@ pub(crate) fn parse_configuration_descriptor(
                     b_interface_class, b_interface_sub_class, b_interface_protocol
                 );
 
-                // Create HID device entry with interrupt IN polling.
-                let interrupt_index = uhci_interrupt_init(
-                    device_address,
-                    0x81, // Interrupt IN endpoint address (standard for HID)
-                    8,    // Max packet size (standard for low/full-speed HID)
-                    10,   // Poll interval (10 ms)
-                ).ok();
+                // Create HID device entry with interrupt IN polling. xHCI
+                // devices are not on the UHCI periodic schedule; their
+                // interrupt endpoints need an xHCI endpoint ring (a later
+                // milestone), so no UHCI interrupt transfer is created here.
+                let interrupt_index = if crate::usb::xhci::is_xhci_address(device_address) {
+                    None
+                } else {
+                    uhci_interrupt_init(
+                        device_address,
+                        0x81, // Interrupt IN endpoint address (standard for HID)
+                        8,    // Max packet size (standard for low/full-speed HID)
+                        10,   // Poll interval (10 ms)
+                    ).ok()
+                };
 
                 let hid_device = HidDevice {
                     port,

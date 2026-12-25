@@ -118,6 +118,11 @@ pub fn usb_enumerate_devices() {
         }
     }
 
+    // xHCI (USB 3.x) root hub ports are enumerated after the UHCI ports so
+    // UHCI keeps the low USB address space (1..=N) and xHCI devices use the
+    // 0x80|slot logical addresses.
+    crate::usb::xhci::xhci_enumerate_ports();
+
     crate::kprintln!(
         "[USB] Enumeration complete: {} device(s) found.",
         unsafe { USB_DEVICE_COUNT }
@@ -125,6 +130,29 @@ pub fn usb_enumerate_devices() {
     if unsafe { USB_DEVICE_COUNT } > 0 {
         crate::kprintln!("USB_ENUMERATION_OK");
     }
+}
+
+/// Register a fully enumerated device in the global table.
+///
+/// Shared by the UHCI and xHCI enumeration paths; `address` is the logical
+/// USB address (UHCI: 1..=N, xHCI: 0x80|slot).
+pub(crate) fn usb_register_device(port: u8, address: u8, descriptor: DeviceDescriptor) {
+    let device = UsbDevice {
+        port,
+        address,
+        low_speed: false,
+        descriptor: Some(descriptor),
+    };
+    unsafe {
+        for i in 0..USB_DEVICES.len() {
+            if USB_DEVICES[i].is_none() {
+                USB_DEVICES[i] = Some(device);
+                USB_DEVICE_COUNT += 1;
+                return;
+            }
+        }
+    }
+    crate::kprintln!("[USB] No free device slot for address {}", address);
 }
 
 /// Enumerate a single USB device on the given port.
@@ -318,8 +346,9 @@ fn enumerate_device(port: u8) {
 
 /// Perform a USB control transfer on the control endpoint of `device_address`.
 ///
-/// Implements the full UHCI QTD/QH transaction chain: SETUP -> DATA -> STATUS.
-/// Blocks until all transactions complete or an error occurs.
+/// Routes by the logical address: `0x80|slot` addresses go to the xHCI EP0
+/// ring, everything else to the UHCI QTD/QH chain (SETUP -> DATA -> STATUS).
+/// Blocks until the transfer completes or an error occurs.
 pub(crate) fn usb_control_transfer(
     device_address: u8,
     bm_request_type: u8,
@@ -328,6 +357,21 @@ pub(crate) fn usb_control_transfer(
     w_index: u16,
     data: &mut [u8],
 ) -> Result<(), &'static str> {
+    if crate::usb::xhci::is_xhci_address(device_address) {
+        let slot = crate::usb::xhci::xhci_slot_from_address(device_address);
+        return match crate::usb::xhci::xhci_controller() {
+            Some(ctrl) => crate::usb::xhci::xhci_control_transfer(
+                ctrl,
+                slot,
+                bm_request_type,
+                b_request,
+                w_value,
+                w_index,
+                data,
+            ),
+            None => Err("no xHCI controller"),
+        };
+    }
     uhci_control_transfer(device_address, bm_request_type, b_request, w_value, w_index, data)
 }
 

@@ -258,6 +258,8 @@ PY
          -chardev {stdin_chardev} \\\n\
          -device piix3-usb-uhci,id=uhci \\\n\
          -device usb-kbd,bus=uhci.0 \\\n\
+         -device qemu-xhci,id=xhci \\\n\
+         -device usb-kbd,bus=xhci.0 \\\n\
          {usb_host} \\\n\
          -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \\\n\
          -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\

@@ -332,8 +332,49 @@ test` on BIOS and UEFI (exit 33, `AHCI_OK`, `NVME_OK`, `MSI_OK`).
 - Multiple table entries remain unimplemented: no device in the test set can
   trigger a second entry.
 
+### 2026-12-25 — xHCI (USB 3.x) controller driver
+
+- `usb/xhci/` replaces the draft `usb/xhci.rs` with a real xHCI 1.0 driver,
+  split by responsibility: `regs.rs` (register offsets, bit fields, MMIO
+  access), `ring.rs` (TRB layout, the command/EP0 TRB rings with Link-TRB
+  cycle tracking, and the event ring), `slot.rs` (slot/EP0 context layout,
+  root hub port reset, Enable Slot and Address Device commands), `control.rs`
+  (EP0 SETUP/DATA/STATUS control transfers) and `enumerate.rs` (port
+  enumeration and the markers).
+- Bring-up: PCI discovery (class 0C/03/30, BAR0 MMIO), capability parsing
+  (CAPLENGTH, DBOFF, RTSOFF, HCSPARAMS1), host controller reset, command ring
+  (CRCR), event ring (ERST/ERSTSZ/ERDP), DCBAAP + per-slot output contexts,
+  then Run/Stop. Completions are polled from the event ring; no interrupt
+  handler is installed, matching the rest of the boot-time USB path.
+- Enumeration per connected port: port reset, Enable Slot, Address Device with
+  BSR (device stays at USB address 0), the 8-byte descriptor read to learn
+  bMaxPacketSize0, Address Device without BSR (the controller assigns USB
+  address = slot id), full device/configuration descriptors and
+  SET_CONFIGURATION over EP0. xHCI devices use the logical USB address
+  `0x80 | slot`, so they never collide with the UHCI address space (1..=N);
+  `usb_control_transfer` routes by that bit and HID parsing skips UHCI
+  interrupt scheduling for xHCI addresses.
+- QEMU devices: `qemu-xhci,id=xhci` plus `usb-kbd,bus=xhci.0` on both the
+  native and WSL runner paths. Marker `XHCI_OK` when at least one device
+  enumerates, failure marker `XHCI_FAIL` when a connected port fails bring-up.
+- Scope limit: EP0 control transfers only. Interrupt/bulk/isochronous endpoint
+  rings are not implemented, so an xHCI HID keyboard is enumerated and
+  configured but its interrupt endpoint is not yet polled; SuperSpeed devices
+  are not exercised (QEMU's `usb-kbd` is full/high speed).
+- Found while verifying boot: `registry::for_each_device` held the non-reentrant
+  `REGISTRY` spin lock across its callback, and the boot menu callback calls
+  `state_of` (which re-locks), deadlocking every boot at `bootmenu_init`. It now
+  snapshots device identities under the lock and calls back without it, per the
+  registry's documented "callbacks run without the lock" contract.
+
+Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
+warnings, 0 errors), `cargo run -p xtask -- lint` (230 files OK), and
+`cargo run -p xtask -- test` (QEMU exit 33, all markers including `XHCI_OK`,
+`USB_ENUMERATION_OK`, `DRIVER_MODEL_OK` and `USER_EXIT_OK`).
+
 Still open for this task: virtio-net packet I/O test (driver binds, no
-end-to-end packet exchange verified), xHCI, a virtual/physical GPU driver on
+end-to-end packet exchange verified), xHCI interrupt/bulk/iso endpoint rings
+and SuperSpeed devices, a virtual/physical GPU driver on
 top of the display contract, printers/scanners as separate USB device
 classes, security tokens/biometrics, boot-device menu in the bootloader
 (blocked), S1-S4 sleep entry and wake (blocked), per-vector MSI-X masking

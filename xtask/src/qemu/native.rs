@@ -60,6 +60,10 @@ pub(crate) fn run_native_capture(
         .args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .args(["-device", "piix3-usb-uhci,id=uhci"])
         .args(["-device", "usb-kbd,bus=uhci.0"])
+        // xHCI (USB 3.x) controller with a keyboard on its first port so the
+        // xHCI driver has a real device to enumerate (XHCI_OK marker).
+        .args(["-device", "qemu-xhci,id=xhci"])
+        .args(["-device", "usb-kbd,bus=xhci.0"])
         // COM2 test-input chardev, identical to the WSL path (see stdin.rs).
         .args(["-chardev", &stdin::chardev_arg(stdin::stdin_port())])
         .args(["-serial", &format!("file:{}", log_path.display())])
