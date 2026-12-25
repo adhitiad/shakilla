@@ -426,6 +426,9 @@ pub fn error_of(key: DeviceKey) -> Option<DriverError> {
 
 /// Iterate over all discovered devices, calling `f` for each.
 /// Devices in Removed or Failed state are still iterated.
+///
+/// Extension point (Phase C) for task list enumeration and device status UI.
+#[allow(dead_code)]
 pub fn for_each_device<F>(mut f: F)
 where
     F: FnMut(&Device),
