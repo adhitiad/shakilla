@@ -66,6 +66,15 @@ syscall_stub!(NtSetValueKey, shakilla_abi::SSN_NT_SET_VALUE_KEY);
 syscall_stub!(NtQueryValueKey, shakilla_abi::SSN_NT_QUERY_VALUE_KEY);
 syscall_stub!(NtSetThreadPriority, shakilla_abi::SSN_NT_SET_THREAD_PRIORITY);
 
+// Socket API syscall stubs (Phase 5 - Higher-layer socket integration)
+syscall_stub!(NtCreateSocket, shakilla_abi::SSN_NT_CREATE_SOCKET);
+syscall_stub!(NtBindSocket, shakilla_abi::SSN_NT_BIND_SOCKET);
+syscall_stub!(NtListenSocket, shakilla_abi::SSN_NT_LISTEN_SOCKET);
+syscall_stub!(NtConnectSocket, shakilla_abi::SSN_NT_CONNECT_SOCKET);
+syscall_stub!(NtSend, shakilla_abi::SSN_NT_SEND);
+syscall_stub!(NtReceive, shakilla_abi::SSN_NT_RECEIVE);
+syscall_stub!(NtCloseSocket, shakilla_abi::SSN_NT_CLOSE_SOCKET);
+
 /// `RtlExitUserProcess(ExitStatus)` -> terminates the current process.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn RtlExitUserProcess(exit_status: u32) -> ! {

@@ -1,11 +1,14 @@
 LIBRARY kernel32.dll
 EXPORTS
+bind
 CloseHandle
+connect
 CreateEventA
 CreateEventW
 CreateFileA
 CreateThread
 CreateProcessA
+closesocket
 ExitProcess
 ExitThread
 GetCommandLineW
@@ -16,14 +19,18 @@ GetCurrentThreadId
 GetFileSizeEx
 GetLastError
 GetStdHandle
+listen
 QueryPerformanceCounter
 ReadFile
+recv
 ResetEvent
+send
 SetEvent
 ResumeThread
 SetLastError
 SetThreadPriority
 Sleep
+socket
 SwitchToThread
 TerminateProcess
 TlsAlloc

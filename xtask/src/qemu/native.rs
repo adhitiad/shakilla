@@ -143,6 +143,8 @@ pub(crate) fn run_native_capture(
         "-audiodev",
         &format!("wav,id=snd0,path={}", audio_path.display()),
     ]);
+    // virtio-net device for network driver binding and packet I/O tests.
+    cmd.args(["-device", "virtio-net-pci"]);
     // QEMU teaching device: the one emulated PCI function that signals MSI.
     cmd.args(["-device", "edu"]);
     cmd.args(&plan.extra_args);

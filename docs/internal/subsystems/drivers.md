@@ -209,7 +209,13 @@ virtio-blk on top of the framework:
   the last sector, reads it back, checks the range guard and prints
   `VIRTIO_BLK_OK`; a timeout resets and re-arms the device before returning.
 - Single instance, matched by PCI ID `1AF4:1001` (transitional virtio-blk).
-  Modern virtio 1.x transport, virtio-net and multiqueue are follow-ups.
+  Modern virtio 1.x transport and multiqueue are follow-ups.
+- Network driver (`net.rs`): matched by PCI ID `1AF4:1000` (transitional
+  virtio-net). Single TX/RX queue with polled completion. Send/recv path is
+  implemented. Kernel-level socket API self-test (`net::selftest()`) verifies
+  TCP/UDP socket creation and binding, printing `NETWORK_TEST_OK`. Physical
+  NIC validation and end-to-end packet exchange testing pending hardware
+  availability.
 
 ### AHCI (SATA)
 
@@ -362,7 +368,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | UHCI host controller | `8086:7020`, class 0C/03/00 | PCI | `uhci` | USB 1.1, HID boot keyboard, synthetic UVC pipeline | EHCI/xHCI/OHCI, mass storage, real UVC camera, hotplug removal | `USB_ENUMERATION_OK`; lifecycle Started | Legacy-owned |
 | ATA PIO disk | primary 0x1F0, IRQ14 | platform | `ata-pio` | LBA28 PIO sector read/write, FAT12/16 volume | AHCI/SATA, NVMe, DMA, hotplug | `FS_PERSIST_OK` with a disk image; Failed without one | Legacy-owned |
 | Virtio block | `1AF4:1001`, QEMU `virtio-blk-pci` | PCI | `virtio-blk` | legacy I/O transport, single queue, 512-byte sector read/write, bounds check | modern virtio 1.x, multiqueue, MSI-X, hotplug, interrupt completion | `VIRTIO_BLK_OK` (write/read-back of the last sector) | Tested-QEMU |
-| Virtio net | planned QEMU `virtio-net-pci` | PCI | — | — | — | none | Planned |
+| Virtio net | `1AF4:1000`, QEMU `virtio-net-pci` | PCI | `virtio-net` | legacy I/O transport, single TX/RX queue, polled completion, socket API (TCP/UDP create/bind) | modern virtio 1.x, multiqueue, MSI-X, interrupt completion, real packet I/O, physical NIC | `VIRTIO_NET_OK` (driver binds); `NETWORK_TEST_OK` (socket API self-test) | Tested-QEMU |
 | NVMe | QEMU `nvme`, PCI class 01/08/02 | PCI | `nvme` | admin + one I/O queue pair, Identify Namespace, 512-byte LBA read/write | MSI-X, multiple queues, namespace management, non-512 LBA formats, hotplug | `NVME_OK` (write/read-back of the last block) | Tested-QEMU |
 | AHCI/SATA | QEMU `ich9-ahci`, PCI class 01/06/01 | PCI | `ahci` | one ATA port, IDENTIFY, LBA48 DMA read/write, 64-bit DMA when CAP.S64A, legacy INTx interrupt-driven | MSI (QEMU AHCI cannot signal it), NCQ, hotplug, port multipliers, MSI-X, multi-port | `AHCI_OK` (write/read-back of the last sector) | Tested-QEMU |
 | xHCI | PCI class 0C/03/30 | PCI | — | — | — | none | Planned |
@@ -371,7 +377,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
 | Physical GPU | — | PCI | — | — | vendor drivers, acceleration | none | Unsupported |
 | Audio (AC'97) | `8086:2415`, PCI class 04/01/00 | PCI | `ac97` | codec reset/ready, unmute, 48 kHz 16-bit stereo PCM out via BDL, tone playback | capture, variable rates, HDA, multiple streams, IRQ completion | `AUDIO_OK codec=0x8384` | Tested-QEMU |
-| ACPI power | FADT PM1a/PM1b, DSDT `_Sx_` | platform | arch power | reset register, S5 via `_S5_`, sleep-state enumeration, suspend/resume hooks | S1-S4 entry (no wake/restore path), S4 hibernation | `[power]` S3/S4/S5 lines under BIOS and UEFI | Boot-log |
+| ACPI power | FADT PM1a/PM1b, DSDT `_Sx_` | platform | arch power | reset register, S5 via `_S5_`, sleep-state enumeration (S1-S5), suspend/resume hooks | S1-S4 entry (no wake/restore path), S4 hibernation | `POWER_DISCOVERY_OK`; `[power]` S3/S4/S5 lines under BIOS and UEFI | Tested-QEMU |
 | MSI-X | PCI capability 11 | PCI | `arch msi` + `nvme` | table entry programming, per-vector masking (verified), vector allocation, delivery, LAPIC EOI, interrupt-driven I/O completions | MSI (non-X), multiple table entries, interrupt-driven admin commands | `NVME_OK` after delivered interrupts, an interrupt-driven read-back and a masked-entry check | Tested-QEMU |
 | MSI | PCI capability 05 | PCI | `arch msi` + `edu-msi` | message programming (32/64-bit), one vector, delivery, LAPIC EOI | real-hardware validation, multi-vector, per-vector masking | `MSI_OK` | Tested-QEMU |
 | QEMU edu | `1234:11e8` | PCI | `edu-msi` | MSI delivery test fixture | compute thread, DMA engine (unused by Shakilla) | `MSI_OK` | Tested-QEMU (fixture) |

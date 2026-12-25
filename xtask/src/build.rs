@@ -168,6 +168,30 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     run_command(&mut cmd, "gcc (sample child.exe)")?;
     let child_exe_data = std::fs::read(&child_exe)?;
 
+    // Build the network test sample.
+    let gcc = find_tool("gcc")?;
+    let network_source = root.join("userland").join("samples").join("network_test.c");
+    let network_exe = samples_dir.join("network_test.exe");
+    let mut cmd = Command::new(gcc);
+    cmd.args([
+        "-nostdlib",
+        "-nodefaultlibs",
+        "-fno-stack-protector",
+        "-fno-asynchronous-unwind-tables",
+        "-O2",
+        "-Wl,--subsystem,console",
+        "-Wl,--entry,entry",
+        "-Wl,--image-base,0x160000000",
+        "-Wl,--dynamicbase",
+        "-o",
+    ])
+    .arg(&network_exe)
+    .arg(&network_source)
+    .arg(format!("-L{}", samples_dir.display()))
+    .arg("-lkernel32");
+    run_command(&mut cmd, "gcc (sample network_test.exe)")?;
+    let network_exe_data = std::fs::read(&network_exe)?;
+
     // Build the TLS callback fixture (TASK-04 phase 3, closes K4): a
     // hand-built PE with a TLS directory that no toolchain in this repo can
     // emit. The generator self-validates the bytes with shakilla-pe.
@@ -175,11 +199,12 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     std::fs::write(samples_dir.join("tls_fixture.exe"), &tls_fixture)
         .context("failed to write the tls_fixture.exe inspection artifact")?;
 
-    let entries: [(&str, &[u8]); 6] = [
+    let entries: [(&str, &[u8]); 7] = [
         ("System32/ntdll.dll", &ntdll_data),
         ("System32/kernel32.dll", &kernel32_data),
         ("Apps/hello.exe", &exe_data),
         ("Apps/child.exe", &child_exe_data),
+        ("Apps/network_test.exe", &network_exe_data),
         (crate::tls_fixture::FIXTURE_PATH, &tls_fixture),
         ("Data/sample.txt", sample_text),
     ];

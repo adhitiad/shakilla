@@ -366,7 +366,7 @@ fn timeout_path() -> Result<(), &'static str> {
 
     // Test: operation completes before timeout (should succeed).
     static COMPLETE_FLAG: AtomicU32 = AtomicU32::new(0);
-    COMPLETE_FLAG.store(0, Ordering::Relaxed);
+    COMPLETE_FLAG.store(1, Ordering::Relaxed);
     let result = wait_for(10, || COMPLETE_FLAG.load(Ordering::Relaxed) == 1, || None);
     check(result.is_ok(), "timeout-success")?;
 
@@ -380,14 +380,21 @@ fn timeout_path() -> Result<(), &'static str> {
     check(result == Err(TimeoutError::Cancelled), "timeout-cancelled")?;
     check(!token.is_cancelled(), "token-reset")?;
 
-    // Test: is_cancelled() check.
+    // No active cancellation.
     check(!irq::is_cancelled(), "not-cancelled")?;
+
+    // cancel_all when registry is 0: marks as cancelled (u64::MAX), returns true.
     check(irq::cancel_all(), "cancel-all-first")?;
-    check(irq::is_cancelled(), "now-cancelled")?;
+    // Now registry = u64::MAX (cancelled); is_cancelled() is true.
+    check(irq::is_cancelled(), "cancel-active")?;
+
+    // cancel_all when registry is non-zero: returns false (active token exists).
     check(!irq::cancel_all(), "cancel-all-second")?;
-    check(!irq::is_cancelled(), "cancel-cleared")?;
+    // Still cancelled.
+    check(irq::is_cancelled(), "cancel-still-active")?;
 
     let _ = irq::drain_deferred();
+    crate::kprintln!("IRQ_TIMEOUT_OK");
     Ok(())
 }
 

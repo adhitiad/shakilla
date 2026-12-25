@@ -24,9 +24,11 @@ pub struct IpHeader {
 
 impl IpHeader {
     /// Minimum header length in bytes (without options).
+    #[allow(dead_code)]
     pub const MIN_HEADER_LEN: usize = 20;
 
     /// Create a new IPv4 header.
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self {
             version_ihl: 0x45, // IPv4, 5-word header
@@ -43,6 +45,7 @@ impl IpHeader {
     }
 
     /// Calculate IPv4 header checksum (RFC 791).
+    #[allow(dead_code)]
     pub fn checksum(&self) -> u16 {
         let bytes = unsafe {
             core::slice::from_raw_parts(
@@ -71,6 +74,7 @@ impl IpHeader {
     }
 
     /// Validate header checksum.
+    #[allow(dead_code)]
     pub fn validate_checksum(&self) -> bool {
         self.checksum() == 0
     }
@@ -84,18 +88,24 @@ impl Default for IpHeader {
 
 /// IP protocol numbers (assigned by IANA).
 pub mod protocol {
+    #[allow(dead_code)]
     pub const ICMP: u8 = 1;
+    #[allow(dead_code)]
     pub const TCP: u8 = 6;
+    #[allow(dead_code)]
     pub const UDP: u8 = 17;
 }
 
 /// Maximum transmission unit (standard Ethernet).
+#[allow(dead_code)]
 pub const MTU: usize = 1500;
 
 /// Local IP address.
+#[allow(dead_code)]
 pub static LOCAL_IP: spin::Mutex<[u8; 4]> = spin::Mutex::new([0u8; 4]);
 
 /// Set the local IP address.
+#[allow(dead_code)]
 pub fn set_local_ip(addr: [u8; 4]) {
     *LOCAL_IP.lock() = addr;
 }
@@ -107,6 +117,7 @@ pub fn init() {
 }
 
 /// Process incoming IP packet and return the header.
+#[allow(dead_code)]
 pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
     if packet.len() < IpHeader::MIN_HEADER_LEN {
         return Err(DriverError::Internal("ip-packet-too-short"));
@@ -134,6 +145,7 @@ pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
 
 /// Construct an IP packet with the given payload and protocol.
 /// Returns a Vec containing the full IP packet.
+#[allow(dead_code)]
 pub fn construct_packet(
     src_ip: [u8; 4],
     dst_ip: [u8; 4],

@@ -42,7 +42,7 @@ pub struct SchedulerStats {
 }
 
 impl SchedulerStats {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             dispatches: AtomicU64::new(0),
             preemptions: AtomicU64::new(0),

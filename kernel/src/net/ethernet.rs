@@ -8,14 +8,17 @@
 use crate::drivers::virtio::net::VirtioNetDriver;
 
 /// Local MAC address for outgoing packets.
+#[allow(dead_code)]
 pub static LOCAL_MAC: spin::Mutex<[u8; 6]> = spin::Mutex::new([0u8; 6]);
 
 /// Set the local MAC address for outgoing packets.
+#[allow(dead_code)]
 pub fn set_local_mac(mac: [u8; 6]) {
     *LOCAL_MAC.lock() = mac;
 }
 
 /// Get the local MAC address.
+#[allow(dead_code)]
 pub fn get_local_mac() -> [u8; 6] {
     *LOCAL_MAC.lock()
 }
@@ -27,6 +30,7 @@ pub fn init() {
 }
 
 /// Build and transmit an IP packet over Ethernet.
+#[allow(dead_code)]
 pub fn transmit_to_network(ip_data: &[u8]) -> Result<usize, &'static str> {
     let _ = LOCAL_MAC.lock(); // Ensure MAC is initialized
     let _ = [0u8; 6]; // placeholder dst_mac
@@ -36,6 +40,7 @@ pub fn transmit_to_network(ip_data: &[u8]) -> Result<usize, &'static str> {
 }
 
 /// Parse an incoming Ethernet frame and extract the IP payload.
+#[allow(dead_code)]
 pub fn extract_ip_from_frame(frame: &[u8]) -> Option<&[u8]> {
     if frame.len() < 14 {
         return None;

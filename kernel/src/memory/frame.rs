@@ -388,3 +388,37 @@ pub fn stats() -> FrameStats {
         contiguous_failures: bm.contiguous_failures,
     }
 }
+
+/// Zero all allocated frames to prevent data remanence on shutdown.
+///
+/// Walks the bitmap and writes zeros to every allocated (non-free) frame.
+/// On real hardware, this is followed by INVD to flush CPU caches.
+/// QEMU doesn't have physical caches, so the operation is safe there as well.
+pub fn clear_allocated_frames() {
+    let bm = BITMAP.lock();
+    for word_idx in 0..bm.scan_words {
+        let allocated_mask = bm.bits[word_idx];
+        if allocated_mask == 0 {
+            continue;
+        }
+        for bit_idx in 0..64 {
+            if (allocated_mask >> bit_idx) & 1 == 1 {
+                let frame_idx = word_idx * 64 + bit_idx;
+                let pa = frame_idx as u64 * PAGE_SIZE;
+                // SAFETY: Frame is allocated and mapped in the direct physical
+                // memory map; we zero it to prevent data remanence
+                unsafe {
+                    let va = phys_to_virt(pa) as *mut u8;
+                    core::ptr::write_bytes(va, 0, PAGE_SIZE as usize);
+                }
+            }
+        }
+    }
+    drop(bm);
+    
+    // SAFETY: Requires ring-0 privilege; caller has it.
+    // QEMU doesn't have physical caches, so INVD is a no-op there.
+    unsafe {
+        core::arch::asm!("invd", options(nostack));
+    }
+}

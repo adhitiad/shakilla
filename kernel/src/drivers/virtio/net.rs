@@ -45,12 +45,14 @@ pub static VIRTIO_NET_DRIVER: VirtioNetDriver = VirtioNetDriver;
 
 /// Global instance storage for the virtio-net driver.
 /// This is a singleton because virtio-net is typically a single device.
-pub static NET_INSTANCE: spin::Mutex<Option<VirtioNet>> = spin::Mutex::new(None);
+pub(crate) static NET_INSTANCE: spin::Mutex<Option<VirtioNet>> = spin::Mutex::new(None);
 
-struct VirtioNet {
+#[allow(dead_code)] // Scheduled for future network stack integration (Phase 5)
+pub(crate) struct VirtioNet {
     pci: VirtioPci,
     queue: VirtQueue,
     tx_buffer: DmaBuffer,
+    #[allow(dead_code)]
     rx_buffer: DmaBuffer,
 }
 
@@ -129,6 +131,7 @@ impl VirtioNet {
     }
 
     /// Receive a packet from the network.
+    #[allow(dead_code)] // Scheduled for future network stack integration (Phase 5)
     fn recv_packet(&mut self, out_buf: &mut [u8]) -> Result<usize, crate::drivers::framework::driver::DriverError> {
         // Try to receive a packet
         let spin_limit = 10_000_000;
@@ -257,6 +260,7 @@ impl VirtioNetDriver {
 impl VirtioNetDriver {
     /// Send a raw IP packet through the network.
     /// Called by the network stack to transmit data.
+    #[allow(dead_code)] // Scheduled for future network stack integration (Phase 5)
     pub fn send_ip_packet(data: &[u8]) -> Result<usize, &'static str> {
         let mut instance = NET_INSTANCE.lock();
         if let Some(ref mut net) = *instance {
@@ -268,6 +272,7 @@ impl VirtioNetDriver {
 
     /// Receive a raw IP packet from the network.
     /// Called by the network stack to get incoming data.
+    #[allow(dead_code)] // Scheduled for future network stack integration (Phase 5)
     pub fn recv_ip_packet(buf: &mut [u8]) -> Result<usize, &'static str> {
         let mut instance = NET_INSTANCE.lock();
         if let Some(ref mut net) = *instance {

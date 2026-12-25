@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 // TCP header structure (20 bytes minimum).
 #[repr(C,packed)]
+#[allow(dead_code)]
 pub struct TcpHeader {
     pub src_port: u16,
     pub dst_port: u16,
@@ -22,46 +23,63 @@ pub struct TcpHeader {
 }
 
 impl TcpHeader {
+    #[allow(dead_code)]
     pub const SIZE: usize = 20;
+    #[allow(dead_code)]
     pub const FLAG_CWR: u16 = 0x8000;
+    #[allow(dead_code)]
     pub const FLAG_ECE: u16 = 0x4000;
+    #[allow(dead_code)]
     pub const FLAG_URG: u16 = 0x2000;
+    #[allow(dead_code)]
     pub const FLAG_ACK: u16 = 0x1000;
+    #[allow(dead_code)]
     pub const FLAG_PSH: u16 = 0x0800;
+    #[allow(dead_code)]
     pub const FLAG_RST: u16 = 0x0400;
+    #[allow(dead_code)]
     pub const FLAG_SYN: u16 = 0x0200;
+    #[allow(dead_code)]
     pub const FLAG_FIN: u16 = 0x0100;
 
+    #[allow(dead_code)]
     pub fn data_offset(&self) -> u8 {
         ((self.data_offset_flags >> 12) & 0x0F) as u8
     }
 
+    #[allow(dead_code)]
     pub fn flags(&self) -> u16 {
         self.data_offset_flags & 0x00FF
     }
 
+    #[allow(dead_code)]
     pub fn is_syn(&self) -> bool {
         (self.flags() & Self::FLAG_SYN) != 0
     }
 
+    #[allow(dead_code)]
     pub fn is_ack(&self) -> bool {
         (self.flags() & Self::FLAG_ACK) != 0
     }
 
+    #[allow(dead_code)]
     pub fn is_fin(&self) -> bool {
         (self.flags() & Self::FLAG_FIN) != 0
     }
 
+    #[allow(dead_code)]
     pub fn is_rst(&self) -> bool {
         (self.flags() & Self::FLAG_RST) != 0
     }
 
+    #[allow(dead_code)]
     pub fn is_psh(&self) -> bool {
         (self.flags() & Self::FLAG_PSH) != 0
     }
 }
 
 /// TCP connection states (RFC 793).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TcpState {
     Closed,
@@ -77,7 +95,8 @@ pub enum TcpState {
 }
 
 /// TCP connection control block.
-#[derive(Clone, Copy)]
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TcpConnection {
     pub state: TcpState,
     pub src_port: u16,
@@ -93,6 +112,7 @@ pub struct TcpConnection {
 }
 
 impl TcpConnection {
+    #[allow(dead_code)]
     pub fn new_local(local_port: u16, remote_port: u16, iss: u32) -> Self {
         Self {
             state: TcpState::Established,
@@ -109,6 +129,7 @@ impl TcpConnection {
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_remote(local_port: u16, remote_port: u16, irs: u32, iss: u32) -> Self {
         Self {
             state: TcpState::SynReceived,
@@ -126,17 +147,20 @@ impl TcpConnection {
     }
 
     /// Calculate next sequence number.
+    #[allow(dead_code)]
     pub fn next_seq(&self, len: usize) -> u32 {
         self.seq_num.wrapping_add(len as u32)
     }
 
     /// Check if we can send data (window check).
+    #[allow(dead_code)]
     pub fn can_send(&self, len: usize) -> bool {
         let unacked = self.next_seq(len) as u32 - self.ack_num;
         (self.cwnd as u32 > unacked) && (self.window as u32 > unacked)
     }
 
     /// Slow start increases cwnd by 1 segment per ACK.
+    #[allow(dead_code)]
     pub fn ack_received(&mut self, seg_len: usize) {
         match self.state {
             TcpState::Established => {
@@ -158,6 +182,7 @@ impl TcpConnection {
     }
 
     /// Fast retransmit: 3 duplicate ACKs trigger retransmit.
+    #[allow(dead_code)]
     pub fn dup_ack_received(&mut self, seq: u32) -> bool {
         if seq == self.last_ack {
             self.dup_acks += 1;
@@ -175,6 +200,7 @@ impl TcpConnection {
     }
 
     /// Enter slow start after timeout or congestion.
+    #[allow(dead_code)]
     pub fn enter_slow_start(&mut self) {
         self.ssthresh = self.cwnd / 2;
         self.ssthresh = self.ssthresh.max(1);
@@ -184,6 +210,7 @@ impl TcpConnection {
     }
 
     /// Close connection gracefully.
+    #[allow(dead_code)]
     pub fn close(&mut self) {
         match self.state {
             TcpState::Established | TcpState::CloseWait => {
@@ -195,10 +222,12 @@ impl TcpConnection {
 }
 
 /// Connection tracking and lookup.
+#[allow(dead_code)]
 pub struct TcpConnectionTable {
     connections: [Option<TcpConnection>; 64],
 }
 
+#[allow(dead_code)]
 impl TcpConnectionTable {
     pub const fn new() -> Self {
         Self {
@@ -207,6 +236,7 @@ impl TcpConnectionTable {
     }
 
     /// Look up connection by port pair.
+    #[allow(dead_code)]
     pub fn lookup(&mut self, local_port: u16, remote_port: u16) -> Option<&mut TcpConnection> {
         for conn in self.connections.iter_mut() {
             if let Some(c) = conn {
@@ -219,6 +249,7 @@ impl TcpConnectionTable {
     }
 
     /// Create a new outgoing connection.
+    #[allow(dead_code)]
     pub fn connect(&mut self, local_port: u16, remote_port: u16, iss: u32) -> Option<&mut TcpConnection> {
         for conn in self.connections.iter_mut() {
             if conn.is_none() {
@@ -230,6 +261,7 @@ impl TcpConnectionTable {
     }
 
     /// Accept an incoming connection (SYN received).
+    #[allow(dead_code)]
     pub fn accept(&mut self, local_port: u16, remote_port: u16, irs: u32, iss: u32) -> Option<&mut TcpConnection> {
         for conn in self.connections.iter_mut() {
             if conn.is_none() {
@@ -241,6 +273,7 @@ impl TcpConnectionTable {
     }
 
     /// Remove a closed connection.
+    #[allow(dead_code)]
     pub fn close(&mut self, local_port: u16, remote_port: u16) {
         for conn in self.connections.iter_mut() {
             if let Some(c) = conn {
@@ -263,6 +296,7 @@ pub fn init() {
 }
 
 /// Process incoming TCP segment.
+#[allow(dead_code)]
 pub fn process_segment(
     header: &TcpHeader,
     payload: &[u8],
@@ -276,6 +310,7 @@ pub fn process_segment(
 }
 
 /// Create TCP SYN segment for outgoing connection.
+#[allow(dead_code)]
 pub fn make_syn(local_port: u16, remote_port: u16, iss: u32, window: u16) -> Vec<u8> {
     let mut seg = alloc::vec![0u8; TcpHeader::SIZE];
     let header = seg.as_mut_ptr() as *mut TcpHeader;
@@ -293,6 +328,7 @@ pub fn make_syn(local_port: u16, remote_port: u16, iss: u32, window: u16) -> Vec
 }
 
 /// Create TCP ACK segment.
+#[allow(dead_code)]
 pub fn make_ack(local_port: u16, remote_port: u16, seq: u32, ack: u32, window: u16) -> Vec<u8> {
     let mut seg = alloc::vec![0u8; TcpHeader::SIZE];
     let header = seg.as_mut_ptr() as *mut TcpHeader;

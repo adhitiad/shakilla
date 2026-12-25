@@ -5,13 +5,18 @@
 //!
 //! Maps IPv4 addresses to MAC addresses for local network communication.
 
+#[allow(dead_code)]
 const ARP_HW_ETHERNET: u16 = 1;
+#[allow(dead_code)]
 const ARP_PROTO_IPV4: u16 = 0x0800;
+#[allow(dead_code)]
 const ARP_OP_REQUEST: u16 = 1;
+#[allow(dead_code)]
 const ARP_OP_REPLY: u16 = 2;
 
 /// ARP packet structure (28 bytes).
 #[repr(C,packed)]
+#[allow(dead_code)]
 pub struct ArpPacket {
     pub hw_type: u16,      // Hardware type (Ethernet = 1)
     pub proto_type: u16,   // Protocol type (IPv4 = 0x0800)
@@ -25,8 +30,10 @@ pub struct ArpPacket {
 }
 
 impl ArpPacket {
+    #[allow(dead_code)]
     pub const SIZE: usize = 28;
 
+    #[allow(dead_code)]
     pub fn new_request() -> Self {
         Self {
             hw_type: u16::from_be(ARP_HW_ETHERNET),
@@ -41,6 +48,7 @@ impl ArpPacket {
         }
     }
 
+    #[allow(dead_code)]
     pub fn set_reply(&mut self, sender_mac: [u8; 6], sender_ip: [u8; 4], target_mac: [u8; 6]) {
         self.operation = u16::from_be(ARP_OP_REPLY);
         self.sender_mac = sender_mac;
@@ -52,12 +60,14 @@ impl ArpPacket {
 
 /// ARP cache entry.
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub struct ArpEntry {
     pub ip: [u8; 4],
     pub mac: [u8; 6],
     pub valid: bool,
 }
 
+#[allow(dead_code)]
 static ARP_CACHE: spin::Mutex<[Option<ArpEntry>; 128]> = spin::Mutex::new([None; 128]);
 
 /// Initialize ARP layer.
@@ -66,6 +76,7 @@ pub fn init() {
 }
 
 /// Look up MAC address for IP.
+#[allow(dead_code)]
 pub fn resolve(ip: [u8; 4]) -> Option<[u8; 6]> {
     let cache = ARP_CACHE.lock();
     for entry in cache.iter() {
@@ -79,16 +90,24 @@ pub fn resolve(ip: [u8; 4]) -> Option<[u8; 6]> {
 }
 
 /// Add/update ARP cache entry.
+#[allow(dead_code)]
 pub fn update(ip: [u8; 4], mac: [u8; 6]) {
     let mut cache = ARP_CACHE.lock();
     for entry in cache.iter_mut() {
-        if entry.is_none() || entry.unwrap().ip == ip {
+        if entry.is_none() {
             *entry = Some(ArpEntry {
                 ip,
                 mac,
                 valid: true,
             });
             return;
+        }
+        if let Some(e) = entry.as_mut() {
+            if e.ip == ip {
+                e.mac = mac;
+                e.valid = true;
+                return;
+            }
         }
     }
 }

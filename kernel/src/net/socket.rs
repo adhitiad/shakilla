@@ -41,9 +41,12 @@ static LAST_PORT: AtomicU32 = AtomicU32::new(49152); // Ephemeral port range sta
 
 /// Socket handle structure with networking state.
 pub struct Socket {
+    #[allow(dead_code)]
     pub family: u16,
     pub socktype: i32,
+    #[allow(dead_code)]
     pub protocol: i32,
+    #[allow(dead_code)]
     pub flags: u32,
     /// Local port assigned by bind()/connect()
     pub local_port: u16,

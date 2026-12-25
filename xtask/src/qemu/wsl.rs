@@ -261,6 +261,7 @@ PY
          {usb_host} \\\n\
          -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \\\n\
          -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\
+         -device virtio-net-pci \\\n\
          -device edu {extra} \\\n\
          </dev/null >/tmp/shakilla-qemu.err 2>&1 &\n\
          qemu_pid=$!\n\
@@ -388,7 +389,8 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
          {prepare}\
          exec {WSL_QEMU} -m 256M -smp {smp} -serial stdio \
          -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \
-         -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav {extra}\n\
+         -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\
+         -device virtio-net-pci {extra}\n\
          sleep 2\n\
          sync; sync\n\
          cp /tmp/shakilla-disk.img {} 2>/dev/null\n",

@@ -27,7 +27,7 @@ pub static BOOT_FRAMEBUFFER_DRIVER: BootFramebufferDriver = BootFramebufferDrive
 /// Adopted but not yet started; filled by [`provide`].
 static PENDING: Mutex<Option<BootFramebuffer>> = Mutex::new(None);
 /// Started display device.
-static ACTIVE: Mutex<Option<BootFramebuffer>> = Mutex::new(None);
+pub static ACTIVE: Mutex<Option<BootFramebuffer>> = Mutex::new(None);
 
 /// Adopt the bootloader framebuffer. Called from `kernel_main` before the
 /// driver framework binds devices.

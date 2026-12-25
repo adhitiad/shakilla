@@ -19,6 +19,7 @@ pub mod contract;
 
 use crate::drivers::framework::device::{Device, Resource};
 use crate::drivers::framework::registry;
+use contract::DisplayDevice;
 
 /// Adopt the framebuffer handed over by the bootloader.
 pub fn provide_boot_framebuffer(
@@ -36,4 +37,20 @@ pub fn register() {
         Device::platform("boot-framebuffer").with_resource(Resource::MappedMemory { addr, len }),
     );
     let _ = registry::register_driver(&bootfb::BOOT_FRAMEBUFFER_DRIVER);
+}
+
+/// Clear the framebuffer to prevent VRAM data remanence on shutdown.
+pub fn clear_framebuffer() {
+    use contract::Rgb;
+    if let Some(mut fb) = bootfb::ACTIVE.lock().take() {
+        if let Ok(mut surface) = fb.surface() {
+            let info = surface.info();
+            for y in 0..info.height {
+                for x in 0..info.width {
+                    let _ = surface.put_pixel(x, y, Rgb::BLACK);
+                }
+            }
+            fb.present().ok();
+        }
+    }
 }

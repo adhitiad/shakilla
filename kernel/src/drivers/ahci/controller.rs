@@ -216,7 +216,12 @@ impl AhciController {
             self.command_list.phys_addr(),
             self.fis.phys_addr(),
         )?;
-        self.identify()
+        // Retry identify once: after port start the device may need a moment
+        // before it accepts commands.
+        self.identify().or_else(|_| {
+            crate::arch::hlt();
+            self.identify()
+        })
     }
 
     /// Build slot 0 for one command and poll it to completion.

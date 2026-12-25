@@ -148,7 +148,7 @@ pub fn cpu_snapshot(cpu: usize) -> CpuSnapshot {
     let stats = if cpu < crate::arch::MAX_CPUS {
         crate::sched::stats(cpu)
     } else {
-        static ZERO: crate::sched::SchedulerStats = unsafe { core::mem::zeroed() };
+        static ZERO: crate::sched::SchedulerStats = crate::sched::SchedulerStats::new();
         &ZERO
     };
 

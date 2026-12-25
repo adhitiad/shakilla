@@ -1,0 +1,8 @@
+[package]
+name = "bootloader"
+version = "0.0.1-alpha"
+edition = "2021"
+license = "MIT"
+description = "Shakilla bootloader: BIOS and UEFI boot image generation"
+
+[dependencies]

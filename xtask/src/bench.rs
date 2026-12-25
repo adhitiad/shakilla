@@ -151,14 +151,14 @@ pub fn validate_benchmark_results(results: &HashMap<String, serde_json::Value>) 
             }
         }
 
-        // Validate p95 <= median <= p99
+        // Validate median <= p95 <= p99
         if let (Some(p95), Some(median), Some(p99)) = (
             obj.get("p95").and_then(|v| v.as_u64()),
             obj.get("median").and_then(|v| v.as_u64()),
             obj.get("p99").and_then(|v| v.as_u64()),
         ) {
-            if !(p95 <= median && median <= p99) {
-                bail!("Benchmark {} has invalid percentile order: p95({}) > median({}) > p99({})", name, p95, median, p99);
+            if !(median <= p95 && p95 <= p99) {
+                bail!("Benchmark {} has invalid percentile order: median({}) > p95({}) > p99({})", name, median, p95, p99);
             }
         }
     }

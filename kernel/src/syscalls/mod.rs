@@ -20,6 +20,7 @@ pub mod process;
 pub mod processes;
 pub mod registry;
 pub mod reap;
+pub mod socket;
 pub mod threads;
 pub mod tls;
 pub mod time;
@@ -369,6 +370,27 @@ pub fn dispatch(frame: &mut SyscallFrame) {
         SSN_NT_QUERY_VALUE_KEY => {
             let state = &mut processes[current_idx].state;
             registry::query_value_key(state, frame)
+        }
+        SSN_NT_CREATE_SOCKET => {
+            socket::create_socket(frame)
+        }
+        SSN_NT_BIND_SOCKET => {
+            socket::bind_socket(frame)
+        }
+        SSN_NT_LISTEN_SOCKET => {
+            socket::listen_socket(frame)
+        }
+        SSN_NT_CONNECT_SOCKET => {
+            socket::connect_socket(frame)
+        }
+        SSN_NT_SEND => {
+            socket::send(frame)
+        }
+        SSN_NT_RECEIVE => {
+            socket::receive(frame)
+        }
+        SSN_NT_CLOSE_SOCKET => {
+            socket::close_socket(frame)
         }
         unknown => {
             crate::kprintln!("[syscall] unimplemented SSN {:#x}", unknown);

@@ -93,6 +93,10 @@ dependencies = [
 
 [[package]]
 name = "bootloader"
+version = "0.0.1-alpha"
+
+[[package]]
+name = "bootloader"
 version = "0.11.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d861319d747a01da5d4d680500b7f808607f902a286b476bd51f991612e39d8e"
@@ -731,7 +735,7 @@ name = "xtask"
 version = "0.0.1-alpha"
 dependencies = [
  "anyhow",
- "bootloader",
+ "bootloader 0.11.17",
  "clap",
  "serde_json",
  "shakilla-pe",

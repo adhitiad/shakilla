@@ -75,6 +75,7 @@ pub fn init() {
 }
 
 /// UDP socket entry.
+#[allow(dead_code)] // Scheduled for future network stack integration (Phase 4-5)
 #[derive(Clone, Copy)]
 pub struct UdpSocket {
     pub local_port: u16,
@@ -82,9 +83,11 @@ pub struct UdpSocket {
     pub remote_addr: Option<[u8; 4]>,
 }
 
+#[allow(dead_code)] // Scheduled for future network stack integration (Phase 4-5)
 static UDP_SOCKET_TABLE: spin::Mutex<[Option<UdpSocket>; 256]> = spin::Mutex::new([const { None }; 256]);
 
 /// Bind socket to local port.
+#[allow(dead_code)] // Scheduled for future network stack integration (Phase 4-5)
 pub fn bind(port: u16) -> Result<usize, &'static str> {
     let mut table = UDP_SOCKET_TABLE.lock();
     for (i, entry) in table.iter_mut().enumerate() {
@@ -101,6 +104,7 @@ pub fn bind(port: u16) -> Result<usize, &'static str> {
 }
 
 /// Send UDP datagram through the network.
+#[allow(dead_code)] // Scheduled for future network stack integration (Phase 4-5)
 pub fn send(socket: usize, dst_port: u16, dst_ip: [u8; 4], data: &[u8]) -> Result<usize, &'static str> {
     let table = UDP_SOCKET_TABLE.lock();
     if let Some(s) = &table[socket] {

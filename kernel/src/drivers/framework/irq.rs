@@ -245,8 +245,12 @@ impl CancelToken {
     }
 
     /// Check if this token has been cancelled.
+    /// Returns true only when the cancel registry holds this token's id
+    /// (i.e. this token is the one that cancelled and the state has not been
+    /// cleared by `cancel_all`).
     pub fn is_cancelled(&self) -> bool {
-        *CANCEL_REGISTRY.lock() == 0 && *CANCEL_REGISTRY.lock() != self.id
+        let registry = CANCEL_REGISTRY.lock();
+        *registry != 0 && *registry == self.id
     }
 }
 

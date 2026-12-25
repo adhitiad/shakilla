@@ -51,6 +51,15 @@ pub const SSN_NT_QUERY_VALUE_KEY: u32 = 0x1C;
 // 0x1D stays reserved for the documented `NtSetInformationFile` contract.
 pub const SSN_NT_SET_THREAD_PRIORITY: u32 = 0x1E;
 
+/// Socket API syscall numbers (Phase 5 - Higher-layer socket integration)
+pub const SSN_NT_CREATE_SOCKET: u32 = 0x1F;
+pub const SSN_NT_BIND_SOCKET: u32 = 0x20;
+pub const SSN_NT_LISTEN_SOCKET: u32 = 0x21;
+pub const SSN_NT_CONNECT_SOCKET: u32 = 0x22;
+pub const SSN_NT_SEND: u32 = 0x23;
+pub const SSN_NT_RECEIVE: u32 = 0x24;
+pub const SSN_NT_CLOSE_SOCKET: u32 = 0x25;
+
 // ---------------------------------------------------------------------------
 // Process creation flags
 // ---------------------------------------------------------------------------

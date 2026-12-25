@@ -8,6 +8,7 @@
 
 pub mod events;
 pub mod files;
+pub mod sockets;
 pub mod threads;
 pub mod tls;
 

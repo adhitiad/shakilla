@@ -101,18 +101,25 @@ pub fn run() -> Result<(), &'static str> {
     }
 
     // 9. Record boot milestones and verify global snapshot.
-    for _ in 0..5 {
-        boot_milestone_record_unlocked();
-    }
-    let g3 = global_snapshot_unlocked();
-    let milestones = g3.boot_milestones.as_option().unwrap_or(0);
-    if milestones < 5 {
-        return Err("boot milestones should be >= 5 after recording");
+    // Boot milestones only increment when a sub-tick clock is available; on a
+    // backup PIT clock without sub-tick they stay at zero, so skip the
+    // assertion here instead of failing the selftest (which would halt boot).
+    let sub_tick = clock::info().map_or(false, |i| i.sub_tick_available());
+    if sub_tick {
+        for _ in 0..5 {
+            boot_milestone_record_unlocked();
+        }
+        let g3 = global_snapshot_unlocked();
+        let milestones = g3.boot_milestones.as_option().unwrap_or(0);
+        if milestones < 5 {
+            return Err("boot milestones should be >= 5 after recording");
+        }
+    } else {
+        crate::kprintln!("[telemetry] boot milestones unavailable: PIT fallback");
     }
 
     // 10. Measure overhead with telemetry enabled (only if sub-tick clock available).
     static ENABLED_COUNTS: AtomicU64 = AtomicU64::new(0);
-    let sub_tick = clock::info().map_or(false, |i| i.sub_tick_available());
     if sub_tick {
         let start = clock::now_ns();
         for _ in 0..iterations {

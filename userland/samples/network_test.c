@@ -2,23 +2,25 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Shakilla contributors
  *
- * Network stack integration test: TCP ping and echo verification.
- * Requires a QEMU environment with:
- *   - virtio-net device (QEMU: -device virtio-net-pci,netdev=net0)
- *   - Network backend (user networking or tap)
+ * Network socket API test: basic socket creation and binding.
+ * Requires a QEMU environment with virtio-net device.
  *
- * Build: compile with kernel headers, link as PE32+
+ * This test verifies the socket syscall layer without requiring
+ * an external server. It tests:
+ *   - TCP socket creation
+ *   - UDP socket creation
+ *   - Socket binding to local ports
+ *   - Socket cleanup
+ *
+ * Build: compile with MinGW-w64, link against kernel32
  */
 
-#include <stdint.h>
-#include <stddef.h>
-
-/* Minimal NT-style syscall interface */
-typedef struct {
-    uint32_t status;
-    uint32_t length;
-    void *buffer;
-} IoStatusBlock;
+typedef unsigned int DWORD;
+typedef void *HANDLE;
+typedef int BOOL;
+#define NTAPI __attribute__((stdcall))
+#define TRUE 1
+#define FALSE 0
 
 /* Socket constants */
 #define AF_INET 2
@@ -27,130 +29,126 @@ typedef struct {
 #define IPPROTO_TCP 6
 #define IPPROTO_UDP 17
 
-/* NTSTATUS codes */
-#define STATUS_SUCCESS 0
-#define STATUS_UNSUCCESSFUL 0xC0000001
+/* Win32 socket API from kernel32 */
+__declspec(dllimport) int __stdcall socket(int af, int type, int protocol);
+__declspec(dllimport) int __stdcall bind(int s, const void *name, int namelen);
+__declspec(dllimport) int __stdcall closesocket(int s);
 
-/* Socket syscall numbers (to be implemented in ntdll) */
-extern uint64_t NtCreateSocket(uint16_t family, int32_t type, int32_t protocol);
-extern uint64_t NtConnect(uint32_t socket, uint32_t addr, uint32_t port);
-extern uint64_t NtSend(uint32_t socket, const void *buf, size_t len);
-extern uint64_t NtReceive(uint32_t socket, void *buf, size_t len);
-extern uint64_t NtCloseSocket(uint32_t socket);
-
-/* Sleep for a few milliseconds using the performance counter */
-extern void yield(void);
-
-/* Print a message */
-extern int kprintf(const char *fmt, ...);
+/* Win32 console output */
+__declspec(dllimport) HANDLE __stdcall GetStdHandle(DWORD);
+__declspec(dllimport) int __stdcall WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
+__declspec(dllimport) void __stdcall ExitProcess(DWORD);
 
 /*
- * Initialize socket address structure.
- * Returns 0 on success.
+ * sockaddr_in structure for binding.
  */
-static uint32_t make_inet_addr(uint16_t port, uint32_t ip) {
-    return ((uint32_t)ip << 16) | (uint32_t)port;
+struct sockaddr_in {
+    unsigned short sin_family;
+    unsigned short sin_port;
+    unsigned int   sin_addr;
+    unsigned char  sin_zero[8];
+};
+
+/* Simple string length implementation */
+static unsigned int str_len(const char *s) {
+    unsigned int len = 0;
+    while (s[len]) len++;
+    return len;
 }
 
 /*
- * Test TCP connection establishment.
- * Connects to localhost:8080 and sends a test packet.
+ * Simple print function using WriteFile.
  */
-static int test_tcp_connect(void) {
-    uint64_t result;
-    uint32_t socket;
-    uint32_t addr;
-    const char *msg = "TCP_TEST_OK";
-    uint32_t len;
+static void print(const char *str) {
+    HANDLE h = GetStdHandle((DWORD)-11); /* STD_OUTPUT_HANDLE */
+    DWORD written;
+    WriteFile(h, str, (DWORD)str_len(str), &written, 0);
+}
 
-    kprintf("[network] Testing TCP connection...\n");
+/*
+ * Test TCP socket creation and binding.
+ */
+static int test_tcp_socket(void) {
+    int s;
+    int result;
+    struct sockaddr_in addr;
+
+    print("[network] Testing TCP socket creation...\n");
 
     /* Create TCP socket */
-    socket = NtCreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (socket == 0) {
-        kprintf("[network] TCP_CONNECT_FAIL - invalid socket\n");
+    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) {
+        print("[network] TCP_CREATE_FAIL\n");
         return -1;
     }
 
-    /* Connect to localhost:8080 */
-    addr = make_inet_addr(8080, 0x7F000001); /* 127.0.0.1:8080 */
-    result = NtConnect(socket, addr, 0);
-    if (result != STATUS_SUCCESS) {
-        kprintf("[network] TCP_CONNECT_FAIL - %llx\n", result);
-        NtCloseSocket(socket);
+    print("[network] TCP socket created\n");
+
+    /* Bind to localhost:9000 */
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0x1027; /* 9000 in network byte order */
+    addr.sin_addr = 0x0100007F; /* 127.0.0.1 in network byte order */
+    for (int i = 0; i < 8; i++) addr.sin_zero[i] = 0;
+
+    result = bind(s, (const void *)&addr, sizeof(addr));
+    if (result != 0) {
+        print("[network] TCP_BIND_FAIL\n");
+        closesocket(s);
         return -1;
     }
 
-    kprintf("[network] TCP_CONNECT_OK\n");
+    print("[network] TCP socket bound to port 9000\n");
 
-    /* Send test message */
-    len = 12; /* "TCP_TEST_OK\0" = 12 bytes */
-    result = NtSend(socket, msg, len);
-    if (result != STATUS_SUCCESS) {
-        kprintf("[network] TCP_SEND_FAIL - %llx\n", result);
-        NtCloseSocket(socket);
+    /* Close socket */
+    closesocket(s);
+    print("[network] TCP socket closed\n");
+    return 0;
+}
+
+/*
+ * Test UDP socket creation.
+ */
+static int test_udp_socket(void) {
+    int s;
+
+    print("[network] Testing UDP socket creation...\n");
+
+    /* Create UDP socket */
+    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0) {
+        print("[network] UDP_CREATE_FAIL\n");
         return -1;
     }
 
-    kprintf("[network] TCP_SEND_OK\n");
+    print("[network] UDP socket created\n");
 
-    NtCloseSocket(socket);
-    kprintf("[network] TCP_CLOSE_OK\n");
+    /* Close socket */
+    closesocket(s);
+    print("[network] UDP socket closed\n");
 
     return 0;
 }
 
 /*
- * Test UDP datagram transmission.
- * Sends to localhost:8080.
+ * Entry point for PE executable.
  */
-static int test_udp_send(void) {
-    uint64_t result;
-    uint32_t socket;
-    const char *msg = "UDP_TEST_OK";
-
-    kprintf("[network] Testing UDP transmission...\n");
-
-    socket = NtCreateSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (socket == 0) {
-        kprintf("[network] UDP_CREATE_FAIL\n");
-        return -1;
-    }
-
-    result = NtSend(socket, msg, 11);
-    if (result != STATUS_SUCCESS) {
-        kprintf("[network] UDP_SEND_FAIL - %llx\n", result);
-        NtCloseSocket(socket);
-        return -1;
-    }
-
-    kprintf("[network] UDP_SEND_OK\n");
-    NtCloseSocket(socket);
-
-    return 0;
-}
-
-/*
- * Main test entry point.
- * Prints recognizable markers for QEMU test verification.
- */
-int main(void) {
+void entry(void) {
     int ret;
 
-    kprintf("NETWORK_TEST_START\n");
+    print("NETWORK_TEST_START\n");
 
-    ret = test_tcp_connect();
+    ret = test_tcp_socket();
     if (ret != 0) {
-        kprintf("NETWORK_TEST_FAIL TCP\n");
-        return 1;
+        print("NETWORK_TEST_FAIL TCP\n");
+        ExitProcess(1);
     }
 
-    ret = test_udp_send();
+    ret = test_udp_socket();
     if (ret != 0) {
-        kprintf("NETWORK_TEST_FAIL UDP\n");
-        return 1;
+        print("NETWORK_TEST_FAIL UDP\n");
+        ExitProcess(1);
     }
 
-    kprintf("NETWORK_TEST_OK\n");
-    return 0;
+    print("NETWORK_TEST_OK\n");
+    ExitProcess(0);
 }

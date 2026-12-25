@@ -7,19 +7,29 @@
 
 /// ICMP message types.
 pub mod types {
+    #[allow(dead_code)]
     pub const ECHO_REPLY: u8 = 0;
+    #[allow(dead_code)]
     pub const DESTINATION_UNREACHABLE: u8 = 3;
+    #[allow(dead_code)]
     pub const SOURCE_QUENCH: u8 = 4;
+    #[allow(dead_code)]
     pub const REDIRECT: u8 = 5;
+    #[allow(dead_code)]
     pub const ECHO_REQUEST: u8 = 8;
+    #[allow(dead_code)]
     pub const TIME_EXCEEDED: u8 = 11;
+    #[allow(dead_code)]
     pub const PARAMETER_PROBLEM: u8 = 12;
+    #[allow(dead_code)]
     pub const TIMESTAMP_REQUEST: u8 = 13;
+    #[allow(dead_code)]
     pub const TIMESTAMP_REPLY: u8 = 14;
 }
 
 /// ICMP header structure (4 bytes).
 #[repr(C,packed)]
+#[allow(dead_code)]
 pub struct IcmpHeader {
     pub type_code: u8,
     pub code: u8,
@@ -28,8 +38,10 @@ pub struct IcmpHeader {
 }
 
 impl IcmpHeader {
+    #[allow(dead_code)]
     pub const SIZE: usize = 4;
 
+    #[allow(dead_code)]
     pub fn echo_request(id: u16, seq: u16) -> Self {
         Self {
             type_code: types::ECHO_REQUEST,
@@ -39,6 +51,7 @@ impl IcmpHeader {
         }
     }
 
+    #[allow(dead_code)]
     pub fn echo_reply(id: u16, seq: u16) -> Self {
         Self {
             type_code: types::ECHO_REPLY,
@@ -48,6 +61,7 @@ impl IcmpHeader {
         }
     }
 
+    #[allow(dead_code)]
     pub fn calculate_checksum(&self) -> u16 {
         let bytes = unsafe {
             core::slice::from_raw_parts(
@@ -73,6 +87,7 @@ pub fn init() {
 }
 
 /// Process ICMP packet and return echo reply header if ECHO_REQUEST.
+#[allow(dead_code)]
 pub fn process_packet(packet: &[u8]) -> Option<(IcmpHeader, [u8; 32])> {
     if packet.len() < IcmpHeader::SIZE {
         return None;

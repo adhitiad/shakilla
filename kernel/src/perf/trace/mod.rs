@@ -125,8 +125,10 @@ pub fn is_enabled() -> bool {
 
 /// Record an event to the trace ring.
 ///
-/// Events are dropped when the ring is at capacity; each dropped event
-/// increments the drop counter. The function is safe to call from any context.
+/// Events are dropped when the ring is at capacity or when the ring lock is
+/// contended; each dropped event increments the drop counter. The function uses
+/// a non-blocking try_lock, so it never spins and is safe to call from any
+/// context, including interrupt handlers such as the page-fault handler.
 pub fn record(kind: TraceKind, cpu: usize, arg0: u64, arg1: u64) {
     if !is_enabled() {
         return;
@@ -139,7 +141,16 @@ pub fn record(kind: TraceKind, cpu: usize, arg0: u64, arg1: u64) {
         arg0,
         arg1,
     };
-    let mut ring = RING.lock();
+    // Non-blocking acquisition: safe from interrupt context. If another context
+    // holds the ring lock, drop this event rather than spinning (deadlock risk
+    // when the interrupt preempts the lock holder on the same CPU).
+    let mut ring = match RING.try_lock() {
+        Some(guard) => guard,
+        None => {
+            saturating_add(&DROPPED, 1);
+            return;
+        }
+    };
     // SAFETY: events is a fixed-size array, write is the next slot index.
     let write_idx = ring.write;
     ring.events[write_idx] = event;
