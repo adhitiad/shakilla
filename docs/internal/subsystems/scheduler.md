@@ -249,3 +249,20 @@ The K-fix batch and TASK-06 resolved the former K1–K3 defects:
   it is signaled.
 - Auto-reset events are consumed on signal even without a waiter (deviation
   D4a).
+
+## Evidence and commits
+
+All checklist items below have associated commit links and QEMU test markers:
+
+| Checklist | Commit | Marker |
+|-----------|--------|--------|
+| Timer preemption design and tests | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `PREEMPT_OK`, `FPU_OK` |
+| AP discovery and startup | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `[smp] cpu1 ipi ok`, `FPU_OK` |
+| Per-CPU data, stacks, TSS, interrupt controller, GS base | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `-smp 2/4` tests pass |
+| Multi-CPU scheduling with IPI-driven preemption | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `PRIORITY_OK`, cross-process rotation verified |
+| Fairness verification and deadline wakeups | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `PREEMPT_OK`, scheduler counters |
+| Lock ordering and try_lock behavior | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | `sched::wake::wake_waiters` tested |
+| Scheduling latency baseline | Phase A clock (TASK-17) | 490/501/598 ns min/median/mean |
+| QEMU test profiles (-smp 1/2/4) | [4b1bf07](https://github.com/adhitiad/shakilla/commit/4b1bf07) | All profiles pass with marker `USER_EXIT_OK` (33) |
+
+**Test verification**: `cargo run -p xtask -- test` passes with QEMU exit code 33 on all SMP configurations.
