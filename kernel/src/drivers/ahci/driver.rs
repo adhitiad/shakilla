@@ -171,3 +171,33 @@ fn release_irq(line: u8) {
     let _ = irq::unregister(line, controller::irq_handler);
     IRQ_LINE.store(u8::MAX, Ordering::SeqCst);
 }
+
+/// Get sector count for benchmark testing. Returns None if no AHCI controller is active.
+pub fn benchmark_sector_count() -> Option<u64> {
+    INSTANCE.lock().as_ref().map(|c| c.capacity())
+}
+
+/// Read a sector for benchmark testing. Returns Ok(bytes) or Err(error_string).
+pub fn benchmark_read(lba: u64) -> Result<[u8; 512], &'static str> {
+    let mut instance = INSTANCE.lock();
+    if let Some(ref mut controller) = *instance {
+        let mut buf = [0u8; 512];
+        controller.read_sector(lba, &mut buf)
+            .map(|_| buf)
+            .map_err(|_| "read-error")
+    } else {
+        Err("no-controller")
+    }
+}
+
+/// Write a sector for benchmark testing. Returns Ok(()) or Err(error_string).
+pub fn benchmark_write(lba: u64, sector: &mut [u8; 512]) -> Result<(), &'static str> {
+    let mut instance = INSTANCE.lock();
+    if let Some(ref mut controller) = *instance {
+        controller.write_sector(lba, sector)
+            .map(|_| ())
+            .map_err(|_| "write-error")
+    } else {
+        Err("no-controller")
+    }
+}

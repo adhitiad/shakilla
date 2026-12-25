@@ -193,3 +193,35 @@ impl NvmeDriver {
             .map_err(|_| DriverError::Internal("msix-unmask"))
     }
 }
+
+const SECTOR_SIZE: usize = 512;
+
+/// Get sector count for benchmark testing. Returns None if no NVMe controller is active.
+pub fn benchmark_sector_count() -> Option<u64> {
+    INSTANCE.lock().as_ref().map(|c| c.capacity())
+}
+
+/// Read a sector for benchmark testing. Returns Ok(bytes) or Err(error_string).
+pub fn benchmark_read(lba: u64) -> Result<[u8; SECTOR_SIZE], &'static str> {
+    let mut instance = INSTANCE.lock();
+    if let Some(ref mut controller) = *instance {
+        let mut buf = [0u8; SECTOR_SIZE];
+        controller.polled_read_sector(lba, &mut buf)
+            .map(|_| buf)
+            .map_err(|_| "read-error")
+    } else {
+        Err("no-controller")
+    }
+}
+
+/// Write a sector for benchmark testing. Returns Ok(()) or Err(error_string).
+pub fn benchmark_write(lba: u64, sector: &mut [u8; SECTOR_SIZE]) -> Result<(), &'static str> {
+    let mut instance = INSTANCE.lock();
+    if let Some(ref mut controller) = *instance {
+        controller.write_sector(lba, sector)
+            .map(|_| ())
+            .map_err(|_| "write-error")
+    } else {
+        Err("no-controller")
+    }
+}
