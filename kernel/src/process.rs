@@ -3,7 +3,7 @@
 
 use crate::arch::interrupts::register_user_exception_dispatch;
 use crate::arch::syscall::SyscallFrame;
-use crate::drivers::block::AtaPio;
+use crate::drivers::block::AnyBlock;
 use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
@@ -215,15 +215,11 @@ pub fn start() -> ! {
 
     crate::kprintln!("KERNEL_OK");
 
-    // Initialize the persistent block volume (FAT12/16 over ATA PIO). If no
-    // disk is present, continue without persistent storage rather than
-    // panicking — the writable in-memory filesystem remains available.
-    let volume = match Volume::<AtaPio>::init() {
+    // Initialize the persistent block volume (FAT12/16 over virtio-blk or ATA PIO).
+    // If no disk is present, continue without persistent storage.
+    let volume = match Volume::<AnyBlock>::init() {
         Ok(v) => {
-            crate::kprintln!(
-                "[boot] volume: ATA PIO initialized, {} sectors",
-                v.sector_count()
-            );
+            crate::kprintln!("[boot] volume: persistent disk mounted, {} sectors", v.sector_count());
             Some(v)
         }
         Err(error) => {

@@ -109,7 +109,7 @@ pub fn xhci_control_transfer(
         addr
     };
 
-    let result = wait_transfer_event(ctrl, status_addr, slot_id);
+    let result = wait_transfer_event(ctrl, db_base, status_addr, slot_id);
 
     // Copy the IN payload back to the caller.
     if result.is_ok() && is_in {
@@ -195,7 +195,12 @@ fn build_chain(
 }
 
 /// Poll the event ring until the transfer event for `status_addr` arrives.
-fn wait_transfer_event(ctrl: &mut XhciController, status_addr: u64, slot: u8) -> Result<(), &'static str> {
+fn wait_transfer_event(
+    ctrl: &mut XhciController,
+    db_base: u64,
+    status_addr: u64,
+    slot: u8,
+) -> Result<(), &'static str> {
     for _ in 0..MAX_POLL_ITERATIONS {
         if let Some(entry) = ctrl.poll_event() {
             if entry.ev_type == ring::EVENT_TRANSFER {
@@ -205,7 +210,9 @@ fn wait_transfer_event(ctrl: &mut XhciController, status_addr: u64, slot: u8) ->
                     }
                     return Err("xHCI: control transfer failed");
                 }
-                // A transfer event for another slot: not ours, keep polling.
+                // A transfer event for an interrupt endpoint or another slot:
+                // not ours, hand it to the HID path and keep polling.
+                super::interrupt::handle_transfer_event(db_base, entry);
                 continue;
             }
             // Port status and host controller events carry no completion.

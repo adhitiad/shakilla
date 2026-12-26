@@ -178,7 +178,11 @@ fn enumerate_xhci_device(ctrl: &mut XhciController, port_index: u8) -> Result<()
     let logical_address = 0x80 | slot_id;
     parse_configuration_descriptor(&config, port_index, logical_address)?;
 
-    // 10. Publish the device for the rest of the USB stack.
+    // 10. Add the HID interrupt IN endpoints to the slot (Configure Endpoint)
+    //     and arm their first transfer before polling starts.
+    super::interrupt::xhci_configure_hid_endpoints(ctrl, logical_address)?;
+
+    // 11. Publish the device for the rest of the USB stack.
     usb_register_device(port_index, logical_address, device);
     Ok(())
 }

@@ -18,12 +18,12 @@ This directory contains the active engineering task backlog. A task is not compl
 | [TASK-10](TASK-10-memory-management-invariants.md) | P1 | Done — PR #13 merged | Memory invariants and stress tests |
 | [TASK-11](TASK-11-release-and-build-reproducibility.md) | P2 | Done — PR #14 merged | Release gates and build provenance |
 | [TASK-12](TASK-12-project-status-and-evidence-dashboard.md) | P2 | Done — PR #16 merged | Evidence-based project status |
-| [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | In progress | Timer preemption, SMP and per-CPU scheduling |
+| [TASK-13](TASK-13-preemptive-scheduler-and-smp-foundation.md) | P1 | Done — evidence recorded in task; status synced (2026-12-26) | Timer preemption, SMP and per-CPU scheduling |
 | [TASK-14](TASK-14-virtual-memory-and-memory-manager-maturity.md) | P1 | In progress — Phases A-F done; VRAM discovery gated on TASK-15 | Virtual memory, page faults, allocator and reclamation maturity |
 | [TASK-15](TASK-15-driver-framework-and-hardware-support-matrix.md) | P1 | In progress | Driver model and staged hardware coverage |
-| [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | In progress — Phases A-F done; open items gated on TASK-13/TASK-17 | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
-| [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md) | P1 | In progress — Phase A complete; Phases B-F planned | Performance telemetry and reproducible benchmarks |
-| [TASK-18](TASK-18-storage-io-optimization.md) | P1 | Not started | Block I/O queues, caching and storage performance |
+| [TASK-16](TASK-16-cpu-feature-cache-simd-multicore-acceleration.md) | P2 | In progress — Phases A-F done; open QEMU-verifiable evidence gated on TASK-17; cache-locality measurement blocked on physical HW | CPUID, FPU/SIMD state, cache locality and CPU acceleration |
+| [TASK-17](TASK-17-performance-telemetry-and-benchmark-framework.md) | P1 | In progress — A-D done; E/F partially closed (CI verify-bench gate + baseline report); fresh commit-linked evidence refresh pending | Performance telemetry and reproducible benchmarks |
+| [TASK-18](TASK-18-storage-io-optimization.md) | P1 | In progress | Block I/O contract + virtio-blk async path benchmarked; cache/read-ahead/write-back pending |
 | [TASK-19](TASK-19-graphics-pipeline-and-gpu-acceleration.md) | P2 | Not started | Software composition and staged GPU acceleration |
 | [TASK-20](TASK-20-parallel-compute-runtime.md) | P2 | Not started | Bounded CPU task graph and parallel execution |
 | [TASK-21](TASK-21-adaptive-performance-manager.md) | P2 | Not started | Telemetry-driven adaptive policy and safe fallback |

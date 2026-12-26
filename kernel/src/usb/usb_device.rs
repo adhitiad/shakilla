@@ -272,6 +272,15 @@ fn enumerate_device(port: u8) {
         );
         return;
     }
+    // A configuration descriptor header is 9 bytes; anything smaller cannot
+    // hold bConfigurationValue at byte 5 (finding 12).
+    if config_desc_len < 9 {
+        crate::kprintln!(
+            "[USB] Configuration descriptor too small: {} bytes",
+            config_desc_len
+        );
+        return;
+    }
 
     // Read full configuration descriptor.
     let mut full_config_buf = alloc::vec![0u8; config_desc_len];
@@ -444,5 +453,6 @@ pub fn usb_poll() {
         ctrl.poll_ports();
     }
     uhci_interrupt_poll();
+    crate::usb::xhci::xhci_interrupt_poll();
     crate::usb::uvc_stream::uvc_poll();
 }

@@ -34,6 +34,8 @@ pub const TRBS_PER_PAGE: usize = 4096 / TRB_SIZE;
 pub const CMD_RING_TRBS: usize = 16;
 /// EP0 ring size in TRBs (the last slot is the Link TRB).
 pub const EP0_RING_TRBS: usize = 16;
+/// Endpoint transfer ring size in TRBs (the last slot is the Link TRB).
+pub const EP_RING_TRBS: usize = 16;
 
 // TRB control field bits.
 pub const TRB_CYCLE: u32 = 1 << 0;
@@ -48,10 +50,12 @@ pub const TRB_TYPE_SHIFT: u32 = 10;
 // Command TRB types.
 pub const TRB_ENABLE_SLOT: u32 = 9;
 pub const TRB_ADDRESS_DEVICE: u32 = 11;
+pub const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 #[allow(dead_code)]
 pub const TRB_NOOP: u32 = 23;
 
 // Transfer TRB types.
+pub const TRB_NORMAL: u32 = 1;
 pub const TRB_SETUP: u32 = 2;
 pub const TRB_DATA: u32 = 3;
 pub const TRB_STATUS: u32 = 4;
@@ -212,6 +216,9 @@ pub struct EvEntry {
     pub ptr: u64,
     /// Completion code (event status bits 31:24).
     pub ccode: u32,
+    /// Residual transfer length (event status bits 23:0). For a Normal TRB
+    /// completion this is the requested length minus the bytes transferred.
+    pub residual: u32,
     /// Event type (bits 15:10 of the control dword).
     pub ev_type: u32,
     /// Slot id (bits 31:24 of the control dword).
@@ -269,6 +276,7 @@ impl EvRing {
         let entry = EvEntry {
             ptr: trb.parameter,
             ccode: (trb.status >> 24) & 0xFF,
+            residual: trb.status & 0x00FF_FFFF,
             ev_type: trb_type(trb.control),
             slot: (trb.control >> 24) as u8,
             epid: (trb.control >> 16) as u8,

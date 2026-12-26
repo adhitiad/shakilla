@@ -30,7 +30,7 @@ pub mod waits;
 
 use crate::arch::syscall::SyscallFrame;
 use crate::arch::MAX_CPUS;
-use crate::drivers::block::AtaPio;
+use crate::drivers::block::AnyBlock;
 use crate::fs::{Initramfs, volume::Volume, writable::WritableFs};
 use crate::syscalls::registry::Registry;
 use crate::loader::LoadedModule;
@@ -108,9 +108,11 @@ pub struct ProcessState {
     pub writable_fs: WritableFs,
     /// Persistent block-backed volume (owned by the boot process; child
     //  processes see `None`).
-    pub volume: Option<Volume<AtaPio>>,
+    pub volume: Option<Volume<AnyBlock>>,
     /// Open files on the persistent volume (indexed by `FileBacking::Volume`).
-    pub volume_files: Vec<crate::fs::volume::OpenFile>,
+    /// Freed slots are `None` so closed handles release their slot instead of
+    /// leaking it (audit finding 15).
+    pub volume_files: Vec<Option<crate::fs::volume::OpenFile>>,
     /// In-memory registry for this process.
     pub registry: Registry,
     /// CPU currently running this process, if any. A process runs on at most
@@ -224,6 +226,20 @@ where
     let mut processes = lock_processes();
     let idx = CURRENT_PROCESS[cpu].load(Ordering::Relaxed);
     processes.get_mut(idx).map(f)
+}
+
+/// Fix per-CPU process-table indices after `processes.remove(reaped)`.
+///
+/// Deleting a table entry shifts every later slot down by one. Any other CPU
+/// whose `CURRENT_PROCESS` slot names a process above the removed index would
+/// otherwise dispatch against the wrong process (or index out of bounds).
+pub(crate) fn fixup_process_indices(reaped: usize) {
+    for cpu in 0..MAX_CPUS {
+        let slot = CURRENT_PROCESS[cpu].load(Ordering::Relaxed);
+        if slot > reaped {
+            CURRENT_PROCESS[cpu].store(slot - 1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Handle one syscall frame. Unknown SSNs return `STATUS_NOT_IMPLEMENTED`
@@ -370,19 +386,23 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             socket::create_socket(frame)
         }
         SSN_NT_BIND_SOCKET => {
-            socket::bind_socket(frame)
+            let state = &mut processes[current_idx].state;
+            socket::bind_socket(state, frame)
         }
         SSN_NT_LISTEN_SOCKET => {
             socket::listen_socket(frame)
         }
         SSN_NT_CONNECT_SOCKET => {
-            socket::connect_socket(frame)
+            let state = &mut processes[current_idx].state;
+            socket::connect_socket(state, frame)
         }
         SSN_NT_SEND => {
-            socket::send(frame)
+            let state = &mut processes[current_idx].state;
+            socket::send(state, frame)
         }
         SSN_NT_RECEIVE => {
-            socket::receive(frame)
+            let state = &mut processes[current_idx].state;
+            socket::receive(state, frame)
         }
         SSN_NT_CLOSE_SOCKET => {
             socket::close_socket(frame)

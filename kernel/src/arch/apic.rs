@@ -14,7 +14,7 @@
 //! delivering device interrupts (LINT0/LINT1 stay in ExtINT/NMI virtual-wire
 //! mode), so only the APIC's IPI, EOI and spurious-vector paths are used here.
 
-use super::{cpuid, rdmsr, wrmsr};
+use super::{cpuid, MAX_CPUS, rdmsr, wrmsr};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use spin::Mutex;
 
@@ -39,6 +39,7 @@ const ICR_DELIVERY_INIT: u32 = 5 << 8;
 const ICR_DELIVERY_STARTUP: u32 = 6 << 8;
 
 /// One CPU's local APIC access path.
+#[derive(Clone, Copy)]
 struct LocalApic {
     x2apic: bool,
     /// MMIO base virtual address (xAPIC only).
@@ -66,8 +67,9 @@ impl LocalApic {
     }
 }
 
-/// BSP's APIC, installed by [`init`]. APs call [`init_ap`] without replacing it.
-static BSP_APIC: Mutex<Option<LocalApic>> = Mutex::new(None);
+/// Per-CPU local APIC access information, indexed by logical CPU number.
+static APICS: [Mutex<Option<LocalApic>>; MAX_CPUS] =
+    [const { Mutex::new(None) }; MAX_CPUS];
 /// True once the BSP enabled its local APIC; APs consult it before using IPIs.
 static APIC_READY: AtomicBool = AtomicBool::new(false);
 
@@ -109,7 +111,7 @@ fn enable_local(madt_base: u64) -> Option<LocalApic> {
 pub fn init(madt_base: u64) -> bool {
     match enable_local(madt_base) {
         Some(apic) => {
-            *BSP_APIC.lock() = Some(apic);
+            *APICS[0].lock() = Some(apic);
             APIC_READY.store(true, Ordering::SeqCst);
             true
         }
@@ -118,31 +120,55 @@ pub fn init(madt_base: u64) -> bool {
 }
 
 /// Initialize an application processor's local APIC (its own MSRs/MMIO).
-pub fn init_ap(madt_base: u64) {
-    let _ = enable_local(madt_base);
+/// Stored per-CPU so that `eoi()` and IPI delivery on this CPU touch its own
+/// APIC registers, not the BSP's (finding 7).
+pub fn init_ap(cpu: usize, madt_base: u64) {
+    if cpu < MAX_CPUS {
+        if let Some(apic) = enable_local(madt_base) {
+            *APICS[cpu].lock() = Some(apic);
+        }
+    }
 }
 
 /// This CPU's APIC ID (from the APIC ID register when available, else CPUID).
+///
+/// Reads hardware directly: on x2APIC the ID MSR is per-CPU; on xAPIC the
+/// shared MMIO window always targets the local CPU's registers. Does not go
+/// through `APICS` to avoid a circular dependency with `current_cpu()`.
 pub fn id() -> u32 {
-    match BSP_APIC.lock().as_ref() {
-        // x2APIC: the ID register is a plain 32-bit MSR value.
-        Some(apic) if apic.x2apic => apic.read(REG_ID),
-        // xAPIC: the ID lives in bits 24..32 of the MMIO register.
-        Some(apic) => apic.read(REG_ID) >> 24,
-        None => super::acpi::bsp_apic_id() as u32,
+    // x2APIC: the ID register is a plain 32-bit MSR value.
+    let base = rdmsr(MSR_IA32_APIC_BASE);
+    if base & APIC_BASE_X2APIC != 0 {
+        return rdmsr(0x800 + (REG_ID >> 4)) as u32;
     }
+    // xAPIC: the ID lives in bits 24..32 of the MMIO register. The MMIO base
+    // is shared across CPUs, so BSP's entry holds it for everyone.
+    if let Some(apic) = APICS[0].lock().as_ref() {
+        if !apic.x2apic {
+            return apic.read(REG_ID) >> 24;
+        }
+    }
+    super::acpi::bsp_apic_id() as u32
 }
 
 /// Send the end-of-interrupt to the calling CPU's local APIC.
 pub fn eoi() {
-    if let Some(apic) = BSP_APIC.lock().as_ref() {
-        apic.write(REG_EOI, 0);
+    let cpu = current_cpu();
+    if cpu < MAX_CPUS {
+        if let Some(apic) = APICS[cpu].lock().as_ref() {
+            apic.write(REG_EOI, 0);
+        }
     }
 }
 
 fn send_raw(destination: u32, low: u32) {
-    let guard = BSP_APIC.lock();
-    let Some(apic) = guard.as_ref() else {
+    let cpu = current_cpu();
+    let apic = if cpu < MAX_CPUS {
+        match APICS[cpu].lock().as_ref() {
+            Some(apic) => *apic,
+            None => return,
+        }
+    } else {
         return;
     };
     if apic.x2apic {

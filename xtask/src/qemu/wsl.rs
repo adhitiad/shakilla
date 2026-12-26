@@ -108,18 +108,34 @@ fn reset_artifacts() {
     }
 }
 
+pub(crate) fn run_wsl_capture_crash_after(
+    plan: &QemuPlan,
+    timeout_secs: u64,
+    marker: &str,
+) -> Result<(String, i32)> {
+    run_wsl_capture_impl(plan, timeout_secs, Some(marker))
+}
+
 pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(String, i32)> {
+    run_wsl_capture_impl(plan, timeout_secs, None)
+}
+
+fn run_wsl_capture_impl(plan: &QemuPlan, timeout_secs: u64, crash_after: Option<&str>) -> Result<(String, i32)> {
     reset_artifacts();
     let distro = distro();
     let image = to_wsl_path(&plan.image)?;
     // Mirror the native path: a missing disk image means the run continues
     // without persistent storage instead of failing the whole test.
-    let disk = plan
-        .disk
-        .as_ref()
-        .filter(|d| d.is_file())
-        .map(|d| to_wsl_path(d))
-        .transpose()?;
+    let virtio_same_disk = plan.virtio_disk.as_ref() == plan.disk.as_ref();
+    let disk = if virtio_same_disk {
+        None
+    } else {
+        plan.disk
+            .as_ref()
+            .filter(|d| d.is_file())
+            .map(|d| to_wsl_path(d))
+            .transpose()?
+    };
     let extra = plan
         .extra_args
         .iter()
@@ -195,6 +211,8 @@ pub(crate) fn run_wsl_capture(plan: &QemuPlan, timeout_secs: u64) -> Result<(Str
     let firmware_args = wsl_firmware_args(plan.firmware, "/tmp/shakilla-boot.img");
     let stdin_port = stdin::stdin_port();
     let stdin_chardev = stdin::chardev_arg(stdin_port);
+    let monitor_port = stdin::monitor_port();
+    let monitor_arg = stdin::monitor_arg(monitor_port);
     let send_keys = format!(
         r#"python3 - <<'PY'
 import os, socket, time, sys
@@ -207,6 +225,31 @@ for _ in range(1200):
     time.sleep(0.05)
 else:
     sys.exit(1)
+# Inject a real key event through the QEMU monitor and wait for the guest to
+# report xHCI HID completion before sending the COM2 stdin byte.
+mon = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+for _ in range(50):
+    try:
+        mon.connect(("{STDIN_SOCK_HOST}", {monitor_port}))
+        break
+    except OSError:
+        time.sleep(0.1)
+else:
+    sys.exit(1)
+mon.settimeout(0.3)
+try:
+    mon.recv(4096)
+except OSError:
+    pass
+mon.sendall(b"sendkey h\n")
+for _ in range(100):
+    try:
+        if b"XHCI_HID_INPUT_OK" in open("/tmp/shakilla-serial.log", "rb").read():
+            break
+    except OSError:
+        pass
+    time.sleep(0.05)
+mon.close()
 path = ("{STDIN_SOCK_HOST}", {stdin_port})
 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 for _ in range(100):
@@ -230,7 +273,14 @@ sock.close()
 PY
 "#
     );
-    let host_disk_wsl = disk.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
+    let host_disk_wsl = if virtio_same_disk {
+        match plan.disk.as_ref().filter(|d| d.is_file()) {
+            Some(d) => shell_quote(&to_wsl_path(d)?),
+            None => String::new(),
+        }
+    } else {
+        disk.as_ref().map(|d| shell_quote(d)).unwrap_or_default()
+    };
     // Give QEMU time to release the disk file and WSL time to flush the page
     // cache before the image is copied back to the host. Skipped when no disk
     // was attached, so a fresh checkout never gains a stray image.
@@ -238,11 +288,19 @@ PY
     let disk_copy_back = if host_disk_wsl.is_empty() {
         String::new()
     } else {
+        let src = if virtio_same_disk { "/tmp/shakilla-virtio.img" } else { "/tmp/shakilla-disk.img" };
         format!(
             "sleep 2\n\
              sync; sync\n\
-             cp /tmp/shakilla-disk.img {host_disk_wsl}\n"
+             cp {src} {host_disk_wsl}\n"
         )
+    };
+    let crash_check = match crash_after {
+        Some(marker) => format!(
+            "if grep -Fq -- {} /tmp/shakilla-serial.log 2>/dev/null; then\n             kill -9 $qemu_pid 2>/dev/null\n             wait $qemu_pid 2>/dev/null\n             rc=99\n             break\n         fi\n             ",
+            shell_quote(marker)
+        ),
+        None => String::new(),
     };
     let script = format!(
         "#!/bin/bash\n\
@@ -255,6 +313,7 @@ PY
          rm -f /tmp/shakilla-serial.log\n\
          setsid {WSL_QEMU} -machine pc -m 256M -smp {smp} -display none \\\n\
          -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 \\\n\
+         -monitor {monitor_arg} \\\n\
          -chardev {stdin_chardev} \\\n\
          -device piix3-usb-uhci,id=uhci \\\n\
          -device usb-kbd,bus=uhci.0 \\\n\
@@ -271,7 +330,7 @@ PY
          deadline=$(( $(date +%s) + {timeout_secs} ))\n\
          rc=-1\n\
          while [ $(date +%s) -lt $deadline ]; do\n\
-             if ! kill -0 $qemu_pid 2>/dev/null; then\n\
+             {crash_check}if ! kill -0 $qemu_pid 2>/dev/null; then\n\
                  wait $qemu_pid 2>/dev/null\n\
                  rc=$?\n\
                  break\n\

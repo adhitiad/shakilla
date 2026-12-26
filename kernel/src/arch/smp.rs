@@ -333,7 +333,7 @@ pub extern "C" fn ap_entry(cpu: u64) -> ! {
     super::gdt::init(cpu);
     super::idt::load();
     super::syscall::init(cpu);
-    super::apic::init_ap(0);
+    super::apic::init_ap(cpu, 0);
     AP_ONLINE.fetch_add(1, Ordering::SeqCst);
     idle_this_cpu(cpu)
 }

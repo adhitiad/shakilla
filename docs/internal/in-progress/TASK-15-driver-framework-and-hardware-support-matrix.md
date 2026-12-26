@@ -16,6 +16,7 @@ The repository contains code for a VGA text console, PS/2 input, PCI configurati
 ## Scope
 
 ### Driver model
+
 - Define device, bus, driver, device ID matching, probe, initialize, start, stop, suspend, resume, remove and error-recovery lifecycle.
 - Define resource ownership for MMIO, I/O ports, IRQ/MSI/MSI-X, DMA buffers, memory mapping and device reset.
 - Establish safe abstractions for interrupt context, deferred work, locking, timeouts, cancellation and device removal.
@@ -51,6 +52,7 @@ Add ACPI-based power-state control so the OS can sleep, lock, and restart:
 - Speech/voice I/O (ASR/TTS) is application/software-layer, not a driver class: it rides on audio devices (microphones/speakers) and on app-level code, so it is not a standalone matrix row — it is evaluated as a software scope built on audio device support, not as a hardware device class.
 
 ### Quality and safety
+
 - Require per-driver probe/remove, timeout, reset, disconnect, malformed response and failure-path tests.
 - Define whether a device is supported in QEMU, on specific physical hardware, or both.
 - Require third-party firmware and microcode to be separately licensed and listed; do not bundle binary blobs without explicit redistribution rights.
@@ -367,14 +369,39 @@ test` on BIOS and UEFI (exit 33, `AHCI_OK`, `NVME_OK`, `MSI_OK`).
   snapshots device identities under the lock and calls back without it, per the
   registry's documented "callbacks run without the lock" contract.
 
+### 2026-12-26 — xHCI HID interrupt-IN input delivery
+
+- `usb/xhci/interrupt.rs` adds Configure Endpoint for the HID interface's
+  interrupt-IN endpoint (`EP_TYPE_INTERRUPT_IN = 7`, input context add/drop
+  flags, slot + endpoint contexts) and a per-device interrupt-IN TRB ring.
+  QEMU assigns the keyboard endpoint to DCI 3 (`ep=0x81`, `max_packet=8`,
+  interval exponent 6).
+- `xhci_interrupt_poll()` runs from `usb_poll()` (and from the stdin wait loop
+  before `hlt`), drains transfer events, matches slot/DCI/armed TRB, computes
+  the report length from `residual`, copies the report, rearms the ring and
+  dispatches to `hid_process_input()`. Interleaved transfer events are now
+  forwarded from `wait_command()` and `wait_transfer_event()` instead of being
+  dropped.
+- HID device entries carry the interface protocol and max packet size; the
+  protocol selects keyboard vs mouse decode (an 8-byte keyboard boot report is
+  no longer mistaken for a mouse report).
+- QEMU harness: the runner exposes the HMP monitor on TCP (`127.0.0.1:45459`,
+  `SHAKILLA_MONITOR_PORT`), waits for `STDIN_READY`, sends `sendkey h`, waits
+  for the xHCI completion marker `XHCI_HID_INPUT_OK` (emitted only for a
+  non-empty report), then sends the COM2 byte and waits for `STDIN_OK`.
+
 Evidence: `cargo check -p shakilla-kernel --target x86_64-unknown-none` (0
-warnings, 0 errors), `cargo run -p xtask -- lint` (230 files OK), and
-`cargo run -p xtask -- test` (QEMU exit 33, all markers including `XHCI_OK`,
-`USB_ENUMERATION_OK`, `DRIVER_MODEL_OK` and `USER_EXIT_OK`).
+warnings, 0 errors), `cargo run -p xtask -- lint` (231 files OK), and
+`cargo run -p xtask -- test` (QEMU exit 33; serial log shows `XHCI_OK`,
+`[xHCI HID] Interrupt IN ready: slot=1 ep=0x81 dci=3 max_packet=8
+interval_exp=6`, `[USB HID] Key: h (0x0b)`, `XHCI_HID_INPUT_OK len=8`,
+`STDIN_OK`, `USER_EXIT_OK`, plus all other markers). The same test with
+`--firmware uefi` also passed with exit 33 and `XHCI_HID_INPUT_OK len=8`.
 
 Still open for this task: virtio-net packet I/O test (driver binds, no
-end-to-end packet exchange verified), xHCI interrupt/bulk/iso endpoint rings
-and SuperSpeed devices, a virtual/physical GPU driver on
+end-to-end packet exchange verified), xHCI bulk/isochronous endpoint rings,
+SuperSpeed devices, USB mouse verification and physical xHCI hardware, a
+virtual/physical GPU driver on
 top of the display contract, printers/scanners as separate USB device
 classes, security tokens/biometrics, boot-device menu in the bootloader
 (blocked), S1-S4 sleep entry and wake (blocked), per-vector MSI-X masking
@@ -395,12 +422,12 @@ hardware). Physical NIC validation is pending hardware availability.
 - [x] Separate xHCI, AHCI/NVMe, graphics/GPU, audio, power-management, printer/scanner by hardware target.
 - [x] Add NVMe and AHCI/SATA as independent storage drivers, testable together (default: one NVMe + one SATA device), each with validated queue pairs and DMA buffers (MSI-X pending - polled completion currently).
 - [ ] Define how the bootloader enumerates storage devices and presents the boot-device menu (UEFI/BIOS) so the user can select between two detected devices instead of a fixed default. **Note: Requires bootloader-level implementation (not kernel-level). Task terpisah: "Boot UX" atau "Firmware boot menu".**
-- [ ] Add printers and scanners to the matrix as separate USB device classes (printer class 0x07, scanner/UVC separate from camera); define interface contract, endpoint types and validation test plan. **Printer Class (0x07): Bulk IN/OUT endpoints for print data. SCSI command subset (SELECT, TEST UNIT READY, WRITE).** **Scanner Class: Uses vendor-specific USB protocol or UVC subclass. Requires image buffer management, resolution enumeration, and firmware protocol state machine.** Both require QEMU USB device emulation (lp or usb scanner).
-- [ ] Add security tokens/biometrics to the matrix as separate device classes (HID-based tokens, PC/SC smart cards, fingerprint readers); define authentication flow, timeout behavior and test scenarios. **HID Tokens: USB HID reports with OTP/TOTP/HOTP protocols, require TOTP/HOTP algorithm implementation. CCID Smart Cards: ISO 7816 protocol, APDU command handling, secure channel establishment. Biometric Readers: Vendor-specific protocols, template storage, liveness detection. All require secure memory handling and timeout guards per driver framework.**
+- [planned/no-evidence] Add printers and scanners to the matrix as separate USB device classes (printer class 0x07, scanner/UVC separate from camera); define interface contract, endpoint types and validation test plan. **Planned/Out of scope until a QEMU device model or named physical device has end-to-end evidence. No stub.** **Printer Class (0x07): Bulk IN/OUT endpoints for print data. SCSI command subset (SELECT, TEST UNIT READY, WRITE).** **Scanner Class: Uses vendor-specific USB protocol or UVC subclass. Requires image buffer management, resolution enumeration, and firmware protocol state machine.** Both require QEMU USB device emulation (lp or usb scanner).
+- [planned/no-evidence] Add security tokens/biometrics to the matrix as separate device classes (HID-based tokens, PC/SC smart cards, fingerprint readers); define authentication flow, timeout behavior and test scenarios. **Planned/Out of scope until a reproducible test path exists. No stub.** **HID Tokens: USB HID reports with OTP/TOTP/HOTP protocols, require TOTP/HOTP algorithm implementation. CCID Smart Cards: ISO 7816 protocol, APDU command handling, secure channel establishment. Biometric Readers: Vendor-specific protocols, template storage, liveness detection. All require secure memory handling and timeout guards per driver framework.**
 - [ ] Record speech/voice I/O as software-layer scope layered on audio device support, not as a driver device class. **Speech/Voice I/O Layer: Built on top of audio device support (already implemented via AC97/ICH drivers). Responsibilities: Speech synthesis (TTS) interface, voice input capture, audio format conversion (PCM/WAV), sample rate handling (44.1/48 kHz), buffer management. NOT a USB device class. Implementation scope: Higher-layer codec (Opus/SPEEX), language model storage, text-to-speech engine. Validation: Audio capture test + speech recognition accuracy threshold (future TASK-40).**
-- [ ] Add per-driver success, malformed-input, timeout, reset and removal tests.
-- [ ] Record physical-device tests separately from emulator tests.
-- [ ] Audit firmware, microcode and vendor code/assets for redistribution permission.
+- [ ] Add per-driver success, malformed-input, timeout, reset and removal tests. (partial: framework/virtio-blk/AHCI/NVMe/xHCI/audio/USB have targeted self-tests; not all drivers have full malformed-input/timeout/reset/removal matrix)
+- [x] Record physical-device tests separately from emulator tests. Evidence: `docs/internal/subsystems/drivers.md` "Physical device matrix (version 2)" (no physical hardware tested; emulator vs physical separated).
+- [x] Audit firmware, microcode and vendor code/assets for redistribution permission. Evidence: `docs/internal/audit/2026-12-26-firmware-microcode-vendor-asset-audit.md` (no firmware/microcode/vendor blobs in repo; OVMF/QEMU external).
 - [x] Add ACPI power-state discovery (S1/S3/S4/S5) and reset register for restart. **FADT parsing discovers PM1a/PM1b control blocks and reset register; DSDT AML scanner enumerates S1-S5 sleep states; `POWER_DISCOVERY_OK` marker printed when states found. S5 shutdown and restart implemented; S1-S4 entry pending wake/restore path.**
 - [x] Add driver suspend/resume hooks to the lifecycle contract; test quiesce/restore per driver. **Driver trait has suspend/resume with default implementations; AHCI, NVMe, virtio-blk, virtio-net, audio, display implement them. Boot-time test exercises suspend_all/resume_all on started devices (10 suspended, 9 resumed — AHCI resume timeout is a known issue); `DRIVER_SUSPEND_RESUME_OK` marker printed.**
 - [x] Add system sleep path: save context, flush storage, low-power devices, ACPI sleep entry, wake on event. **`power::sleep_s3()` implements S3 entry (suspend devices, write SLP_TYP+SLP_EN to PM1a/PM1b, halt); `power::sleep_path_check()` verifies S3/S4/S5 availability and prints `SLEEP_PATH_OK`. Wake path not testable in QEMU (requires host interaction); full sleep/resume cycle needs future task with AML evaluation and device state restoration.**
@@ -422,5 +449,21 @@ hardware). Physical NIC validation is pending hardware availability.
 - Binary Windows driver compatibility, WDM/KMDF compatibility, or plug-and-play parity.
 - Treating USB camera parsing as proof of physical UVC streaming.
 - Claiming GPU compute or 3D acceleration before a concrete device driver, command submission model and conformance tests exist.
- 
- 
+
+## Peripheral class contracts (documented, not implemented)
+
+### Boot-device menu (bootloader-owned)
+- Owner: bootloader (external ootloader crate / custom boot chain), not the kernel.
+- Required behavior: enumerate bootable storage controllers/volumes (AHCI/NVMe/virtio-blk/USB mass storage when available), show a deterministic menu on BIOS/UEFI, default to last-selected device with timeout, pass selected boot device identity to kernel handoff.
+- Evidence needed: bootloader screenshot/serial log showing two devices and selected boot target; kernel boot log identifies selected device. No kernel-side claim until that exists.
+
+### Printers (USB class 0x07) and scanners (separate class)
+- Printer: interface class 0x07; bulk OUT for data, optional bulk IN for status; minimal command subset (GET_DEVICE_ID/GET_PORT_STATUS, vendor command set documented per device). Validation plan: QEMU usb-printer or equivalent emulation, enumerate interface/endpoints, send test page bytes, observe port status/timeouts/reset.
+- Scanner: not UVC camera; vendor-specific or class-specific scan protocol. Contract must define scan session state machine, resolution/format negotiation, bounded image buffer ownership, cancellation/timeout, and error mapping. Validation plan: QEMU/emulated scanner device or named physical device; no "supported" claim without capture evidence.
+- Both remain Unsupported until driver + tests exist.
+
+### Security tokens / biometrics (separate classes)
+- HID token: HID input/output reports for OTP challenge/response; bounded report size, timeout, explicit user-presence flow; secrets never logged.
+- CCID smart card: USB CCID + APDU (ISO 7816) transaction contract; slot/power/ATR state machine, timeout/reset, secure buffer zeroization.
+- Fingerprint/biometric: vendor-specific capture/verify contract; template storage boundary, liveness/timeout/error semantics, no raw template export.
+- Validation plan: emulated HID/CCID device where possible, otherwise named physical hardware; failure-path tests for timeout/malformed report/removal. Unsupported until implemented.

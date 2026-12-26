@@ -1,7 +1,7 @@
 # TASK-17 — Performance Telemetry and Benchmark Framework
 
 - Priority: P1
-- Status: **Completed** — Phase A-D implemented and verified; Phase E/F pending
+- Status: In progress — Phases A-D done and verified; Phase E/F partially closed (CI `verify-bench` correctness gate wired, baseline report present with unsupported=unavailable + overhead note). Fresh commit-linked BIOS/UEFI evidence refresh still required for final closure.
 - Depends on: TASK-01, TASK-10
 - Coordinates with: TASK-13, TASK-14, TASK-15, TASK-16 and later performance tasks
 

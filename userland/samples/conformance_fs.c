@@ -260,6 +260,49 @@ static void check_user_buffer_boundaries(void) {
     }
 }
 
+/* Reboot persistence sentinel: if a previous boot wrote the sentinel on the
+   block-backed volume, verify it now (second boot) and print
+   FS_REBOOT_PERSIST_OK. Always (re)write the sentinel so a following boot can
+   verify it. This is exercised by xtask's two-boot test. */
+static void check_reboot_persistence(void) {
+    const char *path = "C:\\Shakilla\\reboot.txt";
+    const char *data = "REBOOT1";
+    HANDLE rf = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (rf != INVALID_HANDLE_VALUE) {
+        char buf[16];
+        DWORD got = 0;
+        if (ReadFile(rf, buf, sizeof(buf), &got, 0) && got == 7) {
+            BOOL ok = TRUE;
+            for (int i = 0; i < 7; i++) {
+                if (buf[i] != data[i]) {
+                    ok = FALSE;
+                }
+            }
+            if (ok) {
+                print("FS_REBOOT_PERSIST_OK\r\n");
+            } else {
+                fail("reboot_persist_content");
+            }
+        } else {
+            fail("reboot_persist_read");
+        }
+        CloseHandle(rf);
+    }
+    HANDLE wf = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (wf == INVALID_HANDLE_VALUE) {
+        fail("reboot_persist_create");
+        return;
+    }
+    DWORD n = 0;
+    expect_true("reboot_persist_write", WriteFile(wf, data, 7, &n, 0));
+    if (n != 7) {
+        fail("reboot_persist_write_length");
+    }
+    expect_true("reboot_persist_close", CloseHandle(wf));
+}
+
 /* Persistence across reboots: write data to disk, re-open from disk, and
    verify the content matches. Tests that data written via the block-backed
    volume survives re-initialization (simulating reboot). Uses a flat path
@@ -366,6 +409,8 @@ void check_conformance_files(void) {
     check_writable_files();
     check_user_buffer_boundaries();
     check_persistence();
+    check_conformance_vol();
+    check_reboot_persistence();
     check_disk_full();
     check_io_error();
 }

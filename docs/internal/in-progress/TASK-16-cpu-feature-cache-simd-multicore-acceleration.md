@@ -1,7 +1,7 @@
 # TASK-16 — CPU Feature Detection, Cache Locality, SIMD and Multi-Core Acceleration
 
 - Priority: P2
-- Status: In progress — Phases A-F done; open checklist items gated on TASK-13/TASK-17 and physical hardware
+- Status: In progress — Phases A-F done; open QEMU-verifiable evidence items gated on TASK-17 (TASK-13 gate cleared). Cache-locality measurement is blocked on physical hardware (not active backlog).
 - Evidence: `docs/public/architecture-overview.md` (Boot flow; Scheduler and threads; CPU capability discovery; Fast memory fill/copy), `docs/internal/subsystems/cpu.md`
 - Depends on: TASK-10, TASK-13, TASK-14
 
@@ -36,10 +36,7 @@ Phases A-F are done. Remaining open checklist items are gated: context-switch la
 
 Phase C baselines (single-CPU, before SMP start): `fxsave`, `fxrstor`,
 `memset 16 KiB`, `memcpy 16 KiB` and an uncontended spinlock acquire+release,
-each with warm-up and 15 samples summarized as min/median/mean/max. Context
-switch and syscall round-trip latency are explicitly not measured yet: the
-PIT-backed clock is 10 ms, so any sub-millisecond number would be fabricated
-until TASK-17 provides a high-resolution monotonic timer.
+each with warm-up and 15 samples summarized as min/median/mean/max. Sub-millisecond context-switch latency is now measured through the TASK-17 TSC clock (see `docs/public/reports/baseline/TASK-17-baseline-report.md`, context-switch min/median/mean 490/501/598 ns on the documented QEMU run) and is no longer claimed from the 10 ms PIT fallback. Syscall round-trip latency is still not reported as a dedicated benchmark.
 
 Phase D added `memory::fastmem`: scalar reference, SSE2 and ERMS string
 variants for page fill/copy, dispatched once per boot from CPU 0's capability
@@ -114,7 +111,7 @@ already prevents AVX use while `CR4.OSXSAVE` is clear.
 - [x] Establish benchmark baselines for memory zero/copy, page allocation, context switching and selected real kernel workloads. (benchmarks documented in TASK-17 baseline report: memset SSE2, memcpy SSE2, frame-alloc/free, context-switch, spinlock, fxsave-512B; all use 5 warmup + 100 samples with TSC high-resolution timer from Phase A)
 - [x] Add scalar reference and optimized SIMD variants for measured hot paths only.
 - [x] Add differential tests over aligned, unaligned, zero-length, boundary and randomized inputs.
-- [ ] Measure cache locality, false sharing, lock contention and memory-bandwidth effects. (per-CPU scheduler counters are cache-line padded; scaling test covers scheduler serialization; quantitative cache measurements need physical hardware because QEMU TCG does not model caches)
+- [blocked/physical-hw] Measure cache locality, false sharing, lock contention and memory-bandwidth effects on physical hardware. QEMU TCG does not model caches, so quantitative measurements cannot be produced in QEMU; this is not active backlog. Structural cache work is complete (per-CPU scheduler counters are cache-line padded; SMP scaling test covers scheduler serialization).
 - [x] Test on QEMU CPU models with restricted features and on named physical CPUs where available. (`qemu64` and `-cpu max`; no physical CPU available in this environment)
 - [x] Record compiler flags, CPU model, microcode/virtualization state, frequency policy, sample count and variance. (documented in TASK-17 baseline report JSON output and serial log; QEMU version, CPU model, virtualization state, frequency policy embedded in benchmark metadata)
 - [x] Require repeatable performance gains without correctness or worst-case latency regression. (SSE2 beats scalar on min/median/max in every recorded run; formal tolerance bands arrive with TASK-17)
@@ -156,9 +153,7 @@ Verification commands:
 | Reproducible material improvement, no regression | `[bench] fastmem ...` in three runs: SSE2 ~2x faster than scalar for 4 KiB zero (13.3k vs 30.3k cycles) and copy (18.6k vs 38.9k), with lower min, median and max. |
 | Cache and multi-core claims backed by measurement | No cache-performance claim is made: QEMU TCG has no cache model, so only the structural cache-line padding is applied. Multi-core scaling is measured (`SMP_SCALE`) and reported honestly as ~1.0 intra-process, attributed to `ProcessState.owner` (TASK-13). |
 
-Known limits: no physical hardware is available in this environment; TSC is
-uncalibrated; QEMU TCG timing is not representative; context-switch/syscall
-latency and formal regression bands wait for TASK-17.
+Known limits: no physical hardware is available in this environment; QEMU TCG timing is not representative; TSC frequency is calibrated against PIT but remains virtualized/QEMU-dependent; syscall round-trip latency is not yet a dedicated benchmark; formal regression bands and CI performance thresholds remain TASK-17 Phase E work (correctness gates only).
 
 ## Out of scope
 

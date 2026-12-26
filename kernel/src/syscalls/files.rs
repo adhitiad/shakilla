@@ -14,6 +14,22 @@ const UNICODE_STRING_SIZE: usize = 0x10;
 const MAX_PATH_BYTES: usize = 512;
 const IMAGE_PREFIX: &str = "C:/Shakilla/";
 
+/// Allocate a slot in `state.volume_files` for `open_file`, reusing a freed
+/// (`None`) slot when one exists so closed handles don't leak the table.
+fn allocate_volume_slot(state: &mut ProcessState, open_file: crate::fs::volume::OpenFile) -> usize {
+    match state.volume_files.iter().position(|slot| slot.is_none()) {
+        Some(index) => {
+            state.volume_files[index] = Some(open_file);
+            index
+        }
+        None => {
+            let index = state.volume_files.len();
+            state.volume_files.push(Some(open_file));
+            index
+        }
+    }
+}
+
 /// Read a NUL-terminated UTF-16 string from validated user memory.
 fn read_wstr(space: &crate::memory::paging::AddressSpace, va: u64, max_units: usize) -> Result<String, i32> {
     if va == 0 || max_units == 0 || max_units > 0x10000 {
@@ -153,8 +169,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             if let Some(volume) = state.volume.as_mut() {
                 match volume.create(&path) {
                     Ok(open_file) => {
-                        let index = state.volume_files.len();
-                        state.volume_files.push(open_file);
+                        let index = allocate_volume_slot(state, open_file);
 
                         let handle = match ht::allocate(&mut state.handles) {
                             Some(handle) => handle,
@@ -173,12 +188,12 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                             }),
                         ) {
                             // Roll back the volume file entry.
-                            state.volume_files.remove(index);
+                            state.volume_files[index] = None;
                             return Outcome::Status(STATUS_NO_MEMORY);
                         }
                         if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
                             ht::remove(&mut state.handles, handle);
-                            state.volume_files.remove(index);
+                            state.volume_files[index] = None;
                             return Outcome::Status(status);
                         }
                         let mut iosb = [0u8; 16];
@@ -285,8 +300,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
         if let Some(volume) = state.volume.as_mut() {
             match volume.open(&path) {
                 Ok(Some(open_file)) => {
-                    let index = state.volume_files.len();
-                    state.volume_files.push(open_file);
+                    let index = allocate_volume_slot(state, open_file);
                     let handle = match ht::allocate(&mut state.handles) {
                         Some(handle) => handle,
                         None => return Outcome::Status(STATUS_NO_MEMORY),
@@ -301,12 +315,12 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                             writable: write_access,
                         }),
                     ) {
-                        state.volume_files.remove(index);
+                        state.volume_files[index] = None;
                         return Outcome::Status(STATUS_NO_MEMORY);
                     }
                     if let Err(status) = user::write_u64(&state.space, handle_ptr, handle as u64) {
                         ht::remove(&mut state.handles, handle);
-                        state.volume_files.remove(index);
+                        state.volume_files[index] = None;
                         return Outcome::Status(status);
                     }
                     let mut iosb = [0u8; 16];

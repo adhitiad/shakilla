@@ -90,18 +90,22 @@ pub struct HidDevice {
     pub address: u8,
     /// Interface number.
     pub interface_number: u8,
+    /// HID interface protocol (1 = keyboard boot protocol, 2 = mouse).
+    pub protocol: u8,
     /// Endpoint address for interrupt IN endpoint.
     pub endpoint_address: u8,
-    /// Maximum packet size.
-    pub max_packet_size: u8,
+    /// Maximum interrupt IN packet size (wMaxPacketSize bits 10:0).
+    pub max_packet_size: u16,
     /// Poll interval (milliseconds).
     pub interval: u8,
     /// Index into INTERRUPT_TRANSFERS table (for interrupt IN polling).
     pub interrupt_index: Option<usize>,
 }
 
+/// Maximum number of HID devices tracked by the stack.
+pub const HID_MAX_DEVICES: usize = 4;
 /// Global HID device list.
-pub static mut HID_DEVICES: [Option<HidDevice>; 4] = [None; 4];
+pub static mut HID_DEVICES: [Option<HidDevice>; HID_MAX_DEVICES] = [None; HID_MAX_DEVICES];
 static mut HID_DEVICE_COUNT: u8 = 0;
 
 /// Initialize HID subsystem.
@@ -141,15 +145,27 @@ fn hid_process_input_report(device: &mut HidDevice, report: &[u8]) {
         return;
     }
 
-    // Determine if this is keyboard or mouse based on report size
-    if report.len() >= 8 {
-        // Keyboard report: 8 bytes (1 modifier + 1 reserved + 6 key codes)
-        process_keyboard_report(device, &report[..8]);
-    }
-
-    if report.len() >= 3 {
-        // Mouse report: 3+ bytes (buttons + X + Y)
-        process_mouse_report(device, &report[..report.len()]);
+    // The interface protocol distinguishes boot keyboards from mice. Reports
+    // are not ambiguous by length alone: an 8-byte keyboard report is also
+    // >= 3 bytes and used to be misread as a mouse report.
+    match device.protocol {
+        1 => {
+            if report.len() >= 8 {
+                process_keyboard_report(device, &report[..8]);
+            }
+        }
+        2 => {
+            if report.len() >= 3 {
+                process_mouse_report(device, report);
+            }
+        }
+        _ => {
+            if report.len() >= 8 {
+                process_keyboard_report(device, &report[..8]);
+            } else if report.len() >= 3 {
+                process_mouse_report(device, report);
+            }
+        }
     }
 }
 

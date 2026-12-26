@@ -101,5 +101,8 @@ pub fn finish_syscall(processes: &mut Vec<Process>, current_idx: &mut usize) {
         if index < *current_idx {
             *current_idx -= 1;
         }
+        // Other CPUs' CURRENT_PROCESS slots name slots above the removed one;
+        // shift them down so they don't dispatch against the wrong process.
+        super::fixup_process_indices(index);
     }
 }

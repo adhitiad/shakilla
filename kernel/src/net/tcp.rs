@@ -346,6 +346,11 @@ pub fn make_ack(local_port: u16, remote_port: u16, seq: u32, ack: u32, window: u
 }
 
 /// Create TCP segment with payload data for socket send.
+///
+/// Kept for the future TCP implementation (connection state, handshake,
+/// sequence numbers). Not yet wired into the socket layer; TCP sends return
+/// `STATUS_NOT_SUPPORTED` until then.
+#[allow(dead_code)]
 pub fn make_segment_with_data(local_port: u16, remote_port: u16, data: &[u8]) -> alloc::vec::Vec<u8> {
     let header_size = TcpHeader::SIZE;
     let mut seg = alloc::vec![0u8; header_size + data.len()];

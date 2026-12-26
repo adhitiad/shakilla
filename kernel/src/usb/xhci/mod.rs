@@ -18,6 +18,7 @@
 //! - [`slot`]: slot/EP0 context layout, root hub port operations and the
 //!   Enable Slot / Address Device commands.
 //! - [`control`]: EP0 control transfers (SETUP/DATA/STATUS chain).
+//! - [`interrupt`]: interrupt IN endpoint rings for HID input polling.
 //! - [`enumerate`]: port enumeration and the `XHCI_OK` / `XHCI_FAIL` markers.
 //!
 //! Completions are polled (no interrupt handler): QEMU processes commands and
@@ -27,12 +28,14 @@
 
 mod control;
 mod enumerate;
+mod interrupt;
 mod regs;
 mod ring;
 mod slot;
 
 pub use control::xhci_control_transfer;
 pub use enumerate::xhci_enumerate_ports;
+pub use interrupt::xhci_interrupt_poll;
 pub use regs::{XHCI_PROG_IF, XHCI_USB_CLASS, XHCI_USB_SUBCLASS};
 pub use slot::{SlotInfo, MAX_TRACKED_SLOTS};
 
@@ -350,6 +353,12 @@ impl XhciController {
             if let Some(entry) = self.poll_event() {
                 if entry.ev_type == ring::EVENT_COMMAND_COMPLETE {
                     return Ok(entry);
+                }
+                // Transfer events for configured interrupt endpoints can
+                // interleave with a command completion; deliver them instead
+                // of dropping the report.
+                if entry.ev_type == ring::EVENT_TRANSFER {
+                    interrupt::handle_transfer_event(self.db_base, entry);
                 }
                 continue;
             }

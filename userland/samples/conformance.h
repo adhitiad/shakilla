@@ -66,6 +66,18 @@ __declspec(dllimport) int __stdcall CreateProcessA(const char *, char *, void *,
                                                    void *, PROCESS_INFORMATION *);
 __declspec(dllimport) HANDLE __stdcall GetCurrentProcess(void);
 __declspec(dllimport) HANDLE __stdcall GetCurrentThread(void);
+
+/* Socket surface: kernel32 pass-throughs over the NT socket syscalls. These
+   return raw NTSTATUS, not Win32 errors (documented deviation), so checks
+   assert status values directly instead of using expect_false. */
+__declspec(dllimport) int __stdcall socket(int, int, int);
+__declspec(dllimport) int __stdcall send(int, const void *, int);
+__declspec(dllimport) int __stdcall recv(int, void *, int);
+__declspec(dllimport) int __stdcall closesocket(int);
+
+/* Raw NTSTATUS values the socket pass-throughs return on failure. */
+#define NT_STATUS_ACCESS_VIOLATION (-1073741819) /* 0xC0000005 */
+#define NT_STATUS_INVALID_PARAMETER (-1073741811) /* 0xC000000D */
 __declspec(dllimport) DWORD __stdcall TlsAlloc(void);
 __declspec(dllimport) int __stdcall TlsFree(DWORD);
 __declspec(dllimport) int __stdcall TlsSetValue(DWORD, void *);
@@ -116,6 +128,8 @@ void expect_alloc_fail(const char *name, LPVOID got, DWORD err, DWORD want_error
 /* Suite entry points. */
 void run_conformance(HANDLE stdout_handle);
 void check_conformance_files(void);
+void check_conformance_net(void);
+void check_conformance_vol(void);
 void check_conformance_proc(void);
 void check_conformance_memory(void);
 

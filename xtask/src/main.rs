@@ -48,6 +48,9 @@ enum Cmd {
         /// initramfs and kernel (run `xtask build` first)
         #[arg(long)]
         no_build: bool,
+        /// Opt-in crash-kill approximation (not power-loss): kill QEMU after FS_PERSIST_OK then reboot and require FS_REBOOT_PERSIST_OK.
+        #[arg(long)]
+        crash_persist: bool,
         /// Extra arguments passed to qemu-system-x86_64 (for debugging)
         #[arg(last = true)]
         qemu_args: Vec<String>,
@@ -82,12 +85,13 @@ fn main() -> Result<()> {
             release,
             smp,
             no_build,
+            crash_persist,
             qemu_args,
         } => {
             if !no_build {
                 build::build_userland_and_initramfs()?;
             }
-            qemu::run_test(&firmware, release, smp, &qemu_args, no_build)?;
+            qemu::run_test(&firmware, release, smp, &qemu_args, no_build, crash_persist)?;
         }
         Cmd::Lint => {
             lint::run()?;

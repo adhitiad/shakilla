@@ -13,12 +13,19 @@ pub fn read_fat_entry<B: BlockDevice>(
     let offset = fat_offset_for(geometry, cluster);
     let mut buf = [0u8; SECTOR_SIZE];
     dev.read_sector(sector, &mut buf)?;
+    let (b0, b1) = if offset + 1 < SECTOR_SIZE {
+        (buf[offset], buf[offset + 1])
+    } else {
+        let mut buf2 = [0u8; SECTOR_SIZE];
+        dev.read_sector(sector + 1, &mut buf2)?;
+        (buf[offset], buf2[0])
+    };
     if geometry.fat12 {
-        let raw = u16::from_le_bytes([buf[offset], buf[offset + 1]]) as u32;
+        let raw = u16::from_le_bytes([b0, b1]) as u32;
         let entry = if cluster % 2 == 0 { raw & 0xFFF } else { raw >> 4 };
         Ok(entry)
     } else {
-        Ok(u16::from_le_bytes([buf[offset], buf[offset + 1]]) as u32)
+        Ok(u16::from_le_bytes([b0, b1]) as u32)
     }
 }
 
@@ -33,21 +40,33 @@ pub fn write_fat_entry<B: BlockDevice>(
     let offset = fat_offset_for(geometry, cluster);
     let mut buf = [0u8; SECTOR_SIZE];
     dev.read_sector(sector, &mut buf)?;
-    if geometry.fat12 {
-        let raw = u16::from_le_bytes([buf[offset], buf[offset + 1]]) as u32;
-        let new_raw = if cluster % 2 == 0 {
+    let crosses = offset + 1 >= SECTOR_SIZE;
+    let mut buf2 = [0u8; SECTOR_SIZE];
+    if crosses {
+        dev.read_sector(sector + 1, &mut buf2)?;
+    }
+    let b0 = buf[offset];
+    let b1 = if crosses { buf2[0] } else { buf[offset + 1] };
+    let raw = u16::from_le_bytes([b0, b1]) as u32;
+    let new_raw = if geometry.fat12 {
+        if cluster % 2 == 0 {
             (raw & 0xF000) | (value & 0xFFF)
         } else {
-            (raw & 0x0FFF) | ((value << 4) & 0xF000)
-        };
-        buf[offset] = new_raw as u8;
-        buf[offset + 1] = (new_raw >> 8) as u8;
+            (raw & 0x000F) | ((value & 0xFFF) << 4)
+        }
     } else {
-        let val16 = value as u16;
-        buf[offset] = val16 as u8;
-        buf[offset + 1] = (val16 >> 8) as u8;
+        value & 0xFFFF
+    };
+    let bytes = (new_raw as u16).to_le_bytes();
+    buf[offset] = bytes[0];
+    if crosses {
+        buf2[0] = bytes[1];
+        dev.write_sector(sector, &buf)?;
+        dev.write_sector(sector + 1, &buf2)
+    } else {
+        buf[offset + 1] = bytes[1];
+        dev.write_sector(sector, &buf)
     }
-    dev.write_sector(sector, &buf)
 }
 
 /// Cari kluster bebas pertama dari `start`.

@@ -254,7 +254,11 @@ serial.
 firmware leftovers. IRQ1 is dispatched through the driver framework to the
 PS/2 keyboard driver, which reads port `0x60` and translates the scancode into
 the kernel keyboard buffer. The US layout table covers letters, digits,
-punctuation, space, Enter and Backspace; Shift and Caps Lock adjust case. `NtReadFile` on stdin reads COM2
+punctuation, space, Enter and Backspace; Shift and Caps Lock adjust case.
+Separately, xHCI HID keyboards deliver 8-byte boot reports through a polled
+interrupt-IN TRB ring (`usb/xhci/interrupt.rs`): `usb_poll()` drains the
+completion event, re-arms the TRB and dispatches the report to the HID
+keyboard handler (`[USB HID] Key: ...`). `NtReadFile` on stdin reads COM2
 (`0x2F8`), not the PS/2 buffer, and blocks until the requested bytes arrive or
 a bounded timeout elapses (~10 s, measured on the PIT tick clock). The timeout
 exists so the QEMU stdin test never hangs forever when the injector does not
@@ -355,10 +359,13 @@ model. The full contract and the versioned hardware support matrix live in
 
 Current framework-managed devices: VGA text console, PS/2 keyboard, UHCI host
 controller (adopted from the USB subsystem), ATA PIO disk (legacy-owned by the
-filesystem volume), virtio-blk over the legacy virtio PCI transport, polled
-AHCI and NVMe storage controllers, AC'97 audio output, and the firmware linear
-framebuffer through the display contract. Storage, networking, xHCI, graphics,
-audio capture and peripheral milestones are tracked in the support matrix.
+filesystem volume), virtio-blk over the legacy virtio PCI transport (sync + bounded
+async slot path exposed through the `kernel/src/block_io/` contract), polled
+AHCI and NVMe storage controllers, AC'97 audio output, xHCI (EP0 enumeration
+plus polled HID interrupt-IN endpoint), and the firmware linear framebuffer
+through the display contract. Storage, networking, xHCI bulk/isochronous
+endpoints, graphics, audio capture and peripheral milestones are tracked in the
+support matrix.
 
 ## Syscall interface (`arch/syscall.rs`, `syscalls/`)
 
@@ -779,7 +786,11 @@ with `-display none`, COM1 serial to a log file and COM2 attached as the
 `45458` by default and overridable with `SHAKILLA_STDIN_PORT`. The stdin
 injector polls the serial log for the guest's `STDIN_READY` marker, connects
 to the chardev socket, sends the test byte and waits for the `STDIN_OK`
-acknowledgement — every wait is bounded by the QEMU deadline. If no native
+acknowledgement — every wait is bounded by the QEMU deadline. Before the COM2
+byte is released, the injector also sends `sendkey h` over the QEMU HMP
+monitor (TCP port `45459`, overridable with `SHAKILLA_MONITOR_PORT`) and waits
+for `XHCI_HID_INPUT_OK`, which is printed only when the xHCI HID interrupt-IN
+completion path decodes a non-empty boot keyboard report. If no native
 QEMU is found, it writes a bash script under `target/`, translates paths to
 `/mnt/<drive>/...`, copies the image to `/tmp/shakilla-boot.img` inside WSL
 (direct boot from drvfs failed) and runs QEMU there; the serial log and QEMU
