@@ -16,6 +16,7 @@
 
 pub mod bootfb;
 pub mod buffer;
+pub mod compositor;
 pub mod contract;
 mod selftest;
 
