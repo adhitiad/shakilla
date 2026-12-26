@@ -286,6 +286,11 @@ graphics layer (TASK-19):
   with `DisplayError::TooLarge`) and `as_surface()` for bounds-checked drawing.
   `selftest.rs` runs a deterministic off-screen-only check at display register
   time and prints `GRAPHICS_SURFACE_OK` (or `GRAPHICS_SURFACE_FAIL <reason>`).
+- `compositor.rs` / `frame.rs` (Phase B): bounded software compositor
+  (ordered layers, clipping, damage union, no compose heap allocation) and
+  `FrameTracker`/`FrameStats` (fixed 32-sample window, monotonic `now_ns()`,
+  dropped-frame counter). `register()` runs their self-tests and prints
+  `GRAPHICS_COMPOSITOR_OK` (or `GRAPHICS_COMPOSITOR_FAIL <reason>`).
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.

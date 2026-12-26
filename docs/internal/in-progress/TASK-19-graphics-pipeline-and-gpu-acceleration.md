@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A surface foundation landed; rest not started)
+- Status: In progress (Phase A surface foundation and Phase B software compositor/frame lifecycle landed; GPU/accel not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -39,7 +39,8 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 
 - [x] Document display, surface, buffer and presentation contracts. (Phase A: `SurfaceBuffer`/`MAX_SURFACE_BYTES` + display contract code; evidence note below.)
 - [x] Establish a framebuffer software-rendering path with bounds and pixel-format tests. (Phase A: off-screen bounds/pixel-format/stride tests in `selftest.rs`.)
-- [ ] Implement a basic compositor with clipping, damage tracking and bounded allocation.
+- [x] Implement a basic compositor with clipping, damage tracking and bounded allocation. (Phase B: `compositor.rs` bounded ordered layers/clipping/damage union, no compose heap allocation; `GRAPHICS_COMPOSITOR_OK` self-test.)
+- [x] Add frame lifecycle/stats with measurable frame time and dropped-frame counting (software path). (Phase B: `FrameTracker`/`FrameStats`, fixed 32-sample window, monotonic `now_ns()`; no GPU presentation queue.)
 - [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
 - [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
@@ -58,6 +59,15 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
   - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 244 source files: OK`, exit 0). Note: unrelated dirty `xtask/src/build.rs` emitted 6 compile warnings while building xtask; lint result itself passed.
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **compiled (exit 0) but NOT clean**: 2 warnings from unrelated dirty `kernel/src/loader/map.rs` (`span`, `page_span` unused). 0 errors. No warnings/errors from `kernel/src/drivers/display/*`. Does not satisfy the 0-warning rule because of unrelated dirty file.
   - `cargo run -p xtask -- test` — **NOT VERIFIED (QEMU did not run)**. Kernel/image build completed (same 2 unrelated `loader/map.rs` warnings), then xtask selected WSL QEMU path and exited `0xffffffff` before boot markers. No serial markers observed (`GRAPHICS_SURFACE_OK` / `FRAMEBUFFER_OK` / `USER_EXIT_OK` not observed). Not boot proof; blocker appears environment/WSL-QEMU execution plus dirty-worktree warning noise.
+
+## Phase B evidence (2026-12-26)
+
+- Scope delivered (Phase B only): bounded software compositor (`DamageRect`, ordered `Layer`s, `compose()` clipping/damage union, `MAX_LAYERS=8`, no compose heap allocation) and frame lifecycle stats (`FrameTracker`/`FrameStats`, fixed 32-sample window, dropped-frame counter, monotonic `now_ns()`). Self-tests run at display register and print `GRAPHICS_COMPOSITOR_OK` / `GRAPHICS_COMPOSITOR_FAIL <reason>`. No GPU/virtio-gpu, multi-GPU, accelerated 2D, device-loss/command validation for GPU, or perf claims beyond software/QEMU evidence.
+- Markers: `GRAPHICS_SURFACE_OK`, `GRAPHICS_COMPOSITOR_OK` (and failures `GRAPHICS_SURFACE_FAIL` / `GRAPHICS_COMPOSITOR_FAIL`).
+- Commands / results (run 2026-12-26, dirty worktree with many unrelated modified files; only docs changed for this task):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 246 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; no `warning:`/`error:` lines). 0 warnings, 0 errors.
+  - `cargo run -p xtask -- test` — **NOT FULLY PASSING in this dirty worktree** (exit 1, QEMU exited 1; expected 33). Serial log observed `GRAPHICS_SURFACE_OK` and `GRAPHICS_COMPOSITOR_OK` (also `USB_ENUMERATION_OK`, `DRIVER_MODEL_OK`, `VIRTIO_BLK_OK`, `AHCI_OK`, `NVME_OK`, `AUDIO_OK`), but ended after `AUDIO_OK` and did **not** show `FRAMEBUFFER_OK` or `USER_EXIT_OK`. Not attributable to docs-only changes; run was contaminated by unrelated dirty kernel/xtask/userland modifications present in the worktree. Not boot proof for full suite.
 
 ## Acceptance criteria
 
