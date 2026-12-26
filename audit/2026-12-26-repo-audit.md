@@ -57,7 +57,7 @@ panic found).
   - **Fix:** Move `exception_context`/`current_veh_index`/`veh_stack_ptr`/`veh_pointers_va` onto `Thread`, or record the dispatching thread id and only treat faults from *that* thread as recursive.
   - **If we skip it:** Any two threads of one process faulting within one dispatch window end the run; VEH is unusable in multithreaded programs.
 
-- [ ] **5. The VEH return trampoline is broken on first use** (`kernel/src/process.rs:171-193`, `kernel/src/syscalls/exceptions.rs:88,447`)
+- [x] **5. The VEH return trampoline is broken on first use** — FIXED: trampoline page mapped without `PAGE_NX` (`PAGE_USER | PAGE_WRITABLE` to write, then `PAGE_USER` read-only+executable); trampoline bytes are `mov r10, rax; mov al, 0x16; syscall; ret` — copies handler's disposition (in RAX) to R10 (arg2), loads SSN 0x16 (`NtExceptionComplete`) into RAX, then syscalls. (`kernel/src/process.rs:171-193`)
   - **What this is:** A faulting handler's `ret` lands on a fixed user page at `0xFFF0_0000` containing `syscall; ret` (`0F 05 C3`); the trampoline should call `NtExceptionComplete` with the disposition.
   - **Problem:** (a) The page is mapped/re-protected `PAGE_USER | PAGE_NX` — the comment says "read-only + executable" but `PAGE_NX` (bit 63) means *no-execute*, so the fetch faults. (b) The trampoline never loads a syscall number: RAX on entry holds the handler's return value (disposition 0/1/other), but the syscall entry reads the SSN from RAX. Disposition 0 executes as SSN 0 (`NtTerminateProcess`), 1 as SSN 1 (`NtReadFile`) — never `NtExceptionComplete` (0x16). Either way the run dies with `USER EXCEPTION` + exit 35. Marked "Implemented" in `docs/public/api-reference.md:100-102` but "Not exercised"; no shipped sample registers a VEH.
   - **Fix:** Map/protect without `PAGE_NX`; make the trampoline bytes set the SSN and move the disposition into R10 (`B0 16` + move RAX→R10 + `0F 05 C3`). Add the conformance test the docs ask for (with finding 4's fix, on a second thread).
@@ -325,13 +325,13 @@ Completed fixes (verified green): socket pointer validation + register mapping
 (3), `volume_files` slot leak on close (15), UVC zero-length descriptor guard
 (11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
 BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
-`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, and per-thread
-VEH dispatch state (4).
+`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, per-thread
+VEH dispatch state (4), and VEH return trampoline (5).
 
-Remaining (still broken): VEH trampoline (5), ISR print self-deadlock (8),
-process termination semantics (9), and the remaining Should/Nice items.
+Remaining (still broken): ISR print self-deadlock (8), process termination
+semantics (9), and the remaining Should/Nice items.
 
-Suggested next order: 5 → 8 → 9 → the rest of Should → Nice when touching
+Suggested next order: 8 → 9 → the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned

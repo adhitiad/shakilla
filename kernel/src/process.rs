@@ -7,7 +7,7 @@ use crate::drivers::block::AnyBlock;
 use crate::fs::volume::Volume;
 use crate::fs::writable::WritableFs;
 use crate::loader::{self, LoadedModule};
-use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
+use crate::memory::paging::{AddressSpace, ADDR_MASK, PAGE_USER, PAGE_WRITABLE};
 use crate::memory::vm::{VmKind, VmList, VmState};
 use crate::sched::thread::{Thread, ThreadState};
 use crate::syscalls::registry::Registry;
@@ -169,11 +169,13 @@ pub fn start() -> ! {
     main_thread.tls = Vec::new();
 
     // Map the exception-return trampoline page: one user page containing
-    // `syscall; ret` (machine code 0F 05 C3). VEH handlers return through this
-    // page to report their disposition back to the kernel.
+    // `mov r10, rax; mov al, 0x16; syscall; ret`. VEH handlers return through this
+    // page to report their disposition back to the kernel. The disposition
+    // (handler return value) is in RAX; we copy it to R10 (arg2), load SSN
+    // 0x16 (NtExceptionComplete) into RAX, then syscall.
     // SAFETY: `EXCEPTION_TRAMPOLINE_ADDR` is a fixed, page-aligned user address
     // reserved for the trampoline. The frame is zeroed by the allocator.
-    if space.map_new_page(EXCEPTION_TRAMPOLINE_ADDR as u64, PAGE_USER | PAGE_WRITABLE | PAGE_NX).is_none() {
+    if space.map_new_page(EXCEPTION_TRAMPOLINE_ADDR as u64, PAGE_USER | PAGE_WRITABLE).is_none() {
         fatal("failed to map exception trampoline page");
     }
     let trampoline_phys = match space.translate(EXCEPTION_TRAMPOLINE_ADDR as u64) {
@@ -183,12 +185,17 @@ pub fn start() -> ! {
     let trampoline_virt = crate::memory::frame::phys_to_virt(trampoline_phys) as *mut u8;
     // SAFETY: `trampoline_virt` points to a freshly allocated, mapped page.
     unsafe {
-        *trampoline_virt.add(0) = 0x0F; // syscall
-        *trampoline_virt.add(1) = 0x05;
-        *trampoline_virt.add(2) = 0xC3; // ret
+        *trampoline_virt.add(0) = 0x48; // mov r10, rax (REX.W + MOV r/m64, r64)
+        *trampoline_virt.add(1) = 0x89;
+        *trampoline_virt.add(2) = 0xC2; // modrm: r10 = rax
+        *trampoline_virt.add(3) = 0xB0; // mov al, imm8
+        *trampoline_virt.add(4) = 0x16; // SSN = NtExceptionComplete (0x16)
+        *trampoline_virt.add(5) = 0x0F; // syscall
+        *trampoline_virt.add(6) = 0x05;
+        *trampoline_virt.add(7) = 0xC3; // ret
     }
     // Make the page read-only + executable (no write) after publishing code.
-    if space.protect_page(EXCEPTION_TRAMPOLINE_ADDR as u64, PAGE_USER | PAGE_NX).is_err() {
+    if space.protect_page(EXCEPTION_TRAMPOLINE_ADDR as u64, PAGE_USER).is_err() {
         fatal("failed to protect exception trampoline page");
     }
     if vm
