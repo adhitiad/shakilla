@@ -232,9 +232,10 @@ fn find_free(bm: &mut Bitmap, max_frame: usize) -> Option<usize> {
             let bit = free_mask.trailing_zeros() as usize;
             let frame = word_index * 64 + bit;
             // Only the last scanned word can contain a free bit past the
-            // limit; earlier words are fully inside it.
+            // limit; earlier words are fully inside it. Skip bits past the
+            // limit instead of aborting the whole scan.
             if frame >= max_frame {
-                return None;
+                continue;
             }
             bm.next_word = (word_index + 1) % words;
             return Some(frame);

@@ -228,8 +228,13 @@ pub fn register_cpu(apic_id: u32, cpu: usize) {
 /// Logical CPU index of the calling CPU, resolved from its local APIC ID.
 /// Defaults to the bootstrap processor when the table has no entry.
 pub fn current_cpu() -> usize {
-    match CPU_OF_APIC[id() as usize].load(Ordering::Relaxed) {
-        u8::MAX => 0,
-        index => index as usize,
+    let id = id();
+    if id < 256 {
+        match CPU_OF_APIC[id as usize].load(Ordering::Relaxed) {
+            u8::MAX => 0,
+            index => index as usize,
+        }
+    } else {
+        0
     }
 }

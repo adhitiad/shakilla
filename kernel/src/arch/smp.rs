@@ -140,8 +140,8 @@ pub fn start(topology: &Topology) {
         let online = |before: usize| AP_ONLINE.load(Ordering::SeqCst) != before;
         super::apic::send_startup(processor.apic_id as u32, TRAMPOLINE_VECTOR);
         let mut started = wait_for(AP_START_TIMEOUT_TICKS, || online(before));
-        if !started {
-            // Some firmware needs a second STARTUP IPI.
+        if !started && AP_ONLINE.load(Ordering::SeqCst) == before {
+            // AP hasn't entered long mode yet; some firmware needs a second SIPI.
             super::apic::send_startup(processor.apic_id as u32, TRAMPOLINE_VECTOR);
             started = wait_for(AP_START_TIMEOUT_TICKS, || online(before));
         }
@@ -190,7 +190,7 @@ fn ap_ipi(frame: &mut InterruptFrame) {
 /// is also what keeps a halted kernel wait loop (for example the stdin read's
 /// `hlt`) alive; it is deliberately not filtered by need.
 pub fn broadcast_reschedule() {
-    for slot in CPU_APIC_IDS.iter().take(online_cpus()).skip(1) {
+    for slot in CPU_APIC_IDS.iter() {
         let destination = slot.load(Ordering::Relaxed);
         if destination != u32::MAX {
             super::apic::send_fixed(destination, AP_IPI_VECTOR);

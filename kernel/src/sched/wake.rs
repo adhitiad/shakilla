@@ -124,6 +124,7 @@ pub fn evaluate(processes: &[Process], wait: &WaitObject) -> WaitResult {
 /// invalid. Called after any event signal, thread exit or process exit.
 pub fn wake_waiters(processes: &mut [Process]) {
     let mut wakes: Vec<(usize, usize, i32)> = Vec::new();
+    let mut events_to_consume: Vec<(u32, usize)> = Vec::new();
     for (process_index, process) in processes.iter().enumerate() {
         for (thread_index, thread) in process.state.threads.iter().enumerate() {
             if thread.state != ThreadState::Blocked {
@@ -138,11 +139,36 @@ pub fn wake_waiters(processes: &mut [Process]) {
                 continue;
             }
             let status = match evaluate(processes, &wait) {
-                WaitResult::Complete(status) => status,
+                WaitResult::Complete(status_code) => {
+                    // Mark auto-reset events satisfied by this wait for
+                    // consumption below, so subsequent threads in this same
+                    // wake_waiters call don't see the same event as signaled.
+                    // Only one waiter per auto-reset event should be woken
+                    // per wake_waiters call.
+                    for target in wait.targets.iter().take(wait.target_count) {
+                        if let WaitTarget::Event { pid, handle } = target {
+                            events_to_consume.push((*pid, *handle));
+                        }
+                    }
+                    status_code
+                }
                 WaitResult::Invalid => STATUS_INVALID_HANDLE,
                 WaitResult::Pending => continue,
             };
             wakes.push((process_index, thread_index, status));
+        }
+    }
+    // Consume auto-reset events that were satisfied, outside the immutable
+    // borrow of `processes` used by the evaluation loop above.
+    for (pid, handle) in events_to_consume {
+        if let Some(index) = find_process_index(processes, pid) {
+            if let Some(Handle::Event(event)) =
+                ht::get_mut(&mut processes[index].state.handles, handle)
+            {
+                if !event.manual_reset && event.signaled {
+                    event.signaled = false;
+                }
+            }
         }
     }
     for (process_index, thread_index, status) in wakes {

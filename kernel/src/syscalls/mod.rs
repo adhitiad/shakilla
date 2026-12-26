@@ -230,11 +230,6 @@ pub fn dispatch(frame: &mut SyscallFrame) {
     // writable filesystem and the VGA preview.
     crate::usb::uvc_consumer::consume_pending(&mut processes[current_idx].state.writable_fs);
 
-    let preempt = {
-        let state = &mut processes[current_idx].state;
-        crate::sched::should_preempt(state)
-    };
-
     let outcome = match frame.rax as u32 {
         SSN_NT_TERMINATE_PROCESS => {
             process::terminate_process(&mut processes, current_idx, frame)
@@ -395,7 +390,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             frame.rax = status as u32 as u64;
             let state = &mut processes[current_idx].state;
             state.threads[state.current].frame.rax = frame.rax;
-            if preempt && crate::sched::has_other_ready(state) {
+            if crate::sched::should_preempt(state) {
                 match crate::sched::schedule(&mut processes, &mut current_idx, frame, cpu) {
                     crate::sched::ScheduleResult::Switched(root) => {
                         // SAFETY: `root` is the target process's PML4 root and

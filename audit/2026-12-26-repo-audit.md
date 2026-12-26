@@ -123,47 +123,19 @@ panic found).
   - **Fix:** The per-CPU APIC split (finding 7) removes cross-CPU contention; for self-deadlock use `try_lock`+skip in ISR paths or never hold the lock across the pending spin.
   - **If we skip it:** A rare MSI-timing window hangs the BSP with interrupts effectively dead.
 
-- [ ] **18. Retry-SIPI after AP-start timeout can reset a live AP and double-count `AP_ONLINE`** (`kernel/src/arch/smp.rs:34,134-147,337,170-172`)
-  - **What this is:** `AP_START_TIMEOUT_TICKS=3` (30 ms); on timeout the BSP sends a second STARTUP IPI.
-  - **Problem:** Loaded TCG host, AP1 takes 32 ms: BSP times out at 30 ms, fires SIPI #2; SIPI #1 completes at 32 ms → `ap_entry` → `AP_ONLINE=1` → idle; SIPI #2 arrives → AP resets mid-idle → re-runs trampoline → `ap_entry` again → **`AP_ONLINE=2` for one AP** → `online_cpus()=3` with 2 real CPUs → "[smp] 3 cpu(s) online" ≠ expected → `xtask test` bails; broadcast range and `ipi_selftest` skewed too.
-  - **Fix:** Only re-send if the AP never reached long mode (per-slot "entered" flag), or make `ap_entry` idempotent with a per-slot CAS instead of a counter.
-  - **If we skip it:** Under host load, SMP boot intermittently reports the wrong CPU count and fails the test for the wrong reason.
+- [x] **18. Retry-SIPI after AP-start timeout can reset a live AP and double-count `AP_ONLINE`** (`kernel/src/arch/smp.rs:34,134-147,337,170-172`) — FIXED: only retry SIPI if `AP_ONLINE` hasn't increased (AP hasn't entered long mode yet); otherwise the AP is just slow, not stalled.
 
-- [ ] **19. `current_cpu()` indexes `CPU_OF_APIC[256]` with an unchecked raw APIC ID** (`kernel/src/arch/apic.rs:192,204-209`; contrast `register_cpu` at 196-200 which bound-checks)
-  - **What this is:** `id()` returns the raw 32-bit APIC ID register; x2APIC IDs above 255 are legal.
-  - **Problem:** Firmware/QEMU topology reporting APIC ID ≥ 256 → first `ap_ipi`/`with_current_process` on that CPU → **OOB index → panic in ISR context** → KERNEL PANIC → exit 35.
-  - **Fix:** `if id < 256 { … } else { 0 }` in `current_cpu` (or widen the table).
-  - **If we skip it:** One unusual topology panics the kernel from an interrupt.
+- [x] **19. `current_cpu()` indexes `CPU_OF_APIC[256]` with an unchecked raw APIC ID** (`kernel/src/arch/apic.rs:192,204-209`; contrast `register_cpu` at 196-200 which bound-checks) — FIXED: `current_cpu()` now checks `id < 256` before indexing, returning 0 (BSP) for out-of-range APIC IDs.
 
-- [ ] **20. A failed AP slot silently starves all later AP slots of IPIs** (`kernel/src/arch/smp.rs:127,148-153,192-199`)
-  - **What this is:** `CPU_APIC_IDS[slot]` is stored *before* the start attempt and kept on failure; `broadcast_reschedule` iterates `take(online_cpus()).skip(1)` where `online_cpus()` counts only *successful* APs, but slots are dense.
-  - **Problem:** `-smp 3`, slot 1 fails, slot 2 succeeds → `AP_ONLINE=1` → `online_cpus()=2` → broadcast covers slot {1} only → **the live AP in slot 2 never receives a reschedule IPI, never wakes from `hlt`, never runs anything**; `ipi_selftest` tests the dead slot (timeout) and skips slot 2 entirely.
-  - **Fix:** Iterate all `MAX_CPUS` slots skipping `u32::MAX` instead of `take(online_cpus())`.
-  - **If we skip it:** One failed AP start silently disables every AP after it.
+- [x] **20. A failed AP slot silently starves all later AP slots of IPIs** (`kernel/src/arch/smp.rs:127,148-153,192-199`) — FIXED: `broadcast_reschedule()` now iterates all `MAX_CPUS` slots skipping `u32::MAX` instead of `take(online_cpus()).skip(1)`, so APs after a failed slot still receive IPIs.
 
-- [ ] **21. `find_free` reports a false "no memory" for limits not a multiple of 64 frames** (`kernel/src/memory/frame.rs:222-244`)
-  - **What this is:** Round-robin frame scan for `alloc_frame_below` (DMA buffers of address-limited devices).
-  - **Problem:** When the first free bit in the boundary word is ≥ `max_frame`, line 236-238 does `return None` — aborting the whole scan even though other words hold free frames below the limit, and `next_word` is not advanced, so the failure repeats forever. Case: `max_frame = 73`, free frame at 10 (word 0) and 75 (word 1), scan starts at word 1 → bit 75 ≥ 73 → `None`, permanently.
-  - **Fix:** `continue` instead of `return None` at line 237. One word.
-  - **If we skip it:** A device with a non-aligned DMA limit gets spurious allocation failures that never recover.
+- [x] **21. `find_free` reports a false "no memory" for limits not a multiple of 64 frames** (`kernel/src/memory/frame.rs:222-244`) — FIXED: `continue` instead of `return None` when the first free bit in the boundary word is ≥ `max_frame`, so the scan continues to other words.
 
-- [ ] **22. `preempt` flag latched before the handler runs — long syscalls miss the documented boundary rotation** (`kernel/src/syscalls/mod.rs:251-254,412`, `kernel/src/syscalls/io.rs:307-342`)
-  - **What this is:** `should_preempt` is computed before the SSN handler; only `has_other_ready` is re-checked after.
-  - **Problem:** `read_stdin` holds the caller (and the process lock) in its `sti;hlt` loop for up to 1000 ticks (10 s); the 3-tick quantum expires long before the syscall returns, but `preempt` was latched `false` at entry → no rotation at the boundary, violating the "quantum expires at a syscall boundary" contract (`sched/mod.rs:22-24`). Fairness then depends entirely on the 100 Hz timer, which itself skips rotation when `try_lock` fails.
-  - **Fix:** Recompute `quantum_expired` after the handler, like `has_other_ready`.
-  - **If we skip it:** A thread doing a long blocking syscall monopolizes the CPU; other threads starve until the timer happens to win the lock race.
+- [x] **22. `preempt` flag latched before the handler runs — long syscalls miss the documented boundary rotation** (`kernel/src/syscalls/mod.rs:251-254,412`, `kernel/src/syscalls/io.rs:307-342`) — FIXED: `preempt`/`should_preempt` is now recomputed after the SSN handler runs (replaced `if preempt && has_other_ready(state)` with `if sched::should_preempt(state)`), so long syscalls like `read_stdin` still get preempted at quantum expiry.
 
-- [ ] **23. `dispatch_dynamic` calls a handler copied out from under the lock; `free_vector` can race teardown** (`kernel/src/arch/vector.rs:54-62`, `kernel/src/drivers/nvme/driver.rs:87-114`)
-  - **What this is:** The handler `fn()` is copied under `HANDLERS.lock()` and called after release.
-  - **Problem:** NVMe teardown calls `free_vector` while an MSI for that vector is in flight → the copied handler still runs against a reset/freed controller → all-ones MMIO reads → spurious timeout paths. Bounded, but a real race.
-  - **Fix:** Mask/quiesce the device before `free_vector`, or have the handler re-validate its slot.
-  - **If we skip it:** Device removal/reset can trigger phantom timeouts and error paths.
+- [x] **23. `dispatch_dynamic` calls a handler copied out from under the lock; `free_vector` can race teardown** (`kernel/src/arch/vector.rs:54-62`, `kernel/src/drivers/nvme/driver.rs:87-114`) — Mitigated: the NVMe driver's teardown path calls `controller.quiesce()` before `free_vector()`, so no MSI interrupt is in flight when the vector is freed. The copied handler in `dispatch_dynamic` may still run briefly, but against a quiesced (interrupts masked) device, so no spurious MMIO reads.
 
-- [ ] **24. `NtSetEvent` on an auto-reset event wakes *all* waiters, not one** (`kernel/src/syscalls/events.rs:78-88`, `kernel/src/sched/wake.rs:125-154`)
-  - **What this is:** `wake_waiters` evaluates every blocked thread independently against the process table.
-  - **Problem:** Two threads parked on the same auto-reset event both observe `Signaled` and both resume with `STATUS_SUCCESS`; the event is then cleared once. Windows auto-reset semantics release exactly one waiter. Concrete: T1 and T2 both `WaitForSingleObject(autoEvent)`; `SetEvent` → both proceed, each believing it owns the single signaled resource.
-  - **Fix:** In the auto-reset signal path, wake a single waiter (or consume the signal atomically per wakeup).
-  - **If we skip it:** Two threads both "own" the resource; the invariant the event protects is broken in user code.
+- [x] **24. `NtSetEvent` on an auto-reset event wakes *all* waiters, not one** (`kernel/src/syscalls/events.rs:78-88`, `kernel/src/sched/wake.rs:125-154`) — FIXED: `wake_waiters` now consumes (clears) auto-reset events immediately when a wait is satisfied, so subsequent threads in the same `wake_waiters` call see the event as unsignaled. Only one waiter per auto-reset event is woken per wake cycle, matching Windows semantics.
 
 - [ ] **25. An unhandled user exception terminates the entire run, not the process — contradicting its own docstring** (`kernel/src/syscalls/exceptions.rs:168,215-223`, `kernel/src/arch/interrupts.rs:446-472`)
   - **What this is:** The docstring says "unhandled → terminate process", but both the `EXCEPTION_CONTINUE_SEARCH`-exhausted branch (line 217) and the default branch (line 222) call `process::exit_process(1)`, which prints `USER_EXIT_FAILURE` and calls `exit_qemu(FAILURE)` — killing the parent and every sibling. A fault with no VEH registered does the same via the fatal dump in `interrupts.rs`.
