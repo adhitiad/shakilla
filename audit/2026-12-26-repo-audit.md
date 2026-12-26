@@ -63,7 +63,7 @@ panic found).
   - **Fix:** Map/protect without `PAGE_NX`; make the trampoline bytes set the SSN and move the disposition into R10 (`B0 16` + move RAX→R10 + `0F 05 C3`). Add the conformance test the docs ask for (with finding 4's fix, on a second thread).
   - **If we skip it:** The first VEH user kills the run; the feature stays dead while docs say "Implemented".
 
-- [ ] **6. Reaping shifts process indices without fixing other CPUs' `CURRENT_PROCESS`; two paths index it unguarded** (`kernel/src/syscalls/reap.rs:84-104`, `kernel/src/syscalls/mod.rs:174,245,249,455`, `kernel/src/syscalls/preempt.rs:113,119`) — confirmed independently by two audit passes
+- [x] **6. Reaping shifts process indices without fixing other CPUs' `CURRENT_PROCESS`; two paths index it unguarded** (`kernel/src/syscalls/reap.rs:84-104`, `kernel/src/syscalls/mod.rs:174,245,249,455`, `kernel/src/syscalls/preempt.rs:113,119`) — confirmed independently by two audit passes — FIXED: `fixup_process_indices(reaped)` in `mod.rs:231-243` decrements every `CURRENT_PROCESS[cpu]` slot `> reaped`; called from `reap.rs:106` after each `processes.remove(index)`.
   - **What this is:** Each CPU remembers its running process as a *table index* in `CURRENT_PROCESS[cpu]`. `finish_syscall` (every syscall, every CPU) `remove()`s reapable zombies and adjusts only the calling CPU's index.
   - **Problem:** Concrete (2 CPUs): processes P0..P5 exist, CPU0 runs P0 (slot 0), CPU1 runs P5 (slot 5). P0 runs a syscall that reaps a zombie at index 2 → P5 shifts to index 4, table length 5 → CPU1's next syscall loads `CURRENT_PROCESS[1]=5` → `processes[5]` is out of bounds → **index panic (kernel halt)**, or with a longer table: no panic but silent corruption — CPU1 validates pointers/handles against the *wrong* process's address space while its CR3 still holds the old one, and writes `frame.rax` into the wrong thread. `rotate_locked` runs the same unchecked index from timer/IPI context. `with_current_process` uses safe `.get_mut(idx)` — the hot paths are the inconsistent ones.
   - **Fix:** In the removal loop, decrement every `CURRENT_PROCESS[cpu]` slot `> index` (the static array is reachable via `super::CURRENT_PROCESS`), or store stable PIDs per CPU and resolve at use; also bounds-check `current_idx` in `dispatch`.
@@ -324,14 +324,15 @@ Completed fixes (verified green): socket pointer validation + register mapping
 (1, 2, 38), FAT12 odd-cluster mask + self-test + multi-cluster conformance test
 (3), `volume_files` slot leak on close (15), UVC zero-length descriptor guard
 (11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
-BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25).
+BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), and stale
+`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`.
 
-Remaining (still broken): stale `CURRENT_PROCESS` index after reap (6), VEH
-trampoline + per-process state (4, 5), ISR print self-deadlock (8), process
-termination semantics (9), and the remaining Should/Nice items.
+Remaining (still broken): VEH trampoline + per-process state (4, 5), ISR print
+self-deadlock (8), process termination semantics (9), and the remaining
+Should/Nice items.
 
-Suggested next order: 6 → 4/5 → 8 → 9 → the rest of Should → Nice when
-touching those files anyway.
+Suggested next order: 4/5 → 8 → 9 → the rest of Should → Nice when touching
+those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
 scaffolding: the five `create_file` handle-install blocks ~120 lines, the
