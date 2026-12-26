@@ -67,7 +67,9 @@ fn present_to_optional_device(
 }
 
 pub(super) fn run_selftest() -> bool {
-    present_composes_and_presents() && fallback_when_no_device()
+    present_composes_and_presents()
+        && compose_error_does_not_present()
+        && fallback_when_no_device()
 }
 
 fn fail(reason: &'static str) -> bool {
@@ -171,6 +173,38 @@ fn present_composes_and_presents() -> bool {
     }
     if surface.get_pixel(0, 0) != Ok(super::contract::Rgb::BLACK) {
         return fail("outside");
+    }
+    true
+}
+
+fn compose_error_does_not_present() -> bool {
+    let mut device = match MockDisplay::new(4, 4) {
+        Ok(device) => device,
+        Err(_) => return fail("error-device-alloc"),
+    };
+    let bad_info = super::contract::SurfaceInfo {
+        width: 2,
+        height: 2,
+        pitch: 8,
+        bytes_per_pixel: 4,
+        format: super::contract::PixelFormat::Rgb,
+        byte_len: 16,
+    };
+    let bad_layer = Layer {
+        info: bad_info,
+        bytes: &[],
+        src: super::contract::Rect::new(0, 0, 1, 1),
+        dst_x: 0,
+        dst_y: 0,
+    };
+    let result = present_to_device(&mut device, &[bad_layer]);
+    match result {
+        Err(DisplayError::BufferTooSmall) => {}
+        Err(_) => return fail("error-wrong-kind"),
+        Ok(_) => return fail("error-unexpected-ok"),
+    }
+    if device.present_count != 0 {
+        return fail("error-presented");
     }
     true
 }

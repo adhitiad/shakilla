@@ -291,9 +291,6 @@ pub fn run_test(
     let disk = crate::build::workspace_root()
         .join("target")
         .join("disk.img");
-    if !crash_persist {
-        crate::build::ensure_disk_img()?;
-    }
     // Use the persistent FAT disk as the virtio-blk device when present so the
     // volume mount (virtio path) and crash-persist test share the same image.
     let virtio_disk = if disk.is_file() {
