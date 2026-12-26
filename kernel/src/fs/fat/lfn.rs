@@ -10,7 +10,7 @@ use crate::fs::fat::bpb::{ATTR_ARCHIVE, ATTR_DIRECTORY, ATTR_LFN, PATH_SEP};
 pub fn lfn_checksum(entry: &[u8]) -> u8 {
     let mut sum: u8 = 0;
     for i in 0..11 {
-        sum = ((sum >> 1) + (sum << 7)) + entry[i];
+        sum = ((sum & 1) << 7).wrapping_add(sum >> 1).wrapping_add(entry[i]);
     }
     sum
 }
