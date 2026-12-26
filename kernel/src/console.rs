@@ -59,8 +59,15 @@ pub fn init() {
 }
 
 /// Write raw bytes to the console (serial). `\n` is translated to `\r\n`.
+///
+/// Uses `try_lock` so this never blocks: if the serial lock is held by an
+/// interrupted context (for example a syscall in progress when an IRQ fires),
+/// the write is silently skipped rather than deadlocking the ISR.
 pub fn write_bytes(bytes: &[u8]) {
-    let mut guard = SERIAL.lock();
+    let mut guard = match SERIAL.try_lock() {
+        Some(g) => g,
+        None => return,
+    };
     let Some(port) = guard.as_mut() else {
         return;
     };

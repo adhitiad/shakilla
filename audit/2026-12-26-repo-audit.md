@@ -75,7 +75,7 @@ panic found).
   - **Fix:** Per-CPU `LocalApic` slot (or make `id()`/`eoi()` touch the calling CPU's own MSR/MMIO instead of the global), plus the bounds check in finding 19.
   - **If we skip it:** `-smp > 1` is broken on default QEMU: APs stop responding, ring-3 threads on APs are never preempted, and the docs claim it works.
 
-- [ ] **8. `kprintln!` inside an IRQ handler can self-deadlock on the SERIAL mutex** (`kernel/src/console.rs:62-73`, `kernel/src/arch/interrupts.rs:402-410,446-470`, trigger example `kernel/src/syscalls/reap.rs:75-76`)
+- [x] **8. `kprintln!` inside an IRQ handler can self-deadlock on the SERIAL mutex** — FIXED: `write_bytes` now uses `try_lock` instead of `lock`, so an ISR that fires while the serial lock is held by the interrupted context silently skips printing instead of spinning forever (`kernel/src/console.rs:62-73`).
   - **What this is:** `write_bytes` holds `SERIAL.lock()` across the UART THR busy-wait (~87 µs/byte at 115200, milliseconds per line). The unhandled-IRQ path (`interrupts.rs:405`) and the fatal-dump path (447-470) print *from the ISR*.
   - **Problem:** Any CPU is inside `kprintln` — e.g. `finish_syscall`'s `print_vm_snapshot("reap", …)` runs under the process lock on *every* process exit — when an unclaimed IRQ line fires on that same CPU (a driver unmasks a line whose handler returns `false`, or a shared INTx) → ISR calls `kprintln` → `SERIAL.lock()` is held by the interrupted context on this CPU → `spin::Mutex` is not reentrant → **ISR spins forever, TICKS freezes, whole system hangs**.
   - **Fix:** Never print from ISR context (count unhandled IRQs, report at the next syscall boundary), or make the console ISR-safe (per-CPU buffer + `try_lock` drain).
@@ -326,12 +326,13 @@ Completed fixes (verified green): socket pointer validation + register mapping
 (11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
 BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
 `CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, per-thread
-VEH dispatch state (4), and VEH return trampoline (5).
+VEH dispatch state (4), VEH return trampoline (5), and ISR print self-deadlock
+(8) via `try_lock` in `write_bytes`.
 
-Remaining (still broken): ISR print self-deadlock (8), process termination
-semantics (9), and the remaining Should/Nice items.
+Remaining (still broken): process termination semantics (9), and the remaining
+Should/Nice items.
 
-Suggested next order: 8 → 9 → the rest of Should → Nice when touching
+Suggested next order: 9 → the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
