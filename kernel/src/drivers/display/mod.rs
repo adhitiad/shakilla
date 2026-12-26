@@ -15,6 +15,7 @@
 //! TASK-19 owns the composition layer above it.
 
 pub mod bootfb;
+pub mod buffer;
 pub mod contract;
 
 use crate::drivers::framework::device::{Device, Resource};

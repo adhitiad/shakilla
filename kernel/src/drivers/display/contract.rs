@@ -25,6 +25,8 @@ pub enum DisplayError {
     InvalidBpp,
     /// Buffer shorter than `pitch * height`.
     BufferTooSmall,
+    /// Requested allocation exceeds the bounded surface limit.
+    TooLarge,
     /// Pixel format has no writer.
     UnsupportedFormat,
     /// Coordinate or rectangle outside the surface.
