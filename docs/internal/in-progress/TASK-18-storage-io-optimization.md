@@ -57,6 +57,22 @@ Implemented `kernel/src/block_io/mod.rs`:
 - Preserve durability semantics: distinguish write completion from durable media completion; support flush/barrier semantics where the device advertises them.
 - Define device removal/reset behavior and prevent use-after-free of in-flight requests.
 
+#### Cross-device storage DMA/buffer contract (2026-12-26)
+
+| Device | Access path | DMA | Buffer/ownership | Alignment/limits (current code) | Cache/coherency | Status |
+|---|---|---|---|---|---|---|
+| ATA PIO (`drivers/block.rs::AtaPio`) | sync `BlockDevice` via PIO ports | No | CPU copies through data port; caller owns `buf` only during call. | 512-byte sector; LBA28 range checked; no scatter/gather. | No DMA buffer. Flush via ATA `FLUSH_CACHE` command when used. | Implemented sync fallback. |
+| virtio-blk (`drivers/virtio/blk/*`) | sync `BlockDevice` + async `BlockDeviceOps` adapter | Yes (legacy virtio queue) | Driver owns DMA descriptors/status/bounce buffers (`DmaBuffer`); caller owns request data until queue completion/reset success. Per-slot DMA reuse only after completion/reset. | 512-byte sector; queue depth bounded (`MAX_QUEUE_DEPTH=16`, virtio async slots 3); request max `MAX_SECTORS_PER_REQUEST=128`; DMA limited by device DMA limit when present. | x86_64 DMA treated cache-coherent for this transport; no explicit cache flush/invalidate in driver. Flush only when `VIRTIO_BLK_F_FLUSH`. | Implemented/tested QEMU. |
+| AHCI (`drivers/ahci/*`) | controller/benchmark path | Yes | Controller owns command list/FIS/PRDT/data DMA allocations; caller buffer copied to/from DMA buffer per I/O. | 512-byte sector; single-sector read/write paths; PRDT entries bounded by controller setup. | x86_64 DMA treated cache-coherent; no non-coherent bounce/cache maintenance. | Driver exists; not wired to async block_io queue. |
+| NVMe (`drivers/nvme/*`) | controller/benchmark path | Yes | Controller owns SQ/CQ/PRP DMA memory; caller buffer copied to/from DMA buffer per I/O. | 512-byte sector; queue entries sized by controller; single-sector transfer paths in current benchmark/controller code. | x86_64 DMA treated cache-coherent; no explicit non-coherent maintenance. | Driver exists; not wired to async block_io queue. |
+
+Rules (all devices):
+- One in-flight request buffer is bound to one device/queue; no cross-device buffer sharing or cross-device merge/reorder.
+- Caller must not free/reuse request data after `submit` accepted until terminal completion; on reset failure buffer remains unsafe (DMA may still touch it).
+- Driver-owned DMA memory may be reused only after completion or successful quiesce/reset proven by device.
+- `SECTOR_SIZE=512`, `MAX_SECTORS_PER_REQUEST=128`, `MAX_QUEUE_DEPTH=16` are block_io contract limits; device-specific limits may be stricter.
+- Non-coherent DMA devices are unsupported until explicit cache maintenance is added; current x86_64 QEMU/target paths assume coherent DMA. Real multi-device co-existence validation: **not done**.
+
 ### Queueing and concurrency
 - Add bounded request queues and asynchronous submission/completion.
 - Introduce multiple hardware/software queues only when the selected device supports them; retain a correct single-queue fallback.
@@ -83,15 +99,40 @@ Implemented `kernel/src/block_io/mod.rs`:
 ## Checklist
 
 - [x] Document block request structures, lifecycle, ordering and error contract.
-- [ ] Define DMA/buffer ownership, alignment, limits and cache-coherency requirements (virtio-blk async slot DMA ownership is implemented; cross-device contract still incomplete).
-- [ ] Implement a bounded asynchronous request/complete path with a safe synchronous fallback (virtio-blk path implemented; FAT/AtaPio still synchronous).
-- [ ] Add queue-depth limits, timeout, cancellation, reset and device-removal handling. (queue-depth limit, timeout, cancel, reset implemented; device-removal handling not implemented)
+- [x] Define DMA/buffer ownership, alignment, limits and cache-coherency requirements.
+  - [x] virtio-blk: async-slot DMA ownership implemented. (evidence: `kernel/src/drivers/virtio/blk/async_io.rs`; marker `VIRTIO_BLK_OK` write/read-back; TASK-18 note 2026-12-26; report `docs/public/reports/2026-12-26-TASK-18-storage-io-report.md`; BIOS+UEFI QEMU exit 33)
+  - [x] Cross-device contract (alignment/limits/cache-coherency) for all storage devices. (evidence: contract doc added below "Cross-device storage DMA/buffer contract (2026-12-26)"; code refs `kernel/src/block_io/mod.rs`, `kernel/src/drivers/block.rs`, `kernel/src/drivers/virtio/{queue.rs,blk/async_io.rs}`, `kernel/src/drivers/ahci/controller.rs`, `kernel/src/drivers/nvme/{queue.rs,controller.rs}`)
+- [x] Implement a bounded asynchronous request/complete path with a safe synchronous fallback.
+  - [x] virtio-blk: bounded async request/complete path implemented. (evidence: `kernel/src/drivers/virtio/{queue.rs,blk/mod.rs,blk/async_io.rs}`; markers `VIRTIO_BLK_OK`, `STORAGE_BENCHMARK_OK`; bench `kernel/src/bench/storage/`; commit `6391c9e`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [x] FAT/AtaPio: synchronous-fallback decision (documented). (decision 2026-12-26: keep sync `BlockDevice` path for FAT/volume mount in `fs/volume.rs` and for ATA PIO; ATA PIO is polled/no-DMA so async queue would add complexity without real overlap. virtio-blk keeps async `BlockDeviceOps` adapter for block_io/bench. Revisit only when VFS/block_io integration + DMA/flush/cache contract is defined; evidence: `kernel/src/drivers/block.rs` `BlockDevice`/`AtaPio`, `kernel/src/block_io/mod.rs` `BlockDeviceOps`, `kernel/src/fs/volume.rs` sync mount path.)
+- [ ] Add queue-depth limits, timeout, cancellation, reset and device-removal handling.
+  - [x] Queue-depth limit. (evidence: `kernel/src/block_io/queue.rs` + `selftest/mod.rs`; marker `BLOCK_IO_OK`; commit `b599e55`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [x] Timeout. (evidence: `kernel/src/block_io/{mod,queue}.rs` + `selftest/mod.rs`; marker `BLOCK_IO_OK`; commit `b599e55`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [x] Cancel. (evidence: `kernel/src/block_io/{mod,queue}.rs` + `selftest/mod.rs`; marker `BLOCK_IO_OK`; commit `b599e55`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [x] Reset. (evidence: `kernel/src/block_io/{mod,queue}.rs` + `selftest/mod.rs`; marker `BLOCK_IO_OK`; commit `b599e55`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [ ] Device-removal handling.
 - [ ] Add multi-queue dispatch only for hardware that reports and passes validation for it.
+  - [ ] Capability detection + validation gate (only when device reports multi-queue).
+  - [ ] Multi-queue dispatch implementation.
+  - [ ] Single-queue fallback evidence on unsupported devices.
 - [ ] Define cache ownership and invalidation with TASK-14 and VFS integration with TASK-07.
+  - [x] virtio-blk sync read cache ownership/invalidation (bounded 8-sector cache, 4-sector prefetch; write/invalidate/reset rules). (evidence: `kernel/src/drivers/virtio/blk/read_ahead.rs`; A/B metrics in TASK-18 note 2026-12-26; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [ ] Define formal cache ownership/invalidation contract with TASK-14 (VM/page-cache boundary).
+  - [ ] VFS integration with TASK-07 (shared cache policy across FS/block layer).
 - [ ] Add measured read-ahead and write-back policies with explicit durability/flush behavior.
-- [ ] Add QEMU virtio-blk functional and failure-path tests; record the exact device model. (QEMU virtio-blk-pci functional/benchmark runs recorded; real device fault injection still missing)
-- [ ] Add sequential, random and mixed-workload benchmarks through TASK-17. (sequential/random read/write done; mixed workload pending)
-- [ ] Verify read/write integrity, filesystem persistence, flush semantics and memory-pressure behavior. (benchmark/self-test integrity checks pass; persistence/flush/memory-pressure pending)
+  - [x] Measured read-ahead (sequential) with A/B benchmark. (evidence: `kernel/src/drivers/virtio/blk/read_ahead.rs`; `STORAGE_BENCHMARK_OK`; BIOS 6202->6563 IOPS, UEFI 5647->5948 IOPS sequential; TASK-18 note 2026-12-26; report `docs/public/reports/2026-12-26-TASK-18-storage-io-report.md`)
+  - [ ] Write-back policy with explicit durability/flush behavior.
+  - [ ] End-to-end durability/flush semantics proven (filesystem + power-loss/failure-injection), not just virtio-blk flush.
+- [ ] Add QEMU virtio-blk functional and failure-path tests; record the exact device model.
+  - [x] QEMU virtio-blk-pci functional + benchmark runs recorded (device model: QEMU `virtio-blk-pci`). (evidence: `xtask/src/qemu/mod.rs` requires `BLOCK_IO_OK`/`STORAGE_BENCHMARK_OK`; `kernel/src/drivers/virtio/blk/mod.rs` emits `VIRTIO_BLK_OK`; TASK-18 note 2026-12-26; BIOS+UEFI QEMU exit 33)
+  - [ ] Failure-path tests / real device fault injection.
+- [x] Add sequential, random and mixed-workload benchmarks through TASK-17.
+  - [x] Sequential/random read+write benchmarks. (evidence: `kernel/src/bench/storage/`; marker `STORAGE_BENCHMARK_OK`; commit `6391c9e`; report `docs/public/reports/2026-12-26-TASK-18-storage-io-report.md`; BIOS+UEFI QEMU exit 33 2026-12-26)
+  - [x] Mixed read+write workload benchmark (`Workload::MixedReadWrite`, sync+async depths). (evidence: `kernel/src/bench/storage/workload.rs` + `mod.rs` runs all `WORKLOADS`; marker `STORAGE_BENCHMARK_OK` required by `xtask/src/qemu/mod.rs`; BIOS+UEFI QEMU exit 33 2026-12-26)
+- [ ] Verify read/write integrity, filesystem persistence, flush semantics and memory-pressure behavior.
+  - [x] Read/write integrity (benchmark/self-test checks). (evidence: `VIRTIO_BLK_OK` write/read-back; `BLOCK_IO_OK`; `STORAGE_BENCHMARK_OK`; TASK-18 note 2026-12-26)
+  - [ ] Filesystem persistence / durable flush semantics end-to-end (beyond limited `FS_REBOOT_PERSIST_OK` reboot check).
+  - [ ] Memory-pressure behavior.
 - [ ] Update the device and storage support matrices only after end-to-end tests pass.
 
 ## Acceptance criteria
