@@ -133,9 +133,9 @@ pub fn bind(socket: i32, addr: &[u8], addr_len: i32) -> i32 {
             return STATUS_INVALID_PARAMETER;
         }
 
-        // Parse port from buffer (little-endian for network order)
+        // Parse port from buffer (network byte order: sin_port at bytes [2..4])
         let port = u16::from_be(
-            ((addr[6] as u16) << 8) | (addr[7] as u16)
+            ((addr[2] as u16) << 8) | (addr[3] as u16)
         );
         s.local_port = port;
 

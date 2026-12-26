@@ -81,7 +81,7 @@ panic found).
   - **Fix:** Never print from ISR context (count unhandled IRQs, report at the next syscall boundary), or make the console ISR-safe (per-CPU buffer + `try_lock` drain).
   - **If we skip it:** A single stray IRQ during any kernel print hangs the entire machine with no diagnostic.
 
-- [ ] **9. `bind()` reads the port from the wrong offset** (`kernel/src/net/socket.rs:138-142`)
+- [x] **9. `bind()` reads the port from the wrong offset** — FIXED: `bind` now reads `addr[2..4]` for `sin_port`, matching `connect` (`kernel/src/net/socket.rs:136-139`).
   - **What this is:** `sockaddr_in` is `sin_family[0..2]`, `sin_port[2..4]` (network order), `sin_addr[4..8]`.
   - **Problem:** `bind` parses the port from `addr[6..8]` — the last two bytes of `sin_addr`. `connect` (line 186) correctly uses `addr[2..4]`, so the two disagree. Case: an app binds `sin_port=0x1027`, `sin_addr=127.0.0.1` → the kernel extracts port `from_be(0x0001) = 1`; the socket lands on port 1 no matter what the app asked.
   - **Fix:** Read `addr[2..4]` in `bind`, same as `connect`. One line.
@@ -327,12 +327,12 @@ Completed fixes (verified green): socket pointer validation + register mapping
 BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
 `CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, per-thread
 VEH dispatch state (4), VEH return trampoline (5), and ISR print self-deadlock
-(8) via `try_lock` in `write_bytes`.
+(8) via `try_lock` in `write_bytes`, and `bind()` port offset (9).
 
-Remaining (still broken): process termination semantics (9), and the remaining
+Remaining (still broken): process termination semantics, and the remaining
 Should/Nice items.
 
-Suggested next order: 9 → the rest of Should → Nice when touching
+Suggested next order: 10 → the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
