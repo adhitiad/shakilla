@@ -18,6 +18,7 @@ pub mod bootfb;
 pub mod buffer;
 pub mod compositor;
 pub mod contract;
+pub mod frame;
 mod selftest;
 
 use crate::drivers::framework::device::{Device, Resource};
@@ -34,6 +35,10 @@ pub fn provide_boot_framebuffer(
 /// Register the display devices and drivers with the framework.
 pub fn register() {
     selftest::run();
+    let compositor_ok = compositor::run_selftest() && frame::run_selftest();
+    if compositor_ok {
+        crate::kprintln!("GRAPHICS_COMPOSITOR_OK");
+    }
     let Some((addr, len)) = bootfb::adopted_window() else {
         return;
     };
