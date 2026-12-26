@@ -6,7 +6,7 @@
 //! Semua operasi memerlukan `&mut self` karena block device tidak aman untuk
 //! diakses bersamaan tanpa kunci.
 
-use crate::drivers::block::{AtaPio, BlockDevice, BlockError, SECTOR_SIZE};
+use crate::drivers::block::{AnyBlock, AtaPio, BlockDevice, BlockError, VirtioBlkBlock, SECTOR_SIZE};
 use crate::fs::fat::{
     cluster_to_sector, find_dir_slot, find_entry_location,
     read_fat_entry, read_file, needs_lfn, to_83, write_dir_entry_83, write_fat_entry,
@@ -35,18 +35,51 @@ pub struct Volume<B: BlockDevice> {
     geometry: FatGeometry,
 }
 
-impl Volume<AtaPio> {
-    /// Inisialisasi device ATA PIO dan parsir BPB. Gagal jika tidak ada disk.
+impl Volume<AnyBlock> {
+    /// Inisialisasi volume persist: coba virtio-blk lalu ATA PIO (slave/master).
     pub fn init() -> Result<Self, BlockError> {
-        let mut device = AtaPio::new();
-        device.init()?;
-        let sector = {
+        let mut vblk = VirtioBlkBlock::new();
+        match vblk.init() {
+            Ok(()) => {
+                let mut buf = [0u8; SECTOR_SIZE];
+                match vblk.read_sector(0, &mut buf) {
+                    Ok(()) => match crate::fs::fat::parse_bpb(&buf) {
+                        Ok(geometry) => {
+                            return Ok(Self {
+                                device: AnyBlock::Virtio(vblk),
+                                geometry,
+                            });
+                        }
+                        Err(e) => {
+                            crate::kprintln!("[boot] volume: virtio-blk BPB parse failed ({:?})", e);
+                        }
+                    },
+                    Err(e) => {
+                        crate::kprintln!("[boot] volume: virtio-blk sector0 read failed ({:?})", e);
+                    }
+                }
+            }
+            Err(e) => {
+                crate::kprintln!("[boot] volume: virtio-blk init failed ({:?})", e);
+            }
+        }
+        for drive in [0xF0u8, 0xE0u8] {
+            let mut device = AtaPio::with_drive(drive);
+            if device.init().is_err() {
+                continue;
+            }
             let mut buf = [0u8; SECTOR_SIZE];
-            device.read_sector(0, &mut buf)?;
-            buf
-        };
-        let geometry = crate::fs::fat::parse_bpb(&sector)?;
-        Ok(Self { device, geometry })
+            if device.read_sector(0, &mut buf).is_err() {
+                continue;
+            }
+            if let Ok(geometry) = crate::fs::fat::parse_bpb(&buf) {
+                return Ok(Self {
+                    device: AnyBlock::Ata(device),
+                    geometry,
+                });
+            }
+        }
+        Err(BlockError::NotReady)
     }
 
     /// Buka berkas yang sudah ada. `None` jika tidak ditemukan.
@@ -168,15 +201,9 @@ impl Volume<AtaPio> {
                 self.device
                     .read_sector(sector + s, &mut sector_bufs[s as usize])?;
             }
-            let mut cluster_buf = [0u8; 4096];
-            if self.geometry.sectors_per_cluster == 1 {
-                cluster_buf.copy_from_slice(&sector_bufs[0]);
-            } else {
-                let mut pos = 0;
-                for sb in &sector_bufs {
-                    cluster_buf[pos..pos + SECTOR_SIZE].copy_from_slice(sb);
-                    pos += SECTOR_SIZE;
-                }
+            let mut cluster_buf = alloc::vec![0u8; sector_bytes];
+            for (i, sb) in sector_bufs.iter().enumerate() {
+                cluster_buf[i * SECTOR_SIZE..(i + 1) * SECTOR_SIZE].copy_from_slice(sb);
             }
             let start = cur_offset_in_cluster as usize;
             let take = (sector_bytes - start).min(buffer.len() - buf_offset);
@@ -184,7 +211,8 @@ impl Volume<AtaPio> {
                 .copy_from_slice(&buffer[buf_offset..buf_offset + take]);
             for s in 0..self.geometry.sectors_per_cluster as u64 {
                 let mut sector_arr = [0u8; SECTOR_SIZE];
-                sector_arr.copy_from_slice(&cluster_buf[s as usize * SECTOR_SIZE..(s as usize + 1) * SECTOR_SIZE]);
+                let off = s as usize * SECTOR_SIZE;
+                sector_arr.copy_from_slice(&cluster_buf[off..off + SECTOR_SIZE]);
                 self.device.write_sector(sector + s, &sector_arr)?;
             }
             written += take;
@@ -208,11 +236,14 @@ impl Volume<AtaPio> {
                 }
             }
         }
+        // Flush data before publishing new size (avoid exposing unwritten data).
+        self.device.flush()?;
         if new_end > (file.size as u64) {
             file.size = new_end as u32;
         }
         file.offset = new_end;
         self.update_dir_entry_size(file)?;
+        self.device.flush()?;
         Ok(written)
     }
 
@@ -230,18 +261,41 @@ impl Volume<AtaPio> {
     // --- internal ---
 
     fn replace_existing(&mut self, name: &str) -> Result<OpenFile, BlockError> {
-        if let Some(loc) = find_entry_location(&mut self.device, &self.geometry, name)? {
-            let mut buf = [0u8; SECTOR_SIZE];
-            self.device.read_sector(loc.sector, &mut buf)?;
-            buf[loc.offset] = 0xE5;
-            self.device.write_sector(loc.sector, &buf)?;
-        }
-        self.create_new(name)
+        let Some(loc) = find_entry_location(&mut self.device, &self.geometry, name)? else {
+            return self.create_new(name);
+        };
+        // Allocate new cluster chain first; then switch dir entry in place.
+        // Old cluster chain is leaked on crash (minimal limitation, no free-chain walk).
+        let cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
+        write_fat_entry(&mut self.device, &self.geometry, cluster, FAT_EOC)?;
+        self.device.flush()?;
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.device.read_sector(loc.sector, &mut buf)?;
+        let e = &mut buf[loc.offset..loc.offset + 32];
+        e[26] = cluster as u8;
+        e[27] = (cluster >> 8) as u8;
+        e[20] = (cluster >> 16) as u8;
+        e[21] = (cluster >> 24) as u8;
+        e[28] = 0;
+        e[29] = 0;
+        e[30] = 0;
+        e[31] = 0;
+        self.device.write_sector(loc.sector, &buf)?;
+        self.device.flush()?;
+        Ok(OpenFile {
+            first_cluster: cluster,
+            offset: 0,
+            size: 0,
+            directory: false,
+            name: name.to_string(),
+        })
     }
 
     fn create_new(&mut self, name: &str) -> Result<OpenFile, BlockError> {
         let cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
         write_fat_entry(&mut self.device, &self.geometry, cluster, FAT_EOC)?;
+        // Persist FAT before directory entry references the new cluster.
+        self.device.flush()?;
 
         let needs = needs_lfn(name);
         let name83 = if needs { to_83(name) } else { name.to_string() };
@@ -294,6 +348,7 @@ impl Volume<AtaPio> {
             false,
         )?;
         self.device.write_sector(slot.0, &buf)?;
+        self.device.flush()?;
 
         Ok(OpenFile {
             first_cluster: cluster,

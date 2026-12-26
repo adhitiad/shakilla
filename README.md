@@ -53,13 +53,26 @@ success trace. They are not, by themselves, proof that the latest CI run passed.
    checks PID/TID and exits with `ExitProcess(0)`.
 
 The serial markers the `test` command requires (exactly the entries of
-`REQUIRED_MARKERS`) are:
+`REQUIRED_MARKERS` in `xtask/src/qemu/mod.rs`) are:
 
-```
+```txt
 KERNEL_OK
+CPU_INFO_OK
+CLOCK_OK
+CLOCK_FALLBACK_OK
+BENCH_SELFTEST_OK
+BLOCK_IO_OK
+STORAGE_BENCHMARK_OK
+META_OK
+FASTMEM_OK
+SMP_SCALE_OK
 MEM_SELFTEST_OK
+TELEMETRY_OK
+TRACE_OK
 HELLO_PE_OK
 MEM_STRESS_OK
+VM_REGION_OK
+DEMAND_ZERO_OK
 CMDLINE_OK
 VALLOC_OK
 VFREE_OK
@@ -72,6 +85,10 @@ EVENT_OK
 RESUME_THREAD_OK
 TLS_OK
 WAIT_MULTI_OK
+PREEMPT_OK
+FPU_OK
+PRIORITY_OK
+THREAD_STRESS_OK
 CONFORM_ALL_OK
 LIFECYCLE_OK
 CHILD_OK
@@ -86,6 +103,23 @@ UVC_CONSUMER_OK
 UVC_MJPEG_OK
 USB_DESCRIPTOR_SELFTEST_OK
 USB_ENUMERATION_OK
+XHCI_OK
+XHCI_HID_INPUT_OK
+DRIVER_MODEL_OK
+IRQ_TIMEOUT_OK
+VIRTIO_BLK_OK
+VIRTIO_NET_OK
+NETWORK_TEST_OK
+POWER_DISCOVERY_OK
+SLEEP_PATH_OK
+RESTART_PATH_OK
+DRIVER_SUSPEND_RESUME_OK
+BOOT_MENU_OK
+AHCI_OK
+NVME_OK
+FRAMEBUFFER_OK
+AUDIO_OK
+MSI_OK
 [xtask] QEMU exit code: 33
 ```
 
@@ -112,7 +146,7 @@ with **48 planning tasks** plus **6 WinRust sub-tasks** (TASK-22a through
 TASK-22f). Major capability clusters:
 
 | Cluster | Tasks | Focus |
-|---------|-------|-------|
+| --------- | ------- | ------- |
 | Kernel Foundation | TASK-01 through TASK-17 | Boot, memory, scheduler, driver model |
 | Windows UI/UX | TASK-23 through TASK-39 | Desktop, shell, graphics, apps |
 | Linux Compatibility | TASK-40 through TASK-46 | Package repos, users, services, shell |
@@ -180,6 +214,7 @@ Environment variables:
 | `SHAKILLA_WSL_DISTRO` | `Ubuntu` | WSL distribution used when QEMU is not native |
 | `SHAKILLA_QEMU_TIMEOUT` | `30` | Non-interactive QEMU timeout in seconds |
 | `SHAKILLA_STDIN_PORT` | `45458` | COM2 chardev socket port used to inject the stdin test byte |
+| `SHAKILLA_MONITOR_PORT` | `45459` | QEMU HMP monitor TCP port used to inject the `sendkey h` HID event |
 | `SHAKILLA_OVMF_CODE` | `C:\Program Files\qemu\share\OVMF_CODE_4M.fd` | Native UEFI code image |
 | `SHAKILLA_OVMF_VARS` | `C:\Program Files\qemu\share\OVMF_VARS_4M.fd` | Native UEFI variables template |
 
@@ -239,3 +274,7 @@ also permits platform-level viewing and forking under GitHub's Terms of Service.
 - [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0) (reference only; Shakilla's draft is a custom license and is not PolyForm Strict)
 
 The source ownership review and exact Rust dependency license inventory are documented in [the source-code ownership audit](docs/internal/audit/2026-12-21-source-code-ownership-audit.md) and [the dependency license inventory](docs/internal/audit/2026-12-21-rust-dependency-license-inventory.md). The reviews are repository-level evidence checks; they do not certify rights in every line of code. The proposed licenses remain inactive drafts.
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/chart?repos=adhitiad/shakilla&type=date&legend=top-left)](https://www.star-history.com/?repos=adhitiad%2Fshakilla&type=date&legend=top-left)

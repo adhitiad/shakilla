@@ -34,6 +34,75 @@ pub trait BlockDevice {
     fn read_sector(&mut self, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Result<(), BlockError>;
     /// Tulis satu sektor dari `buf` (harus 512 byte) ke `lba`.
     fn write_sector(&mut self, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), BlockError>;
+    /// Flush device write cache. Default no-op for devices without a cache barrier.
+    fn flush(&mut self) -> Result<(), BlockError> {
+        Ok(())
+    }
+}
+
+/// Virtio-blk backed block device (global virtio-blk instance).
+pub struct VirtioBlkBlock;
+
+impl VirtioBlkBlock {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn init(&mut self) -> Result<(), BlockError> {
+        crate::drivers::virtio::blk::benchmark_sector_count()
+            .map(|_| ())
+            .ok_or(BlockError::NotReady)
+    }
+}
+
+impl BlockDevice for VirtioBlkBlock {
+    fn sector_count(&self) -> u64 {
+        crate::drivers::virtio::blk::benchmark_sector_count().unwrap_or(0)
+    }
+
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Result<(), BlockError> {
+        let data = crate::drivers::virtio::blk::benchmark_read(lba).map_err(|_| BlockError::DeviceError)?;
+        buf.copy_from_slice(&data);
+        Ok(())
+    }
+
+    fn write_sector(&mut self, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), BlockError> {
+        let mut tmp = *buf;
+        crate::drivers::virtio::blk::benchmark_write(lba, &mut tmp).map_err(|_| BlockError::DeviceError)
+    }
+}
+
+/// Block device selected at runtime (ATA PIO or virtio-blk).
+pub enum AnyBlock {
+    Ata(AtaPio),
+    Virtio(VirtioBlkBlock),
+}
+
+impl BlockDevice for AnyBlock {
+    fn sector_count(&self) -> u64 {
+        match self {
+            Self::Ata(d) => d.sector_count(),
+            Self::Virtio(d) => d.sector_count(),
+        }
+    }
+    fn read_sector(&mut self, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Result<(), BlockError> {
+        match self {
+            Self::Ata(d) => d.read_sector(lba, buf),
+            Self::Virtio(d) => d.read_sector(lba, buf),
+        }
+    }
+    fn write_sector(&mut self, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), BlockError> {
+        match self {
+            Self::Ata(d) => d.write_sector(lba, buf),
+            Self::Virtio(d) => d.write_sector(lba, buf),
+        }
+    }
+    fn flush(&mut self) -> Result<(), BlockError> {
+        match self {
+            Self::Ata(d) => d.flush(),
+            Self::Virtio(d) => d.flush(),
+        }
+    }
 }
 
 /// Port I/O ATA primary channel.
@@ -69,14 +138,21 @@ mod status {
 pub struct AtaPio {
     sector_count: u64,
     identified: bool,
+    drive_sel: u8,
 }
 
 impl AtaPio {
     /// Buat adapter baru. Belum memprosa drive; `init` harus dipanggil dulu.
     pub fn new() -> Self {
+        Self::with_drive(0xE0)
+    }
+
+    /// Perangkat ATA PIO baru untuk drive tertentu (0xE0 master, 0xF0 slave).
+    pub fn with_drive(drive_sel: u8) -> Self {
         Self {
             sector_count: 0,
             identified: false,
+            drive_sel,
         }
     }
 
@@ -87,37 +163,44 @@ impl AtaPio {
     }
 
     fn identify(&mut self) -> Result<(), BlockError> {
-        // Pilih drive master dengan mode LBA.
-        unsafe { outb(regs::DRIVE_HEAD, 0xE0) };
-        // Tunggu tidak busy.
+        self.identify_drive(self.drive_sel)
+    }
+
+    fn identify_drive(&mut self, drive: u8) -> Result<(), BlockError> {
+        unsafe { outb(regs::DRIVE_HEAD, drive) };
+        // 400ns delay after drive select (read status 4 times).
+        for _ in 0..4 {
+            unsafe { inb(regs::STATUS); }
+        }
         self.wait_not_busy()?;
-        // Perintah IDENTIFY DEVICE.
         unsafe { outb(regs::COMMAND, cmd::IDENTIFY_DEVICE) };
-
-        // Jika status = 0x00, tidak ada drive pada slot ini.
         let status = unsafe { inb(regs::STATUS) };
-        if status == 0x00 {
+        if status == 0x00 || status == 0xFF {
             return Err(BlockError::NotReady);
         }
-
-        self.wait_not_busy()?;
-        if unsafe { inb(regs::STATUS) } & status::ERR != 0 {
-            return Err(BlockError::DeviceError);
+        // Wait for BSY clear then check DRQ/ERR.
+        for _ in 0..1_000_000 {
+            let st = unsafe { inb(regs::STATUS) };
+            if st & status::BSY != 0 {
+                continue;
+            }
+            if st & status::ERR != 0 {
+                return Err(BlockError::DeviceError);
+            }
+            if st & status::DRQ != 0 {
+                break;
+            }
         }
-        if unsafe { inb(regs::STATUS) } & status::DRQ == 0 {
+        let st = unsafe { inb(regs::STATUS) };
+        if st & status::ERR != 0 || st & status::DRQ == 0 {
             return Err(BlockError::NotReady);
         }
-
-        // Baca 256 word (512 byte) IDENTIFY data; word 60-61 = total sector
-        // (LBA28), word 100-103 = total sector (LBA48).
         let mut id = [0u16; 256];
         for i in 0..256 {
             let lo = unsafe { inb(regs::DATA) } as u16;
             let hi = unsafe { inb(regs::DATA) } as u16;
             id[i] = lo | (hi << 8);
         }
-
-        // Gunakan LBA48 jika supported (word 83 bit 10), else LBA28.
         let lba48 = (id[83] >> 10) & 1 == 1;
         let sectors: u64 = if lba48 {
             ((id[103] as u64) << 48)
@@ -127,12 +210,12 @@ impl AtaPio {
         } else {
             ((id[61] as u64) << 16) | (id[60] as u64)
         };
-
         if sectors == 0 {
             return Err(BlockError::NotReady);
         }
         self.sector_count = sectors;
         self.identified = true;
+        self.drive_sel = drive;
         Ok(())
     }
 
@@ -203,7 +286,7 @@ impl BlockDevice for AtaPio {
         unsafe { outb(regs::LBA_LOW, lba as u8) };
         unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
         unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
-        unsafe { outb(regs::DRIVE_HEAD, 0xE0 | ((lba >> 24) as u8)) };
+        unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
         unsafe { outb(regs::COMMAND, cmd::READ_SECTORS) };
 
         self.wait_drq()?;
@@ -232,7 +315,7 @@ impl BlockDevice for AtaPio {
         unsafe { outb(regs::LBA_LOW, lba as u8) };
         unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
         unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
-        unsafe { outb(regs::DRIVE_HEAD, 0xE0 | ((lba >> 24) as u8)) };
+        unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
         unsafe { outb(regs::COMMAND, cmd::WRITE_SECTORS) };
 
         // After WRITE SECTORS, wait for DRQ (drive ready to receive data),
@@ -256,6 +339,13 @@ impl BlockDevice for AtaPio {
         }
         self.flush_cache()?;
         Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), BlockError> {
+        if !self.identified {
+            return Err(BlockError::NotReady);
+        }
+        self.flush_cache()
     }
 }
 

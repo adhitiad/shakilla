@@ -41,6 +41,9 @@ jobs:
       - name: Clippy (Windows compatibility DLLs)
         run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
 
+      - name: Verify benchmark schema/runner (correctness gate)
+        run: cargo run --locked -p xtask -- verify-bench
+
   license-audit:
     name: License and dependency audit
     runs-on: ubuntu-latest
@@ -77,12 +80,13 @@ jobs:
           git diff --exit-code THIRD-PARTY-NOTICES.md
 
   boot-test:
-    name: Boot test (${{ matrix.firmware }})
+    name: Boot test (${{ matrix.firmware }}, smp=${{ matrix.smp }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         firmware: [bios, uefi]
+        smp: [1, 2]
     env:
       SHAKILLA_OVMF_CODE: /usr/share/OVMF/OVMF_CODE_4M.fd
       SHAKILLA_OVMF_VARS: /usr/share/OVMF/OVMF_VARS_4M.fd
@@ -98,8 +102,8 @@ jobs:
           qemu-system-x86_64 --version | head -n1
           ls -l "$SHAKILLA_OVMF_CODE" "$SHAKILLA_OVMF_VARS"
 
-      - name: Boot test (${{ matrix.firmware }})
-        run: cargo run --locked -p xtask -- test --firmware ${{ matrix.firmware }}
+      - name: Boot test (${{ matrix.firmware }}, smp=${{ matrix.smp }})
+        run: cargo run --locked -p xtask -- test --firmware ${{ matrix.firmware }} --smp ${{ matrix.smp }}
 
       - name: PE image and relocation evidence
         if: matrix.firmware == 'bios'

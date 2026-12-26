@@ -89,8 +89,12 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                                 let Some(volume) = state.volume.as_mut() else {
                                     return Outcome::Status(STATUS_INVALID_HANDLE);
                                 };
+                                let Some(volume_file) = state.volume_files[*index].as_mut()
+                                else {
+                                    return Outcome::Status(STATUS_INVALID_HANDLE);
+                                };
                                 match volume.write(
-                                    &mut state.volume_files[*index],
+                                    volume_file,
                                     f.offset,
                                     &chunk[..count],
                                 ) {
@@ -238,9 +242,12 @@ pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 let Some(volume) = state.volume.as_mut() else {
                     return Outcome::Status(STATUS_INVALID_HANDLE);
                 };
+                let Some(volume_file) = state.volume_files[*index].as_mut() else {
+                    return Outcome::Status(STATUS_INVALID_HANDLE);
+                };
                 let file_offset = file.offset;
                 let count = match volume.read(
-                    &mut state.volume_files[*index],
+                    volume_file,
                     file_offset,
                     &mut buffer,
                 ) {
@@ -331,6 +338,10 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     );
                     return Outcome::Status(STATUS_IO_ERROR);
                 }
+                // USB HID reports arrive asynchronously from the host
+                // controllers; poll them while the process waits for COM2 so
+                // keyboard input is delivered even while blocked here.
+                crate::usb::usb_poll();
                 crate::arch::hlt();
             }
         }
@@ -361,8 +372,16 @@ pub fn close_handle(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     if is_std_handle(handle as u64) {
         return Outcome::Status(STATUS_SUCCESS);
     }
-    if ht::remove(&mut state.handles, handle).is_none() {
+    let removed = ht::remove(&mut state.handles, handle);
+    if removed.is_none() {
         return Outcome::Status(STATUS_INVALID_HANDLE);
+    }
+    // Free the volume_files slot so a CreateFile/CloseFile loop cannot leak
+    // kernel memory (audit finding 15).
+    if let Some(ht::Handle::File(ht::FileObject { backing: ht::FileBacking::Volume(index), .. })) =
+        &removed
+    {
+        state.volume_files[*index] = None;
     }
     for thread in &mut state.threads {
         if thread.state != crate::sched::thread::ThreadState::Blocked {

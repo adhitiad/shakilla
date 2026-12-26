@@ -6,10 +6,8 @@
 //! Provides NT-style socket syscalls: NtCreateSocket, NtSend, NtReceive, etc.
 //! Integrates with TCP/UDP layers and virtio-net driver.
 
-use crate::drivers::virtio::net::VirtioNetDriver;
-use super::ip;
-use super::tcp;
 use super::udp;
+use shakilla_abi::*;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 // Allow unused for infrastructure that will be used by syscall layer
@@ -208,26 +206,16 @@ pub fn send(socket: i32, buf: &[u8], _len: i32) -> i32 {
     }
 
     if let Some(s) = &handles[socket as usize] {
-        // TCP sends through virtio-net with proper encapsulation
+        // TCP is not implemented (no connection state, handshake, or sequence
+        // numbers). Reject rather than fabricating a segment without a header
+        // or reporting IO_PENDING on a hard error.
         if s.protocol == SOCKET_PROTOCOL_TCP {
-            // Build TCP segment with the data
-            let _ = tcp::make_segment_with_data(s.local_port, s.remote_port, buf);
-            
-            // Build IP packet
-            let src_ip = ip::LOCAL_IP.lock();
-            let ip_packet = ip::construct_packet(*src_ip, s.remote_ip, ip::protocol::TCP, buf);
-            
-            // Send via virtio-net driver
-            match VirtioNetDriver::send_ip_packet(&ip_packet) {
-                Ok(sent) => sent as i32,
-                Err(_) => STATUS_IO_PENDING,
-            }
-        } else {
-            // UDP: build UDP datagram, IP packet, send via virtio-net
-            match udp::send_raw(s.local_port, s.remote_port, s.remote_ip, buf) {
-                Ok(sent) => sent as i32,
-                Err(_) => STATUS_IO_PENDING,
-            }
+            return STATUS_NOT_SUPPORTED;
+        }
+        // UDP: build UDP datagram, IP packet, send via virtio-net
+        match udp::send_raw(s.local_port, s.remote_port, s.remote_ip, buf) {
+            Ok(sent) => sent as i32,
+            Err(_) => STATUS_IO_PENDING,
         }
     } else {
         STATUS_NOT_FOUND

@@ -41,6 +41,7 @@
 .DS_Store
 Thumbs.db
 desktop.ini
+.codegraph/
 
 # Local environment overrides (never commit secrets)
 .env

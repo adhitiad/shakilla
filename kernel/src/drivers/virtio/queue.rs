@@ -14,8 +14,9 @@
 //! used ring at the next 4096-byte boundary (`flags: u16`, `idx: u16`,
 //! `ring: [{ id: u32, len: u32 }; size]`).
 //!
-//! Only one request chain is outstanding at a time; descriptors 0..n are
-//! rewritten for each request.
+//! Several request chains can be outstanding at once when callers reserve
+//! disjoint descriptor ranges with [`VirtQueue::prepare_chain`]. The legacy
+//! synchronous path still uses descriptor chain 0.
 
 use crate::drivers::framework::dma::DmaBuffer;
 use crate::drivers::framework::driver::DriverError;
@@ -98,14 +99,27 @@ impl VirtQueue {
 
     /// Write a descriptor chain starting at descriptor 0. Returns its head.
     pub fn prepare(&mut self, buffers: &[Buffer]) -> Result<u16, DriverError> {
-        if buffers.is_empty() || buffers.len() > MAX_CHAIN || buffers.len() > self.size as usize {
+        self.prepare_chain(0, buffers)
+    }
+
+    /// Write a descriptor chain at a fixed descriptor slot.
+    ///
+    /// This lets several independent request chains stay in flight; the caller
+    /// owns non-overlapping ranges and treats `first_desc` as the chain head.
+    pub fn prepare_chain(&mut self, first_desc: u16, buffers: &[Buffer]) -> Result<u16, DriverError> {
+        if buffers.is_empty() || buffers.len() > MAX_CHAIN {
+            return Err(DriverError::Internal("virtqueue-chain"));
+        }
+        let start = first_desc as usize;
+        if start + buffers.len() > self.size as usize {
             return Err(DriverError::Internal("virtqueue-chain"));
         }
         for (index, buffer) in buffers.iter().enumerate() {
+            let desc = first_desc + index as u16;
             let has_next = index + 1 < buffers.len();
-            self.write_desc(index as u16, *buffer, (index + 1) as u16, has_next);
+            self.write_desc(desc, *buffer, desc + 1, has_next);
         }
-        Ok(0)
+        Ok(first_desc)
     }
 
     /// Hand the chain `head` to the device through the available ring.
@@ -126,27 +140,35 @@ impl VirtQueue {
         self.next_avail = self.next_avail.wrapping_add(1);
     }
 
+    /// Pop one completion if the device published it, returning the used id.
+    pub fn poll_used(&mut self) -> Option<u16> {
+        let base = self.base();
+        // SAFETY: used ring index is 2-byte aligned inside the DMA region
+        // and written by the device, so it is read volatile.
+        let index = unsafe { (base.add(self.used_offset + 2) as *const u16).read_volatile() };
+        if index == self.last_used {
+            return None;
+        }
+        fence(Ordering::Acquire);
+        let slot = (self.last_used % self.size) as usize;
+        // SAFETY: used element is 4-byte aligned inside the region.
+        let id = unsafe {
+            (base.add(self.used_offset + 4 + slot * USED_ELEM_SIZE) as *const u32)
+                .read_volatile()
+        };
+        self.last_used = self.last_used.wrapping_add(1);
+        Some(id as u16)
+    }
+
     /// Wait for the device to consume one chain. Returns the used id.
     ///
     /// `spins` bounds the wait: without interrupts enabled during boot, a
     /// counter is the only timeout source. QEMU completes a block request
     /// within a few thousand iterations.
     pub fn wait_used(&mut self, spins: u32) -> Result<u16, DriverError> {
-        let base = self.base();
         for _ in 0..spins {
-            // SAFETY: used ring index is 2-byte aligned inside the DMA region
-            // and written by the device, so it is read volatile.
-            let index = unsafe { (base.add(self.used_offset + 2) as *const u16).read_volatile() };
-            if index != self.last_used {
-                fence(Ordering::Acquire);
-                let slot = (self.last_used % self.size) as usize;
-                // SAFETY: used element is 4-byte aligned inside the region.
-                let id = unsafe {
-                    (base.add(self.used_offset + 4 + slot * USED_ELEM_SIZE) as *const u32)
-                        .read_volatile()
-                };
-                self.last_used = self.last_used.wrapping_add(1);
-                return Ok(id as u16);
+            if let Some(id) = self.poll_used() {
+                return Ok(id);
             }
             core::hint::spin_loop();
         }

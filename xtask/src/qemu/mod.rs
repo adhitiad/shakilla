@@ -22,6 +22,9 @@ const REQUIRED_MARKERS: &[&str] = &[
     "CLOCK_OK",
     "CLOCK_FALLBACK_OK",
     "BENCH_SELFTEST_OK",
+    "BLOCK_IO_OK",
+    "FAT12_SELFTEST_OK",
+    "STORAGE_BENCHMARK_OK",
     "META_OK",
     "FASTMEM_OK",
     "SMP_SCALE_OK",
@@ -53,6 +56,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "CHILD_OK",
     "TLS_CALLBACK_OK",
     "FS_PERSIST_OK",
+    "FAT_MULTICLUSTER_OK",
     "FS_DISK_FULL_OK",
     "FS_IO_ERROR_OK",
     "USER_EXIT_OK",
@@ -63,6 +67,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "USB_DESCRIPTOR_SELFTEST_OK",
     "USB_ENUMERATION_OK",
     "XHCI_OK",
+    "XHCI_HID_INPUT_OK",
     "DRIVER_MODEL_OK",
     "IRQ_TIMEOUT_OK",
     "VIRTIO_BLK_OK",
@@ -87,6 +92,8 @@ const FAILURE_MARKERS: &[&str] = &[
     "BOOT FAILED",
     "CLOCK_FAIL",
     "MEM_SELFTEST_FAIL",
+    "BLOCK_IO_FAIL",
+    "STORAGE_BENCHMARK_FAIL",
     "MEM_STRESS_FAIL",
     "VM_REGION_FAIL",
     "DEMAND_ZERO_FAIL",
@@ -159,13 +166,24 @@ pub(crate) fn strip_carriage_returns(text: &str) -> String {
 
 /// Run QEMU non-interactively and return `(serial log, exit code)`.
 fn execute_capture(plan: &QemuPlan) -> Result<(String, i32)> {
-    let timeout = crate::build::run_timeout();
+    execute_capture_with_timeout(plan, crate::build::run_timeout())
+}
+
+fn execute_capture_with_timeout(plan: &QemuPlan, timeout: u64) -> Result<(String, i32)> {
     if let Some(qemu) = find_native_qemu() {
         println!("[xtask] QEMU path: native ({})", qemu.display());
         return native::run_native_capture(&qemu, plan, timeout);
     }
     println!("[xtask] QEMU path: WSL ({})", wsl::distro());
     wsl::run_wsl_capture(plan, timeout)
+}
+
+fn execute_capture_crash_after(plan: &QemuPlan, timeout: u64, marker: &str) -> Result<(String, i32)> {
+    if find_native_qemu().is_some() {
+        bail!("crash-persist capture not implemented for native QEMU path");
+    }
+    println!("[xtask] QEMU path: WSL ({})", wsl::distro());
+    wsl::run_wsl_capture_crash_after(plan, timeout, marker)
 }
 
 /// Tail of the captured QEMU stderr, appended to failure messages so a red
@@ -246,6 +264,7 @@ pub fn run_test(
     smp: u32,
     qemu_args: &[String],
     no_build: bool,
+    crash_persist: bool,
 ) -> Result<()> {
     let image = if no_build {
         if firmware != "bios" && firmware != "uefi" {
@@ -266,11 +285,18 @@ pub fn run_test(
     let disk = crate::build::workspace_root()
         .join("target")
         .join("disk.img");
+    // Use the persistent FAT disk as the virtio-blk device when present so the
+    // volume mount (virtio path) and crash-persist test share the same image.
+    let virtio_disk = if disk.is_file() {
+        disk.clone()
+    } else {
+        ensure_scratch_disk("virtio-blk.img")?
+    };
     let plan = QemuPlan {
         firmware: firmware == "uefi",
         image,
         disk: Some(disk),
-        virtio_disk: Some(ensure_scratch_disk("virtio-blk.img")?),
+        virtio_disk: Some(virtio_disk),
         ahci_disk: Some(ensure_scratch_disk("ahci-disk.img")?),
         nvme_disk: Some(ensure_scratch_disk("nvme-disk.img")?),
         // Opt-in physical USB device: attach it to the UHCI controller of the
@@ -335,6 +361,79 @@ pub fn run_test(
             }
         }
     }
-    println!("[xtask] test passed: all markers present, exit code 33");
+    if crash_persist && !plan.disk.as_ref().is_some_and(|p| p.is_file()) {
+        bail!("--crash-persist requires an existing disk image");
+    }
+    // Second boot: verify reboot persistence sentinel written on disk.img.
+    let mut reboot_persist_verified = false;
+    if let Some(disk_path) = &plan.disk {
+        if disk_path.is_file() {
+            let reboot_plan = QemuPlan {
+                firmware: plan.firmware,
+                image: plan.image.clone(),
+                disk: Some(disk_path.clone()),
+                virtio_disk: plan.virtio_disk.clone(),
+                ahci_disk: plan.ahci_disk.clone(),
+                nvme_disk: plan.nvme_disk.clone(),
+                usb_host: plan.usb_host.clone(),
+                smp: plan.smp,
+                extra_args: plan.extra_args.clone(),
+            };
+            let (log2, exit2) = execute_capture(&reboot_plan)?;
+            println!("----- serial log ({firmware}, reboot persist) -----");
+            print!("{log2}");
+            println!("----- end serial log -----");
+            println!("[xtask] reboot-persist QEMU exit code: {exit2}");
+            let clean2 = log2.replace('\r', "");
+            if exit2 != 33 {
+                bail!("reboot-persist QEMU exited {exit2} (expected 33)");
+            }
+            for marker in FAILURE_MARKERS {
+                if clean2.contains(marker) {
+                    bail!("reboot-persist serial log contains failure marker: {marker}");
+                }
+            }
+            if !clean2.contains("FS_REBOOT_PERSIST_OK") {
+                bail!("reboot-persist serial log is missing required marker: FS_REBOOT_PERSIST_OK");
+            }
+            reboot_persist_verified = true;
+            if crash_persist {
+                // Crash-kill approximation (not power-loss): kill QEMU after
+                // FS_PERSIST_OK, then verify sentinel survives next boot.
+                let (log3, exit3) = execute_capture_crash_after(&reboot_plan, 90, "FS_PERSIST_OK")?;
+                println!("----- serial log ({firmware}, crash-kill) -----");
+                print!("{log3}");
+                println!("----- end serial log -----");
+                println!("[xtask] crash-kill QEMU exit code: {exit3}");
+                let clean3 = log3.replace('\r', "");
+                if !clean3.contains("FS_PERSIST_OK") {
+                    bail!("crash-kill run did not reach FS_PERSIST_OK");
+                }
+                let (log4, exit4) = execute_capture(&reboot_plan)?;
+                println!("----- serial log ({firmware}, post-crash reboot) -----");
+                print!("{log4}");
+                println!("----- end serial log -----");
+                println!("[xtask] post-crash QEMU exit code: {exit4}");
+                let clean4 = log4.replace('\r', "");
+                if exit4 != 33 {
+                    bail!("post-crash reboot QEMU exited {exit4} (expected 33)");
+                }
+                for marker in FAILURE_MARKERS {
+                    if clean4.contains(marker) {
+                        bail!("post-crash serial log contains failure marker: {marker}");
+                    }
+                }
+                if !clean4.contains("FS_REBOOT_PERSIST_OK") {
+                    bail!("post-crash serial log is missing required marker: FS_REBOOT_PERSIST_OK");
+                }
+                println!("[xtask] crash-persist check passed (kill-after-FS_PERSIST_OK, not power-loss)");
+            }
+        }
+    }
+    if reboot_persist_verified {
+        println!("[xtask] test passed: all markers present, exit code 33 (reboot-persist verified)");
+    } else {
+        println!("[xtask] test passed: all markers present, exit code 33 (no reboot-persist disk check)");
+    }
     Ok(())
 }

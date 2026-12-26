@@ -31,6 +31,8 @@ pub const SLOT_STATE_CONFIGURED: u32 = 3;
 
 /// EP0 endpoint type value (EP context ep_info2 bits 5:3).
 pub const EP_TYPE_CONTROL: u32 = 4;
+/// Interrupt IN endpoint type value (EP context ep_info2 bits 5:3).
+pub const EP_TYPE_INTERRUPT_IN: u32 = 7;
 /// EP state: running (EP context ep_info bits 2:0).
 pub const EP_STATE_RUNNING: u32 = 1;
 
@@ -102,6 +104,45 @@ pub fn build_ep0_context(ring_phys: u64, max_packet: u32) -> [u32; 5] {
     ctx
 }
 
+/// Build the 5-dword input context for an interrupt IN endpoint.
+///
+/// `interval_exp` is the endpoint context interval exponent (bits 23:16 of
+/// DWord 0); QEMU and the xHCI spec compute the polling interval as
+/// `2^interval_exp` microframes.
+pub fn build_interrupt_in_context(
+    ring_phys: u64,
+    max_packet: u32,
+    interval_exp: u8,
+) -> [u32; 5] {
+    let mut ctx = [0u32; 5];
+    // DWord 0: running state and interval exponent.
+    ctx[0] = EP_STATE_RUNNING | ((interval_exp as u32) << 16);
+    // DWord 1: max packet size, max burst 0, endpoint type interrupt IN.
+    ctx[1] = (max_packet << 16) | (EP_TYPE_INTERRUPT_IN << 3);
+    // DWords 2-3: dequeue pointer = ring base | cycle state 1.
+    ctx[2] = ring_phys as u32 | 1;
+    ctx[3] = (ring_phys >> 32) as u32;
+    // DWord 4: average TRB length (one packet per transfer).
+    ctx[4] = max_packet;
+    ctx
+}
+
+/// Build the input slot context for Configure Endpoint.
+///
+/// Only the Context Entries field is consumed by the controller during a
+/// Configure Endpoint command; it must name the highest endpoint context
+/// index present in the input context (slot = 0, EP0 = 1, EP1 OUT = 2,
+/// EP1 IN = 3, ...).
+pub fn build_configure_slot_context(
+    port_number: u8,
+    speed: u32,
+    highest_dci: u8,
+) -> [u32; 4] {
+    let mut ctx = build_slot_context(0, speed, port_number, SLOT_STATE_ADDRESSED);
+    ctx[0] |= ((highest_dci as u32) & 0x1F) << 27;
+    ctx
+}
+
 /// Write an input context (control + slot + EP0) into a DMA buffer.
 ///
 /// # Safety
@@ -122,6 +163,40 @@ pub unsafe fn write_input_context(
         }
         for i in 0..5 {
             *d32.add(16 + i) = ep0_ctx[i];
+        }
+    }
+}
+
+/// Write a Configure Endpoint input context into the shared 4 KiB DMA frame.
+///
+/// The Add Context flags request the slot context and endpoint `dci`; the
+/// Drop Context flags stay zero. Endpoint contexts are 32 bytes each, with
+/// the slot context at +32 and endpoint context `dci` at `+32 + 32*dci`.
+///
+/// # Safety
+/// `dst` must point at a writable 4 KiB DMA frame (the controller-owned
+/// shared input context frame).
+pub unsafe fn write_configure_input_context(
+    dst: *mut u8,
+    slot_ctx: &[u32; 4],
+    dci: u8,
+    ep_ctx: &[u32; 5],
+) {
+    // SAFETY: the caller guarantees `dst` spans a 4 KiB DMA frame; clearing
+    // it prevents stale contexts from an earlier Address Device command from
+    // being consumed, and all writes stay inside the frame.
+    unsafe {
+        core::ptr::write_bytes(dst, 0, 4096);
+        let d32 = dst as *mut u32;
+        // Input control context: drop flags = 0, add slot + endpoint dci.
+        *d32 = 0;
+        *d32.add(1) = 1 | (1u32 << dci);
+        for i in 0..4 {
+            *d32.add(8 + i) = slot_ctx[i];
+        }
+        let ep_offset = 8 + 8 * dci as usize;
+        for i in 0..5 {
+            *d32.add(ep_offset + i) = ep_ctx[i];
         }
     }
 }
@@ -213,4 +288,22 @@ pub fn address_device_trb(
         control |= 1 << 9; // TRB_CR_BSR
     }
     submit_command(db_base, cmd_ring, slot_id, ring::TRB_ADDRESS_DEVICE, input_ctx_phys, control)
+}
+
+/// Configure Endpoint command payload: add the endpoint context named by
+/// `dci` from the input context at `input_ctx_phys`.
+pub fn configure_endpoint_trb(
+    db_base: u64,
+    cmd_ring: &mut TrbRing,
+    slot_id: u8,
+    input_ctx_phys: u64,
+) -> u64 {
+    submit_command(
+        db_base,
+        cmd_ring,
+        slot_id,
+        ring::TRB_CONFIGURE_ENDPOINT,
+        input_ctx_phys,
+        0,
+    )
 }

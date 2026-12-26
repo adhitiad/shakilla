@@ -57,6 +57,11 @@ pub fn parse_video_control_interface(
     // Parse class-specific descriptors until the next interface descriptor.
     while *offset + 3 < buf.len() {
         let b_length = buf[*offset];
+        if b_length == 0 {
+            // A zero-length descriptor cannot advance the offset, so stop
+            // parsing this interface instead of looping forever (finding 11).
+            break;
+        }
         let b_descriptor_type = buf[*offset + 1];
         let b_descriptor_subtype = buf[*offset + 2];
 
@@ -67,9 +72,6 @@ pub fn parse_video_control_interface(
 
         if b_descriptor_type != 0x24 {
             // Not a class-specific interface descriptor; skip by b_length.
-            if b_length == 0 {
-                break;
-            }
             *offset += b_length as usize;
             continue;
         }
@@ -109,9 +111,6 @@ pub fn parse_video_control_interface(
             }
             _ => {
                 // Unknown class-specific descriptor; skip by b_length.
-                if b_length == 0 {
-                    break;
-                }
                 *offset += b_length as usize;
             }
         }
@@ -166,6 +165,11 @@ pub fn parse_video_streaming_interface(
 
     while *offset + 3 < buf.len() {
         let b_length = buf[*offset];
+        if b_length == 0 {
+            // A zero-length descriptor cannot advance the offset, so stop
+            // parsing this interface instead of looping forever (finding 11).
+            break;
+        }
         let b_descriptor_type = buf[*offset + 1];
         let b_descriptor_subtype = buf[*offset + 2];
 
@@ -194,17 +198,11 @@ pub fn parse_video_streaming_interface(
                 });
             }
 
-            if b_length == 0 {
-                break;
-            }
             *offset += b_length as usize;
             continue;
         }
 
         if b_descriptor_type != 0x24 {
-            if b_length == 0 {
-                break;
-            }
             *offset += b_length as usize;
             continue;
         }
@@ -257,9 +255,6 @@ pub fn parse_video_streaming_interface(
                 });
             }
             _ => {
-                if b_length == 0 {
-                    break;
-                }
                 *offset += b_length as usize;
             }
         }

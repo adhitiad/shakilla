@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod arch;
 mod bench;
+mod block_io;
 mod bootmenu;
 mod build_info;
 mod console;
@@ -113,6 +114,19 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
 
     drivers::framework::init();
+
+    if let Err(check) = block_io::selftest::run() {
+        kprintln!("BLOCK_IO_FAIL {}", check);
+        init_failed("block I/O self-test failed");
+    }
+
+    // FAT12 table round-trip self-test (audit finding 3): the odd-cluster
+    // write path corrupted every odd link of a multi-cluster chain.
+    if let Err(check) = fs::fat::selftest::run() {
+        kprintln!("FAT12_SELFTEST_FAIL {}", check);
+        init_failed("FAT12 table self-test failed");
+    }
+    kprintln!("FAT12_SELFTEST_OK");
 
     kprintln!(
         "[boot] Shakilla kernel: phys_offset={:#x} free_frames={}",

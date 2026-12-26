@@ -18,6 +18,7 @@ cross-OS comparison.
 | `kernel/src/perf/clock/selftest.rs` | Monotonicity, PIT coherence, forced PIT fallback checks and `[clock]` serial lines |
 | `kernel/src/arch/interrupts.rs` | PIT constants (`PIT_HZ`, `PIT_INPUT_HZ`, `PIT_DIVISOR`), 100 Hz IRQ0 tick counter `TICKS` |
 | `kernel/src/bench.rs` | Existing raw-TSC microbenchmark harness (absorbed in Phase C; unchanged by Phase A) |
+| `kernel/src/bench/storage/` | TASK-18 virtio-blk storage workload runner (sequential/random read/write, sync vs async queue depths); emits serial `[bench] storage ...` lines and `STORAGE_BENCHMARK_OK` |
 
 `perf::clock::init` runs on the bootstrap processor in `kernel_main`
 immediately after the IDT and 8259 PIC/PIT are programmed, before the frame
@@ -251,3 +252,16 @@ resolution. Phase A does not switch the existing user-visible
 - Exposing counters or timestamps through the NT/Win32 ABI later requires an
   explicit task decision, documented API semantics and validation; it is out
   of scope for Phase A.
+
+## Storage I/O benchmark (TASK-18, bounded)
+
+The benchmark framework now includes a virtio-blk storage workload runner
+(kernel/src/bench/storage/) gated by BLOCK_IO_OK and
+STORAGE_BENCHMARK_OK. It measures sequential/random read/write on a fixed
+16-sector QEMU virtio-blk scratch region (512-byte requests, 4 warmup + 32 timed
+ops/run) in sync mode and async queue depths 1/4/16.
+
+This is not a storage subsystem completion claim: no flush/durability proof, no
+block cache/read-ahead/write-back, no FAT/volume integration, no AHCI/NVMe async
+benchmark, no mixed workload, and QEMU TCG numbers are noisy single-run snapshots.
+See docs/public/reports/2026-12-26-TASK-18-storage-io-report.md.

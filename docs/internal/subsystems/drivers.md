@@ -29,12 +29,22 @@
   `xtask/src/qemu/stdin.rs`), which is more reliable than monitor `sendkey`
   under `-display none`.
 - `NtReadFile` on stdin blocks until the requested bytes are available,
-  halting with interrupts enabled so the PIT tick keeps running.
+  halting with interrupts enabled so the PIT tick keeps running; the wait loop
+  calls `usb_poll()` before each `hlt`, so xHCI HID interrupt-IN completions
+  are serviced while stdin blocks.
+- xHCI HID keyboard: QEMU `sendkey h` is sent over the HMP monitor TCP socket
+  (default port `45459`, `SHAKILLA_MONITOR_PORT`) after `STDIN_READY`. The
+  guest configures the HID interrupt-IN endpoint (Configure Endpoint, DCI 3 on
+  QEMU), polls its TRB ring from `usb_poll()`, decodes the 8-byte boot
+  keyboard report and prints `XHCI_HID_INPUT_OK len=8` only on a non-empty
+  report. The injector waits for that marker before sending the COM2 byte.
 
 **Verification gap:** PS/2 keyboard IRQ delivery via QEMU monitor `sendkey`
-has not been observed by the guest. COM2 input via TCP socket is verified
-end-to-end (`STDIN_OK` marker) under both BIOS and UEFI after COM2 UART
-initialization was added to `input::init()`.
+has not been isolated from the xHCI HID path. COM2 input via TCP socket is
+verified end-to-end (`STDIN_OK` marker) under both BIOS and UEFI after COM2
+UART initialization was added to `input::init()`. The xHCI HID path is
+verified on QEMU under BIOS and UEFI (`XHCI_HID_INPUT_OK`); no physical xHCI
+controller or USB mouse has been tested.
 
 ## VGA text mode (`drivers/vga.rs`)
 
@@ -104,6 +114,8 @@ initialization was added to `input::init()`.
 Version 1 (2026-12-23). Contract: this section. Code: `device.rs`,
 `driver.rs`, `registry.rs`, `irq.rs`, `dma.rs`, `pci_scan.rs`, `legacy.rs`,
 `selftest.rs`.
+
+**Support-status rule (TASK-15 / Fase 4):** printer/scanner, smart-card/token, fingerprint/biometric, and speech/voice I/O are **Planned / Out of scope** until a named device model or physical device has a reproducible test path and end-to-end evidence. No stub marks them supported. Speech/voice I/O is a software layer on top of audio, not a USB device class. VRAM/multi-GPU discovery remains blocked on TASK-15/TASK-14 contract maturity.
 
 ### Object model
 
@@ -200,14 +212,17 @@ virtio-blk on top of the framework:
   reset -> ACK -> DRIVER -> feature negotiation -> queue PFN -> DRIVER_OK; a
   required feature the device does not offer marks it Failed.
 - Queue (`queue.rs`): split virtqueue in one contiguous DMA region -
-  descriptor table, available ring and a 4096-byte-aligned used ring - with
-  one outstanding chain at a time, acquire/release fences and a spin-based
-  completion timeout.
-- Block driver (`blk.rs`): three-descriptor request chain (header, one
-  512-byte sector, status) inside one DMA page, polled completion, bounds
-  check against the device capacity. The boot self-test writes a pattern to
-  the last sector, reads it back, checks the range guard and prints
-  `VIRTIO_BLK_OK`; a timeout resets and re-arms the device before returning.
+  descriptor table, available ring and a 4096-byte-aligned used ring. It
+  supports synchronous wait and non-blocking `poll_used()` for async slots.
+- Block driver (`blk.rs` + `blk/async_io.rs`): synchronous three-descriptor
+  request chain (header, one 512-byte sector, status) inside one DMA page,
+  plus bounded async slots (per-slot DMA buffers, fixed descriptor chains,
+  non-blocking submit/poll/reset) exposed through the `block_io` contract.
+  Flush (`VIRTIO_BLK_T_FLUSH`) is supported when the device advertises
+  `VIRTIO_BLK_F_FLUSH`; the boot self-test issues a flush after write/read-back
+  when supported. Bounds/invalid/read-only checks reject bad requests. The boot
+  self-test writes a pattern to the last sector, reads it back, checks the range
+  guard and prints `VIRTIO_BLK_OK`; a timeout resets and re-arms the device before returning.
 - Single instance, matched by PCI ID `1AF4:1001` (transitional virtio-blk).
   Modern virtio 1.x transport and multiqueue are follow-ups.
 - Network driver (`net.rs`): matched by PCI ID `1AF4:1000` (transitional
@@ -371,7 +386,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | Virtio net | `1AF4:1000`, QEMU `virtio-net-pci` | PCI | `virtio-net` | legacy I/O transport, single TX/RX queue, polled completion, socket API (TCP/UDP create/bind) | modern virtio 1.x, multiqueue, MSI-X, interrupt completion, real packet I/O, physical NIC | `VIRTIO_NET_OK` (driver binds); `NETWORK_TEST_OK` (socket API self-test) | Tested-QEMU |
 | NVMe | QEMU `nvme`, PCI class 01/08/02 | PCI | `nvme` | admin + one I/O queue pair, Identify Namespace, 512-byte LBA read/write | MSI-X, multiple queues, namespace management, non-512 LBA formats, hotplug | `NVME_OK` (write/read-back of the last block) | Tested-QEMU |
 | AHCI/SATA | QEMU `ich9-ahci`, PCI class 01/06/01 | PCI | `ahci` | one ATA port, IDENTIFY, LBA48 DMA read/write, 64-bit DMA when CAP.S64A, legacy INTx interrupt-driven | MSI (QEMU AHCI cannot signal it), NCQ, hotplug, port multipliers, MSI-X, multi-port | `AHCI_OK` (write/read-back of the last sector) | Tested-QEMU |
-| xHCI | QEMU `qemu-xhci`, PCI class 0C/03/30 | PCI | `xhci` | Controller bring-up, command/event rings, device slots, Address Device, EP0 control transfers, USB device enumeration (`0x80\|slot` logical addresses) | Interrupt/bulk/isochronous endpoint rings, SuperSpeed devices, hotplug removal | `XHCI_OK` (enumerates QEMU `usb-kbd` into slot 1); lifecycle Started | Tested-QEMU |
+| xHCI | QEMU `qemu-xhci`, PCI class 0C/03/30 | PCI | `xhci` | Controller bring-up, command/event rings, device slots, Address Device, EP0 control transfers, USB device enumeration (`0x80\|slot` logical addresses), Configure Endpoint for HID interrupt-IN, polled interrupt-IN TRB ring and HID boot keyboard report decode | Bulk/isochronous endpoint rings, SuperSpeed devices, hotplug removal, physical hardware, verified USB mouse input | `XHCI_OK` (enumerates QEMU `usb-kbd` into slot 1); `XHCI_HID_INPUT_OK` (monitor `sendkey h` decoded); lifecycle Started | Tested-QEMU |
 | Display/GPU | firmware linear framebuffer (VBE/GOP window) | platform | `boot-framebuffer` | geometry validation, Rgb/Bgr/Gray, bounds-checked drawing, readback self-test | mode setting, double buffering, GPU acceleration | `FRAMEBUFFER_OK 1280x720` | Tested-QEMU |
 | QEMU VGA adapter | `1234:1111` | PCI | — | firmware owns the mode; pixels reachable through the boot framebuffer | PCI-level mode setting | none | Registered |
 | virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
@@ -417,7 +432,7 @@ support nor a claim of permanent unsuitability.
 | NVMe SSD (M.2) | PCIe NVMe 1.4 | Not tested | emulated `nvme` verified, MSI-X validated |
 | Virtio-block | Virtio-blk PCI device | **Supported** | virtio-blk driver complete with benchmark tests |
 | USB keyboard/mouse | UHCI companion controller | Not tested | QEMU UHCI verified |
-| USB 3 controller | xHCI | Not tested | emulated `qemu-xhci` verified (EP0 control transfers + device enumeration, `XHCI_OK`); physical hardware not tested; interrupt/bulk/iso endpoint rings not implemented |
+| USB 3 controller | xHCI | Not tested | emulated `qemu-xhci` verified (EP0 enumeration `XHCI_OK`, HID interrupt-IN `XHCI_HID_INPUT_OK`); physical hardware not tested; bulk/isochronous endpoint rings not implemented |
 | Audio playback | AC'97 / HDA codec | Not tested | emulated AC'97 verified; HDA unsupported |
 | Audio capture | microphone via codec | Unsupported | no capture path |
 | UVC camera | USB video class | Not tested | synthetic pipeline only |
@@ -431,7 +446,7 @@ support nor a claim of permanent unsuitability.
 | Graphics | VGA / discrete GPU | Not tested | firmware framebuffer only |
 | Thermal/power sensors | ACPI | Unsupported | no driver |
 
-## Storage Driver Benchmarking (TASK-15)
+## Storage Driver Benchmarking (TASK-15 / TASK-18)
 
 Storage drivers (virtio-blk, AHCI, NVMe) include benchmark functions exposed
 through the driver registry:
@@ -440,9 +455,12 @@ through the driver registry:
 - `benchmark_read(lba)` - Reads one sector at the given LBA
 - `benchmark_write(lba, data)` - Writes one sector at the given LBA
 
-These functions enable performance testing and are integrated with TASK-17's
-benchmark framework. Virtio-blk is fully tested in QEMU; AHCI and NVMe have
-self-tests verified but are skipped in QEMU benchmarks due to interrupt timing.
+TASK-18 adds a bounded `block_io` contract and a real virtio-blk async
+submit/poll path used by the storage benchmark runner (`kernel/src/bench/storage/`).
+The boot/test markers are `BLOCK_IO_OK` and `STORAGE_BENCHMARK_OK` (failure:
+`BLOCK_IO_FAIL`, `STORAGE_BENCHMARK_FAIL`). Virtio-blk sequential/random
+read/write is measured in QEMU (sync + async depths 1/4/16); AHCI and NVMe have
+self-tests verified but are not covered by the async storage benchmark.
 
 ## Planned driver work
 
@@ -451,8 +469,8 @@ self-tests verified but are skipped in QEMU benchmarks due to interrupt timing.
 - Verify PS/2 keyboard IRQ delivery end-to-end (monitor `sendkey` vs
   `-serial`/`-monitor` configuration, possible keycode mapping issue).
 - virtio-blk/net, NVMe and AHCI drivers on top of the framework; then the
-  graphics, xHCI endpoint rings (interrupt/bulk/isochronous beyond the landed
-  EP0/enumeration path), audio and peripheral milestones listed in TASK-15.
+  graphics, xHCI bulk/isochronous endpoint rings (interrupt-IN HID is landed),
+  audio and peripheral milestones listed in TASK-15.
 - Evaluate the DSDT `\_Sx_` packages to enumerate S1/S3/S4/S5 and complete the
   sleep path (suspend/resume hooks exist; entry/wake is not implemented).
 

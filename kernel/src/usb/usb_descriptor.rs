@@ -7,6 +7,7 @@
 
 use crate::usb::hid::{HidDevice, HID_DEVICES};
 use crate::usb::uhci_interrupt::uhci_interrupt_init;
+use crate::usb::xhci::is_xhci_address;
 
 // USB descriptor types.
 pub(crate) const USB_DESCRIPTOR_DEVICE: u8 = 0x01;
@@ -28,6 +29,12 @@ const USB_DESCRIPTOR_DEVICE_CAPABILITY: u8 = 0x09;
 
 // USB class codes.
 pub const USB_CLASS_HID: u8 = 0x03;
+
+// Endpoint descriptor transfer type (bmAttributes bits 1:0) and direction.
+const USB_ENDPOINT_XFER_INT: u8 = 0x03;
+const USB_ENDPOINT_DIR_IN: u8 = 0x80;
+/// wMaxPacketSize bits 10:0 carry the maximum packet size.
+const USB_MAX_PACKET_MASK: u16 = 0x07FF;
 
 /// USB Device Descriptor.
 #[repr(C)]
@@ -150,67 +157,95 @@ pub(crate) fn parse_configuration_descriptor(
         desc.b_num_interfaces, desc.w_total_length
     );
 
-    // Parse interfaces to find HID interfaces.
+    // Parse interfaces and their endpoint descriptors to find HID interrupt
+    // IN endpoints. `hid_interface` holds (interface number, protocol) while
+    // walking the descriptor set that belongs to the current HID interface.
+    let mut hid_interface: Option<(u8, u8)> = None;
     let mut offset = 9;
-    while offset + 7 < buf.len() {
-        let b_length = buf[offset];
+    while offset + 2 <= buf.len() {
+        let b_length = buf[offset] as usize;
+        if b_length < 2 || offset + b_length > buf.len() {
+            break;
+        }
         let b_descriptor_type = buf[offset + 1];
 
-        if b_descriptor_type == USB_DESCRIPTOR_INTERFACE {
+        if b_descriptor_type == USB_DESCRIPTOR_INTERFACE && b_length >= 9 {
             let b_interface_number = buf[offset + 2];
             let b_interface_class = buf[offset + 5];
             let b_interface_sub_class = buf[offset + 6];
             let b_interface_protocol = buf[offset + 7];
 
-            if b_interface_class == USB_CLASS_HID {
+            hid_interface = if b_interface_class == USB_CLASS_HID {
                 crate::kprintln!(
                     "[USB] Found HID interface: class={:#02x} subclass={:#06x} protocol={:#04x}",
                     b_interface_class, b_interface_sub_class, b_interface_protocol
                 );
+                Some((b_interface_number, b_interface_protocol))
+            } else {
+                None
+            };
+        } else if b_descriptor_type == USB_DESCRIPTOR_ENDPOINT && b_length >= 7 {
+            if let Some((interface_number, protocol)) = hid_interface {
+                let endpoint_address = buf[offset + 2];
+                let attributes = buf[offset + 3];
+                let max_packet =
+                    u16::from_le_bytes([buf[offset + 4], buf[offset + 5]]) & USB_MAX_PACKET_MASK;
+                let interval = buf[offset + 6];
 
-                // Create HID device entry with interrupt IN polling. xHCI
-                // devices are not on the UHCI periodic schedule; their
-                // interrupt endpoints need an xHCI endpoint ring (a later
-                // milestone), so no UHCI interrupt transfer is created here.
-                let interrupt_index = if crate::usb::xhci::is_xhci_address(device_address) {
-                    None
-                } else {
-                    uhci_interrupt_init(
-                        device_address,
-                        0x81, // Interrupt IN endpoint address (standard for HID)
-                        8,    // Max packet size (standard for low/full-speed HID)
-                        10,   // Poll interval (10 ms)
-                    ).ok()
-                };
-
-                let hid_device = HidDevice {
-                    port,
-                    address: device_address,
-                    interface_number: b_interface_number,
-                    endpoint_address: 0x81,
-                    max_packet_size: 8,
-                    interval: 10,
-                    interrupt_index,
-                };
-
-                unsafe {
-                    for i in 0..HID_DEVICES.len() {
-                        if HID_DEVICES[i].is_none() {
-                            HID_DEVICES[i] = Some(hid_device);
-                            break;
+                if attributes & 0x03 == USB_ENDPOINT_XFER_INT
+                    && endpoint_address & USB_ENDPOINT_DIR_IN != 0
+                    && max_packet > 0
+                {
+                    if let Some(hid_index) = free_hid_slot() {
+                        // UHCI interrupt transfers are scheduled on the UHCI
+                        // frame list at parse time. xHCI endpoints need a
+                        // Configure Endpoint command and are added after the
+                        // parse returns, while enumeration owns the
+                        // controller borrow.
+                        let interrupt_index = if is_xhci_address(device_address) {
+                            None
+                        } else {
+                            uhci_interrupt_init(
+                                device_address,
+                                endpoint_address,
+                                max_packet.min(u8::MAX as u16) as u8,
+                                interval,
+                            )
+                            .ok()
+                        };
+                        let hid_device = HidDevice {
+                            port,
+                            address: device_address,
+                            interface_number,
+                            protocol,
+                            endpoint_address,
+                            max_packet_size: max_packet,
+                            interval,
+                            interrupt_index,
+                        };
+                        // SAFETY: single-CPU boot path; `hid_index` was found
+                        // free above and is written once.
+                        unsafe {
+                            HID_DEVICES[hid_index] = Some(hid_device);
                         }
+                    } else {
+                        crate::kprintln!("[USB] No free HID device slot");
                     }
+                    hid_interface = None;
                 }
             }
         }
 
-        offset += b_length as usize;
-        if b_length == 0 {
-            break;
-        }
+        offset += b_length;
     }
 
     Ok(())
+}
+
+/// Return the first empty slot in the global HID device table.
+fn free_hid_slot() -> Option<usize> {
+    // SAFETY: single-CPU boot path; only inspects entries for None.
+    unsafe { (0..HID_DEVICES.len()).find(|&i| HID_DEVICES[i].is_none()) }
 }
 
 // ---------------------------------------------------------------------------

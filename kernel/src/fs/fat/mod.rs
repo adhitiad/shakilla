@@ -12,6 +12,7 @@ pub mod bpb;
 pub mod dir;
 pub mod file;
 pub mod lfn;
+pub mod selftest;
 pub mod table;
 
 pub use bpb::{cluster_to_sector, FatGeometry, parse_bpb, FAT_EOC};

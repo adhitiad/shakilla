@@ -64,6 +64,12 @@ pub(crate) fn run_native_capture(
         // xHCI driver has a real device to enumerate (XHCI_OK marker).
         .args(["-device", "qemu-xhci,id=xhci"])
         .args(["-device", "usb-kbd,bus=xhci.0"])
+        // QEMU monitor on TCP so the test injector can send real key events
+        // (`sendkey h`) to the emulated USB keyboards.
+        .args([
+            "-monitor",
+            &stdin::monitor_arg(stdin::monitor_port()),
+        ])
         // COM2 test-input chardev, identical to the WSL path (see stdin.rs).
         .args(["-chardev", &stdin::chardev_arg(stdin::stdin_port())])
         .args(["-serial", &format!("file:{}", log_path.display())])
@@ -76,8 +82,9 @@ pub(crate) fn run_native_capture(
     // persistence tests. `cache=writethrough` ensures QEMU flushes writes to
     // the disk image file before exiting, so a second QEMU run sees the data.
     // Only attached when the image exists.
+    let virtio_same = plan.virtio_disk.as_ref() == plan.disk.as_ref();
     if let Some(disk) = &plan.disk {
-        if disk.is_file() {
+        if disk.is_file() && !virtio_same {
             cmd.args([
                 "-drive",
                 &format!(
@@ -194,8 +201,9 @@ pub(crate) fn run_interactive(qemu: &Path, plan: &QemuPlan) -> Result<()> {
         cmd.args(uefi_drive_args()?);
     }
     cmd.args(["-drive", &format!("format=raw,file={}", plan.image.display())]);
+    let virtio_same = plan.virtio_disk.as_ref() == plan.disk.as_ref();
     if let Some(disk) = &plan.disk {
-        if disk.is_file() {
+        if disk.is_file() && !virtio_same {
             cmd.args([
                 "-drive",
                 &format!(

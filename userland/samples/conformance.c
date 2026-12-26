@@ -481,6 +481,7 @@ void run_conformance(HANDLE stdout_handle) {
     check_console();
     check_virtual_memory();
     check_conformance_files();
+    check_conformance_net();
     check_handles();
     check_threads();
     check_waits();
