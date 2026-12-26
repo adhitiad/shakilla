@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: Not started
+- Status: In progress (Phase A surface foundation landed; rest not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -37,10 +37,10 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 
 ## Checklist
 
-- [ ] Document display, surface, buffer and presentation contracts.
-- [ ] Establish a framebuffer software-rendering path with bounds and pixel-format tests.
+- [x] Document display, surface, buffer and presentation contracts. (Phase A: `SurfaceBuffer`/`MAX_SURFACE_BYTES` + display contract code; evidence note below.)
+- [x] Establish a framebuffer software-rendering path with bounds and pixel-format tests. (Phase A: off-screen bounds/pixel-format/stride tests in `selftest.rs`.)
 - [ ] Implement a basic compositor with clipping, damage tracking and bounded allocation.
-- [ ] Add reproducible off-screen rendering tests independent of physical display output.
+- [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
 - [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
 - [ ] Add multi-GPU detection: enumerate each GPU/VRAM bank separately, report VRAM size per device, and keep allocation pools/queues/fences per device; fallback to single-GPU + software renderer when multiple GPUs are present.
@@ -49,6 +49,15 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - [ ] Keep software fallback behavior covered by tests.
 - [ ] Measure frame-time distributions and CPU/GPU utilization where available.
 - [ ] Document QEMU and named physical GPU support separately; update public claims only with end-to-end evidence.
+
+## Phase A evidence (2026-12-26)
+
+- Scope delivered (Phase A only): owned off-screen `SurfaceBuffer` with bounded allocation (`MAX_SURFACE_BYTES = 64 * 1024 * 1024`, `DisplayError::TooLarge`), and deterministic off-screen self-test (`kernel/src/drivers/display/selftest.rs`) covering invalid geometry, too-large rejection, RGB/BGR/Gray roundtrip, bounds checks, stride padding, and zero-size rect no-op. No compositor, damage tracking, frame queue, GPU/virtio-gpu, multi-GPU, perf measurement, or public support claim.
+- Markers: success `GRAPHICS_SURFACE_OK`; failure `GRAPHICS_SURFACE_FAIL <reason>` (wired in `xtask/src/qemu/mod.rs` expected/failure markers).
+- Commands / results (run 2026-12-26, dirty worktree; unrelated modified files present, not touched):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 244 source files: OK`, exit 0). Note: unrelated dirty `xtask/src/build.rs` emitted 6 compile warnings while building xtask; lint result itself passed.
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **compiled (exit 0) but NOT clean**: 2 warnings from unrelated dirty `kernel/src/loader/map.rs` (`span`, `page_span` unused). 0 errors. No warnings/errors from `kernel/src/drivers/display/*`. Does not satisfy the 0-warning rule because of unrelated dirty file.
+  - `cargo run -p xtask -- test` — **NOT VERIFIED (QEMU did not run)**. Kernel/image build completed (same 2 unrelated `loader/map.rs` warnings), then xtask selected WSL QEMU path and exited `0xffffffff` before boot markers. No serial markers observed (`GRAPHICS_SURFACE_OK` / `FRAMEBUFFER_OK` / `USER_EXIT_OK` not observed). Not boot proof; blocker appears environment/WSL-QEMU execution plus dirty-worktree warning noise.
 
 ## Acceptance criteria
 

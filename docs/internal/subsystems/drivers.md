@@ -281,6 +281,11 @@ graphics layer (TASK-19):
 - `DisplayDevice`: `surface_info`, `surface` (temporary exclusive pixels) and
   `present` (flush for GPUs, no-op for linear framebuffers). The driver owns
   the surface memory; consumers never receive the raw pointer.
+- `SurfaceBuffer` (`buffer.rs`): owned, zeroed off-screen pixel buffer with
+  bounded allocation (`MAX_SURFACE_BYTES = 64 * 1024 * 1024`, rejects oversize
+  with `DisplayError::TooLarge`) and `as_surface()` for bounds-checked drawing.
+  `selftest.rs` runs a deterministic off-screen-only check at display register
+  time and prints `GRAPHICS_SURFACE_OK` (or `GRAPHICS_SURFACE_FAIL <reason>`).
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.
