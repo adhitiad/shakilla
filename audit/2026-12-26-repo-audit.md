@@ -51,7 +51,7 @@ panic found).
   - **Fix:** `new_raw = (raw & 0x000F) | ((value & 0x0FFF) << 4)`, plus a test that writes a multi-cluster file, reads it back, compares bytes.
   - **If we skip it:** Every multi-cluster file on a FAT12 disk is silently corrupted; other OSes see garbage.
 
-- [ ] **4. VEH state is per-process: a second thread faulting during a dispatch kills the run — reachable on one CPU** (`kernel/src/syscalls/exceptions.rs:318-320,323,466`, `kernel/src/arch/interrupts.rs:438-444,446-473`)
+- [x] **4. VEH state is per-process: a second thread faulting during a dispatch kills the run — reachable on one CPU** — FIXED: VEH dispatch state (`exception_context`, `current_veh_index`, `veh_stack_ptr`, `veh_pointers_va`) moved from `ProcessState` to `Thread` (`kernel/src/sched/thread.rs`); `exceptions.rs` now uses `state.threads[state.current]` for all VEH state, so a preempted thread's in-flight dispatch cannot be mistaken for re-entrancy by another thread's fault. `SavedUserContext` moved from `syscalls/mod.rs` to `sched/thread.rs` to avoid circular imports.
   - **What this is:** `dispatch_user_exception_inner` bails with `false` when `state.exception_context.is_some()` (anti-livelock guard), and `interrupts.rs:442` turns that `false` into a fatal dump.
   - **Problem:** One CPU, one process with threads A+B, VEH registered. A faults → `exception_context=Some`, frame rewritten to the handler, `iretq`. Timer tick: quantum expires, B is ready → `rotate` saves A *mid-dispatch* (the handler has not called `NtExceptionComplete` yet) and loads B. B faults → the guard sees A's context → `false` → "USER EXCEPTION" dump → exit 35 (a CI `FAILURE_MARKER`). The guard cannot tell "same thread recursing" from "another thread faulting". This also covers the cross-thread `NtExceptionComplete` context-steal (same root cause: per-process VEH state).
   - **Fix:** Move `exception_context`/`current_veh_index`/`veh_stack_ptr`/`veh_pointers_va` onto `Thread`, or record the dispatching thread id and only treat faults from *that* thread as recursive.
@@ -324,14 +324,14 @@ Completed fixes (verified green): socket pointer validation + register mapping
 (1, 2, 38), FAT12 odd-cluster mask + self-test + multi-cluster conformance test
 (3), `volume_files` slot leak on close (15), UVC zero-length descriptor guard
 (11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
-BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), and stale
-`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`.
+BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
+`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, and per-thread
+VEH dispatch state (4).
 
-Remaining (still broken): VEH trampoline + per-process state (4, 5), ISR print
-self-deadlock (8), process termination semantics (9), and the remaining
-Should/Nice items.
+Remaining (still broken): VEH trampoline (5), ISR print self-deadlock (8),
+process termination semantics (9), and the remaining Should/Nice items.
 
-Suggested next order: 4/5 → 8 → 9 → the rest of Should → Nice when touching
+Suggested next order: 5 → 8 → 9 → the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
