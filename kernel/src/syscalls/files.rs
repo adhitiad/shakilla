@@ -389,8 +389,15 @@ pub fn query_information_file(state: &mut ProcessState, frame: &SyscallFrame) ->
     let offset: u64;
     match ht::get(&state.handles, handle) {
         Some(ht::Handle::File(file)) => {
-            size = file.size(Some(&state.writable_fs));
             offset = file.offset;
+            size = match &file.backing {
+                ht::FileBacking::Volume(index) => {
+                    state.volume_files[*index]
+                        .as_ref()
+                        .map_or(0, |f| f.size as u64)
+                }
+                _ => file.size(Some(&state.writable_fs)),
+            };
         }
         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
     }

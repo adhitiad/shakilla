@@ -18,6 +18,16 @@ pub fn apply_relocations(space: &AddressSpace, pe: &Pe, base: u64) -> Result<(),
     if directory.virtual_address == 0 || directory.size == 0 {
         return Err("reloc: image has no base relocation table");
     }
+    // Validate relocation directory lies within image bounds.
+    let image_size = pe.size_of_image()? as u64;
+    if directory.virtual_address as u64 >= image_size
+        || directory
+            .virtual_address
+            .checked_add(directory.size)
+            .is_none_or(|end| end as u64 > image_size)
+    {
+        return Err("reloc: directory outside image bounds");
+    }
     let delta = base.wrapping_sub(image_base);
     let dir_va = base + directory.virtual_address as u64;
     let mut offset = 0u32;

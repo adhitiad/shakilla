@@ -148,7 +148,10 @@ pub(crate) fn buffer_page_ptr(phys_addr: u64, offset: u16) -> u32 {
 /// Encode an expected transfer length (stored as `length - 1`).
 ///
 /// Zero length is encoded as 0x7FF, the conventional "no data" value.
+/// UHCI TD tokens have an 11-bit length field, so lengths above 2047 are
+/// clamped to 2047; callers must split larger transfers into multiple TDs.
 pub(crate) fn expected_len(len: usize) -> u32 {
+    let len = len.min(2047);
     (((len as u32).wrapping_sub(1)) & QTD_TOKEN_MAXLEN_MASK) << QTD_TOKEN_MAXLEN_SHIFT
 }
 

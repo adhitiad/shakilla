@@ -69,10 +69,15 @@ pub fn allocate_virtual_memory(state: &mut ProcessState, frame: &SyscallFrame) -
     if let Err(status) = user::check_range(&state.space, size_ptr, 8, true) {
         return Outcome::Status(status);
     }
-    let requested_base = match user::read_u64(&state.space, base_ptr) {
+    let mut requested_base = match user::read_u64(&state.space, base_ptr) {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),
     };
+    // ZeroBits rounds the base up to 2^ZeroBits alignment when specified.
+    if frame.r8 > 0 {
+        let align = 1u64 << frame.r8;
+        requested_base = (requested_base + align - 1) & !(align - 1);
+    }
     let requested_size = match user::read_u64(&state.space, size_ptr) {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),

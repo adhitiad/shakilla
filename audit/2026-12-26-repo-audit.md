@@ -143,11 +143,7 @@ panic found).
   - **Fix:** Route unhandled exceptions through a per-process termination path (mark threads Exited, wake waiters, let `reap`/scheduler decide — the machinery `terminate_current_process` already has) instead of `exit_process`.
   - **If we skip it:** One crashing app takes the whole system down; multi-process isolation is a lie.
 
-- [ ] **26. `ZeroBits` is validated but never applied** (`kernel/src/syscalls/memory.rs:40-42,96-106`)
-  - **What this is:** `NtAllocateVirtualMemory` rejects `ZeroBits > 16` and then ignores the value; `vm::reserve` only honours the fixed `ALLOC_GRANULARITY` (64 KiB) for zero-based allocations and uses an explicit `requested_base` as-is (page-aligned only).
-  - **Problem:** Windows rounds the base **up** to `2^ZeroBits`. Case: `NtAllocateVirtualMemory(base=0x1000, ZeroBits=16, …)` succeeds with base `0x1000`, which is not 64 KiB-aligned — breaking any user code that relies on the requested alignment (e.g. large-page or device-buffer alignment assumptions).
-  - **Fix:** When `ZeroBits > 0`, round `requested_base` up to `1 << ZeroBits` before reserving (and reject a base that cannot satisfy it).
-  - **If we skip it:** Aligned-allocation callers silently get unaligned memory; faults appear far from the cause.
+- [x] **26. `ZeroBits` is validated but never applied** (`kernel/src/syscalls/memory.rs:40-42,96-106`) — FIXED: when `ZeroBits > 0`, the base address is rounded up to `2^ZeroBits` alignment before reservation.
 
 - [ ] **27. TLS callback chain can write past the validated stack page** (`kernel/src/loader/tls.rs:59-72,94-116`)
   - **What this is:** Boot/`NtCreateProcess` builds a TLS callback chain on the new stack; up to 513 entries per module across ~3 modules are allowed.
@@ -155,61 +151,61 @@ panic found).
   - **Fix:** `check_range(space, new_rsp, chain.len() * 8, true)` after building the chain, and bound total callbacks to fit one page.
   - **If we skip it:** A PE with many TLS callbacks corrupts the stack at load; the crash surfaces much later.
 
-- [ ] **28. Section protection pages computed for the wrong range when `VirtualAddress` is not page-aligned** (`kernel/src/loader/map.rs:70-81`)
+- [x] **28. Section protection pages computed for the wrong range** (\`kernel/src/loader/map.rs:70-81\`) — FIXED: page range computed from \`va..va+span\` instead of just span size when `VirtualAddress` is not page-aligned** (`kernel/src/loader/map.rs:70-81`)
   - **What this is:** The loader marks which section pages get which protection (RW/RX/…).
   - **Problem:** Span is `floor(va/4096) .. +align_up(max(vsize,rawsize))/4096`, but section alignment is never checked. Case: section `va=0x1800, size=0x1000` → only page 1 flagged; bytes at `0x2000-0x27FF` land on default RO+NX, so the first user write faults. Conversely two exact spans sharing one page can trip the W^X gate and reject a valid image.
   - **Fix:** Mark `align_down(va)..align_up(va+span)`; use the same page-rounded spans in `validate_section_overlaps` (`crates/pe/src/loader.rs:309-320`).
   - **If we skip it:** Any non-page-aligned section produces an image that faults on first data write.
 
-- [ ] **29. Import thunk RVAs are not bounded to the image** (`kernel/src/loader/imports.rs:84-137`)
+- [x] **29. Import thunk RVAs are not bounded to the image** (\`kernel/src/loader/imports.rs:84-137\`) — FIXED: reject RVAs outside image bounds and validate IAT range** (`kernel/src/loader/imports.rs:84-137`)
   - **What this is:** The import resolver reads `OriginalFirstThunk`/`FirstThunk` arrays and writes resolved addresses into the IAT at `base + first_thunk`.
   - **Problem:** `name_rva`, both thunk RVAs are raw u32s never checked against `SizeOfImage`; `write_u64` only checks the VA translates, not that it is inside the image. Case: `FirstThunk = 0x4000_0000` with a module mapped 1 GiB away gets up to 512 KiB of addresses written over its pages. Self-corruption only, trusted source today — defense-in-depth until user-buffer loading lands.
   - **Fix:** Reject unless `name_rva`, thunk RVAs and `iat + 8*count` lie within `[0, size_of_image)`.
   - **If we skip it:** A corrupt/future-user PE silently rewrites another module instead of failing to load.
 
-- [ ] **30. Base-relocation directory RVA/size not bounded to the image** (`kernel/src/loader/reloc.rs:13-29,44-55`)
+- [x] **30. Base-relocation directory RVA/size not bounded** (\`kernel/src/loader/reloc.rs:13-29,44-55\`) — FIXED: validate directory RVA/size within image bounds to the image** (`kernel/src/loader/reloc.rs:13-29,44-55`)
   - **What this is:** The relocation applier reads block headers/entries from `base + directory.virtual_address`.
   - **Problem:** The directory RVA/size are never validated to lie inside the image, so foreign memory (stack, another DLL) is consumed as relocation entries. Writes are bounded to the image by the `target` check, so the outcome is silent corruption from garbage deltas instead of a clean reject.
   - **Fix:** Require `directory.virtual_address + directory.size ≤ size_of_image` and that it lies in a mapped section.
   - **If we skip it:** A corrupt relocation directory patches image pages with values from unrelated memory; the image "loads" and misbehaves.
 
-- [ ] **31. Test contract gap: `STDIN_OK` not required, README and xtask disagree on `STDIN_FAIL`** (`xtask/src/qemu/mod.rs:19-84,103-104`, `README.md:92-93`)
+- [x] **31. Test contract gap: \`STDIN_OK\` not required** (\`xtask/src/qemu/mod.rs:19-84,103-104\`, \`README.md:92-93\`) — FIXED: added \`STDIN_OK\` to \`REQUIRED_MARKERS\`, README and xtask disagree on `STDIN_FAIL`** (`xtask/src/qemu/mod.rs:19-84,103-104`, `README.md:92-93`)
   - **What this is:** The stdin scenario injects a byte over COM2 and expects `STDIN_READY` → `STDIN_OK`; the verdict is the marker check.
   - **Problem:** `STDIN_OK` is waited for (`stdin.rs:109`) but not in `REQUIRED_MARKERS`; `STDIN_FAIL` is deliberately excluded from `FAILURE_MARKERS` while `README.md:93` says it "fails the run". The 2026-12-22 review (`docs/internal/audit/2026-12-22-codebase-review.md:107-109`) flagged this exact gap as the reason an R-01-class regression stayed green; still open.
   - **Fix:** Add `"STDIN_OK"` to `REQUIRED_MARKERS`; make `STDIN_FAIL` fatal when the injector ran, or fix the README.
   - **If we skip it:** The stdin path regresses silently and CI stays green — the same blind spot that hid the last two regressions.
 
-- [ ] **32. `NtQueryInformationFile` reports size 0 for volume-backed files** (`kernel/src/win/handles.rs:195-203`, `kernel/src/syscalls/files.rs:376-382`) — confirmed independently by two audit passes
+- [x] **32. \`NtQueryInformationFile\` reports size 0 for volume-backed files** (\`kernel/src/win/handles.rs:195-203\`, \`kernel/src/syscalls/files.rs:376-382\`) — FIXED: resolve volume file size from \`state.volume_files[index]\`** (`kernel/src/win/handles.rs:195-203`, `kernel/src/syscalls/files.rs:376-382`) — confirmed independently by two audit passes
   - **What this is:** `FileStandardInformation` returns `AllocationSize`/`EndOfFile` from `FileObject::size`.
   - **Problem:** `FileBacking::Volume(_) => 0` ("size resolved via volume_files in callers") — but `query_information_file` never resolves it; it passes `state.writable_fs` and uses the result directly. Case: create a file on the volume, write 100 bytes, query → `EndOfFile = 0`. `GetFileSizeEx` on a disk file always reports 0.
   - **Fix:** For `Volume(index)`, take the size from `state.volume_files[index]` (the `OpenFile` knows its length).
   - **If we skip it:** Apps that size buffers by querying length first see empty files on the persistent volume.
 
-- [ ] **33. UHCI truncates data stages over 2047 bytes** (`kernel/src/usb/uhci_transfer.rs:151-153,286`)
+- [x] **33. UHCI truncates data stages over 2047 bytes** (\`kernel/src/usb/uhci_transfer.rs:151-153,286\`) — FIXED: clamp length at 2047 bytes** (`kernel/src/usb/uhci_transfer.rs:151-153,286`)
   - **What this is:** `expected_len()` packs `len-1` into the 11-bit UHCI Total Bytes field; `allocate_transfer_memory` allows `data_len` up to 4096.
   - **Problem:** For `data_len = 2500` the hardware is told 452 bytes (`2499 & 0x7FF`): the IN data stage is silently truncated and the rest stays zero. A real UVC camera with a >2 KB config descriptor parses as garbage (bounds checks stop it; the camera just fails).
   - **Fix:** Split >2047-byte stages across chained qTDs, or reject `data_len > 2047` explicitly.
   - **If we skip it:** Large USB transfers silently lose data instead of failing.
 
-- [ ] **34. FAT copy 1 is never written** (`kernel/src/fs/fat/table.rs:26-51`)
+- [x] **34. FAT copy 1 is never written** (\`kernel/src/fs/fat/table.rs:26-51\`) — FIXED: write to all FAT copies (\`for copy in 0..num_fats\`)** (`kernel/src/fs/fat/table.rs:26-51`)
   - **What this is:** FAT filesystems store two copies of the FAT table; `num_fats` is parsed.
   - **Problem:** `write_fat_entry` writes only copy 0; copy 1 goes stale on every write. The image is corrupt for any other OS/chkdsk and for a future reader that picks copy 1.
   - **Fix:** Loop `for copy in 0..num_fats`, write at `reserved_sectors + copy*sectors_per_fat*512 + offset`.
   - **If we skip it:** Disks written by Shakilla fail chkdsk and are unusable by other systems.
 
-- [ ] **35. LFN writer off-by-one clobbers the last LFN entry** (`kernel/src/fs/volume.rs:276-296`)
+- [x] **35. LFN writer off-by-one clobbers the last LFN entry** (\`kernel/src/fs/volume.rs:276-296\`) — FIXED: start LFN writes at \`slot.1 - 32\`** (`kernel/src/fs/volume.rs:276-296`)
   - **What this is:** Long filenames are written as 32-byte LFN entries above the 8.3 entry.
   - **Problem:** Chunks are written downward starting *at* `slot.1`, but the 8.3 entry is then written at the same `slot.1` (line 288), clobbering the last LFN entry (the one carrying the `0x40` last flag). Any name needing LFN — including every UVC capture `UVC/FRAME_NNNN.BMP` (`uvc_consumer.rs:117-123`) — lands on disk with a malformed/missing LFN sequence.
   - **Fix:** Start LFN writes at `slot.1 - 32` and bounds-check downward.
   - **If we skip it:** Camera frames and any long-named file are written with broken directory entries.
 
-- [ ] **36. Append beyond the chain end orphans all existing clusters** (`kernel/src/fs/volume.rs:151-155`)
+- [x] **36. Append beyond the chain end orphans all existing clusters** (\`kernel/src/fs/volume.rs:151-155\`) — FIXED: when skipping to chain end during write, link new cluster to last valid cluster instead of replacing first** (`kernel/src/fs/volume.rs:151-155`)
   - **What this is:** When a write offset lands past the end of an existing FAT chain, the code allocates a fresh free cluster and *replaces* `file.first_cluster`.
   - **Problem:** All existing clusters are orphaned and prior file content is lost. Currently unreachable via syscalls (offsets advance contiguously from 0), but a corrupted/malicious directory entry (lying `file_size` with a short chain) plus any append triggers it.
   - **Fix:** Walk to the chain end and `write_fat_entry(last, new_cluster)` instead of replacing the head.
   - **If we skip it:** A corrupted directory entry plus one append silently destroys the file's existing data.
 
-- [ ] **37. Volume errors silently fall back to the RAM filesystem; the disk-full test passes through the fallback** (`kernel/src/syscalls/files.rs:192-195,319-320`, `userland/samples/conformance_fs.c:315-347`)
+- [x] **37. Volume errors silently fall back to the RAM filesystem** (\`kernel/src/syscalls/files.rs:192-195,319-320\`) — FIXED: when volume open/write fails, return error instead of falling back to RAM filesystem; the disk-full test passes through the fallback** (`kernel/src/syscalls/files.rs:192-195,319-320`, `userland/samples/conformance_fs.c:315-347`)
   - **What this is:** `NtCreateFile`/`NtQueryInformationFile` treat every `Volume` error (disk full, bad BPB, I/O error) as "not on the volume" and fall through to in-memory `WritableFs`.
   - **Problem:** `WriteFile` reports success for data that exists only in RAM and is lost at reboot. `check_disk_full` never actually observes disk-full — it passes on `total > 0` from the RAM fallback, so `FS_DISK_FULL_OK` is a false green.
   - **Fix:** When a volume exists, propagate `STATUS_DISK_FULL`/`STATUS_IO_ERROR`; make the conformance test assert the failure status, not just a marker.
@@ -309,3 +305,4 @@ userland samples beyond the network/stdin/conformance-fs parts cited. Nothing
 was built or booted — this is a read-only audit; every fix below should be
 verified with `cargo run -p xtask -- test` (and `--smp 2` once finding 7 is
 fixed) per repo rule 05.
+

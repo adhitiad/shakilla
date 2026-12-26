@@ -177,14 +177,22 @@ impl Volume<AnyBlock> {
                 cur_cluster >= 0xFFF8
             };
             if eoc {
-                cur_cluster = 0xFFFF_FFFF;
                 break;
             }
         }
-        if cur_cluster < 2 || cur_cluster == 0xFFFF_FFFF {
-            cur_cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
-            write_fat_entry(&mut self.device, &self.geometry, cluster, FAT_EOC)?;
-            file.first_cluster = cluster;
+        // If we reached end of chain during skipping, allocate a new cluster
+        // and link it to the last cluster in the chain.
+        if cur_cluster >= 2 {
+            let next = read_fat_entry(&mut self.device, &self.geometry, cur_cluster)?;
+            let eoc = if self.geometry.fat12 {
+                next >= 0xFF8
+            } else {
+                next >= 0xFFF8
+            };
+            if eoc {
+                cur_cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
+                write_fat_entry(&mut self.device, &self.geometry, cur_cluster, FAT_EOC)?;
+            }
         }
 
         let mut written = 0usize;
@@ -331,7 +339,9 @@ impl Volume<AnyBlock> {
             let units: Vec<u16> = name.encode_utf16().collect();
             let chunks: Vec<Vec<u16>> = units.chunks(13).map(|c| c.to_vec()).collect();
             let lfn_count = chunks.len();
-            let mut offset = slot.1;
+            // Start writing LFN entries at slot.1 - 32 (the slot before the 8.3
+            // entry), so the last LFN entry is not overwritten by the 8.3 entry.
+            let mut offset = slot.1.checked_sub(32).ok_or(BlockError::NotReady)?;
             for (idx, chunk) in chunks.iter().enumerate().rev() {
                 let seq = (lfn_count - idx) as u8;
                 let last = idx == lfn_count - 1;

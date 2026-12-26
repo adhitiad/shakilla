@@ -103,6 +103,20 @@ pub fn resolve_imports(
         let dll_name = core::str::from_utf8(&dll_bytes)
             .map_err(|_| "imports: DLL name is not UTF-8")?;
         let dll_name = base_name(dll_name);
+
+        // Validate all RVAs from the PE image lie within image bounds.
+        let image_size = pe.size_of_image()? as u64;
+        for rva in [name_rva, original_first_thunk, first_thunk] {
+            if rva as u64 >= image_size {
+                return Err("imports: RVA outside image bounds");
+            }
+        }
+        let iat_end = (first_thunk as u64)
+            .checked_add(MAX_THUNKS as u64 * 8)
+            .ok_or("imports: IAT range overflow")?;
+        if iat_end > image_size {
+            return Err("imports: IAT range outside image bounds");
+        }
         let Some(module) = find_module(modules, dll_name) else {
             crate::kprintln!("[loader] missing imported DLL: {}", dll_name);
             return Err("imports: imported DLL is not loaded");

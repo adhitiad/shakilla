@@ -71,11 +71,19 @@ pub fn map_image(space: &AddressSpace, pe: &Pe, base: u64) -> Result<(), &'stati
             section.virtual_size.max(section.size_of_raw_data) as u64,
             PAGE_SIZE,
         );
+        // The section's virtual address may not be page-aligned; compute the
+        // page range from va..va+span so partial pages at either end are
+        // covered.
         let start_page = (va / PAGE_SIZE) as usize;
-        let page_span = (span / PAGE_SIZE) as usize;
+        let end_page = align_up(
+            va + section.virtual_size.max(section.size_of_raw_data) as u64,
+            PAGE_SIZE,
+        ) / PAGE_SIZE;
+        let page_span = (end_page - start_page as u64) as usize;
         let is_executable = section.characteristics & 0x2000_0000 != 0;
         let is_writable = section.characteristics & 0x8000_0000 != 0;
-        for page in start_page..start_page.saturating_add(page_span).min(page_count) {
+        let end_page_usize = end_page.min(page_count as u64) as usize;
+        for page in start_page..end_page_usize {
             executable[page] |= is_executable;
             writable[page] |= is_writable;
         }
