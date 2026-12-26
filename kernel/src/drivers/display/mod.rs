@@ -40,6 +40,9 @@ pub fn register() {
     if compositor_ok {
         crate::kprintln!("GRAPHICS_COMPOSITOR_OK");
     }
+    if presenter::run_selftest() {
+        crate::kprintln!("GRAPHICS_PRESENT_OK");
+    }
     let Some((addr, len)) = bootfb::adopted_window() else {
         return;
     };

@@ -17,7 +17,6 @@ use super::compositor::{self, DamageRect, Layer};
 use super::contract::{DisplayDevice, DisplayError};
 
 /// Outcome of a successful present.
-#[allow(dead_code)] // Wired by Task 2 (present path self-test/integration).
 pub struct PresentResult {
     /// Pixels drawn by composition.
     pub damage: DamageRect,
@@ -30,7 +29,6 @@ pub struct PresentResult {
 /// The device surface is borrowed only for composition; [`DisplayDevice::present`]
 /// is called after the surface borrow is released and only when composition
 /// succeeds, so a compose error never triggers a present.
-#[allow(dead_code)] // Wired by Task 2 (present path self-test/integration).
 pub fn present_to_device<D: DisplayDevice>(
     device: &mut D,
     layers: &[Layer<'_>],
@@ -51,12 +49,136 @@ pub fn present_to_device<D: DisplayDevice>(
 /// Returns `Ok(false)` when no boot framebuffer is active (explicit fallback).
 /// Returns `Ok(true)` after a successful compose + present. The framebuffer lock
 /// is held only for the duration of this call.
-#[allow(dead_code)] // Wired by Task 2 (present path self-test/integration).
+#[allow(dead_code)] // Public API for future frame pump wiring.
 pub fn try_present_boot_framebuffer(layers: &[Layer<'_>]) -> Result<bool, DisplayError> {
     let mut guard = super::bootfb::ACTIVE.lock();
-    let Some(device) = guard.as_mut() else {
+    present_to_optional_device(guard.as_mut(), layers)
+}
+
+fn present_to_optional_device(
+    device: Option<&mut super::bootfb::BootFramebuffer>,
+    layers: &[Layer<'_>],
+) -> Result<bool, DisplayError> {
+    let Some(device) = device else {
         return Ok(false);
     };
     present_to_device(device, layers)?;
     Ok(true)
+}
+
+pub(super) fn run_selftest() -> bool {
+    present_composes_and_presents() && fallback_when_no_device()
+}
+
+fn fail(reason: &'static str) -> bool {
+    crate::kprintln!("GRAPHICS_PRESENT_FAIL {}", reason);
+    false
+}
+
+fn make_info(width: usize, height: usize) -> super::contract::SurfaceInfo {
+    super::contract::SurfaceInfo {
+        width,
+        height,
+        pitch: width * 4,
+        bytes_per_pixel: 4,
+        format: super::contract::PixelFormat::Rgb,
+        byte_len: width * height * 4,
+    }
+}
+
+struct MockDisplay {
+    buffer: super::buffer::SurfaceBuffer,
+    present_count: u32,
+}
+
+impl MockDisplay {
+    fn new(width: usize, height: usize) -> Result<Self, DisplayError> {
+        Ok(Self {
+            buffer: super::buffer::SurfaceBuffer::new(make_info(width, height))?,
+            present_count: 0,
+        })
+    }
+}
+
+impl DisplayDevice for MockDisplay {
+    fn surface_info(&self) -> super::contract::SurfaceInfo {
+        self.buffer.info()
+    }
+
+    fn surface(&mut self) -> Result<super::contract::Surface<'_>, DisplayError> {
+        self.buffer.as_surface()
+    }
+
+    fn present(&mut self) -> Result<(), DisplayError> {
+        self.present_count = self.present_count.saturating_add(1);
+        Ok(())
+    }
+}
+
+fn present_composes_and_presents() -> bool {
+    let mut src = match super::buffer::SurfaceBuffer::new(make_info(2, 2)) {
+        Ok(buffer) => buffer,
+        Err(_) => return fail("src-alloc"),
+    };
+    let color = super::contract::Rgb { r: 40, g: 50, b: 60 };
+    {
+        let mut surface = match src.as_surface() {
+            Ok(surface) => surface,
+            Err(_) => return fail("src-surface"),
+        };
+        let mut y = 0;
+        while y < 2 {
+            let mut x = 0;
+            while x < 2 {
+                if surface.put_pixel(x, y, color).is_err() {
+                    return fail("src-fill");
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+    let mut device = match MockDisplay::new(4, 4) {
+        Ok(device) => device,
+        Err(_) => return fail("device-alloc"),
+    };
+    let layer = Layer {
+        info: src.info(),
+        bytes: src.as_bytes(),
+        src: super::contract::Rect::new(0, 0, 2, 2),
+        dst_x: 1,
+        dst_y: 1,
+    };
+    let result = match present_to_device(&mut device, &[layer]) {
+        Ok(result) => result,
+        Err(_) => return fail("present"),
+    };
+    if !result.presented {
+        return fail("not-presented");
+    }
+    if result.damage.as_rect() != Some(super::contract::Rect::new(1, 1, 2, 2)) {
+        return fail("damage");
+    }
+    if device.present_count != 1 {
+        return fail("present-count");
+    }
+    let surface = match device.surface() {
+        Ok(surface) => surface,
+        Err(_) => return fail("dst-surface"),
+    };
+    if surface.get_pixel(1, 1) != Ok(color) || surface.get_pixel(2, 2) != Ok(color) {
+        return fail("pixels");
+    }
+    if surface.get_pixel(0, 0) != Ok(super::contract::Rgb::BLACK) {
+        return fail("outside");
+    }
+    true
+}
+
+fn fallback_when_no_device() -> bool {
+    match present_to_optional_device(None, &[]) {
+        Ok(false) => true,
+        Ok(true) => fail("fallback-presented"),
+        Err(_) => fail("fallback-error"),
+    }
 }

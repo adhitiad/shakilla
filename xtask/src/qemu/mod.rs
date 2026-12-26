@@ -83,6 +83,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "FRAMEBUFFER_OK",
     "GRAPHICS_SURFACE_OK",
     "GRAPHICS_COMPOSITOR_OK",
+    "GRAPHICS_PRESENT_OK",
     "AUDIO_OK",
     "MSI_OK",
 ];
@@ -128,6 +129,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "FRAMEBUFFER_FAIL",
     "GRAPHICS_SURFACE_FAIL",
     "GRAPHICS_COMPOSITOR_FAIL",
+    "GRAPHICS_PRESENT_FAIL",
     "AUDIO_FAIL",
     "MSI_FAIL",
 ];
@@ -289,6 +291,9 @@ pub fn run_test(
     let disk = crate::build::workspace_root()
         .join("target")
         .join("disk.img");
+    if !crash_persist {
+        crate::build::ensure_disk_img()?;
+    }
     // Use the persistent FAT disk as the virtio-blk device when present so the
     // volume mount (virtio path) and crash-persist test share the same image.
     let virtio_disk = if disk.is_file() {
