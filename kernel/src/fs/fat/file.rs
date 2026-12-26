@@ -18,7 +18,14 @@ pub fn read_file<B: BlockDevice>(
     let mut data = Vec::new();
     let mut cluster = entry.first_cluster;
     let mut remaining = entry.file_size;
+    // Track visited clusters to detect cycles in the FAT chain. A cycle would
+    // otherwise cause an infinite loop and OOM.
+    let mut visited = alloc::collections::BTreeSet::new();
     while cluster >= 2 && remaining > 0 {
+        if !visited.insert(cluster) {
+            // Cycle detected: cluster already visited in this chain.
+            return Err(BlockError::DeviceError);
+        }
         let sector = cluster_to_sector(geometry, cluster);
         let mut buf = [0u8; SECTOR_SIZE];
         dev.read_sector(sector, &mut buf)?;

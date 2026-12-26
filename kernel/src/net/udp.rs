@@ -125,8 +125,8 @@ pub fn send(socket: usize, dst_port: u16, dst_ip: [u8; 4], data: &[u8]) -> Resul
         
         // Calculate and set checksum
         let checksum = header.checksum(&datagram[UdpHeader::SIZE..], &s.remote_addr.unwrap_or([0; 4]), &dst_ip);
-        datagram[3] = (checksum >> 8) as u8;
-        datagram[4] = checksum as u8;
+        datagram[6] = (checksum >> 8) as u8;
+        datagram[7] = checksum as u8;
         
         // Build IP packet
         let src_ip = ip::LOCAL_IP.lock();
@@ -159,8 +159,8 @@ pub fn send_raw(src_port: u16, dst_port: u16, dst_ip: [u8; 4], data: &[u8]) -> R
     
     // Calculate and set checksum
     let checksum = header.checksum(&datagram[UdpHeader::SIZE..], &[0; 4], &dst_ip);
-    datagram[2] = (checksum >> 8) as u8;
-    datagram[3] = checksum as u8;
+    datagram[6] = (checksum >> 8) as u8;
+    datagram[7] = checksum as u8;
     
     // Build IP packet
     let src_ip = ip::LOCAL_IP.lock();

@@ -44,7 +44,7 @@ pub fn parse_bpb(sector: &[u8; SECTOR_SIZE]) -> Result<FatGeometry, BlockError> 
         return Err(BlockError::DeviceError);
     }
     let sectors_per_cluster = sector[13];
-    if sectors_per_cluster == 0 {
+    if sectors_per_cluster == 0 || sectors_per_cluster > 8 {
         return Err(BlockError::DeviceError);
     }
     let reserved_sectors = u16::from_le_bytes([sector[14], sector[15]]);

@@ -87,11 +87,7 @@ panic found).
   - **Fix:** Read `addr[2..4]` in `bind`, same as `connect`. One line.
   - **If we skip it:** Every bind silently listens on a port derived from the IP address; connections never arrive.
 
-- [ ] **10. UDP checksum is written over the destination port** (`kernel/src/net/udp.rs:160-163`, dead twin at `126-129`)
-  - **What this is:** The UDP header is `src_port[0..2]`, `dst_port[2..4]`, `length[4..6]`, `checksum[6..8]`.
-  - **Problem:** `send_raw` (the live path used by `socket::send`) writes the checksum into `datagram[2]`/`datagram[3]` — the dst_port field. Every datagram this OS sends leaves with a corrupted destination port and checksum 0. The dead `send()` writes `datagram[3..5]`, splitting dst_port/length — also wrong.
-  - **Fix:** Write to `datagram[6..8]` in both places.
-  - **If we skip it:** All outgoing UDP is discarded by any real peer.
+- [x] **10. UDP checksum is written over the destination port** (`kernel/src/net/udp.rs:127-129,162-163`) — FIXED: checksum now written to `datagram[6]`/`datagram[7]` (correct checksum field at UDP offset 6-7) instead of overwriting `dst_port` at `datagram[2]`/`datagram[3]`.
 
 - [x] **11. UVC descriptor parse hangs the boot on a zero-length descriptor** (`kernel/src/usb/uvc_parse.rs:49,92,100,108,161,218,229,249`) — FIXED: `if b_length == 0 { break; }` at the top of both parse loops before any offset arithmetic.
   - **What this is:** The class-descriptor walk advances with `*offset += b_length` inside `while *offset + 3 < buf.len()`.
@@ -105,17 +101,9 @@ panic found).
   - **Fix:** Reject `config_desc_len < 9` (header size) in both places.
   - **If we skip it:** A lying device kills the boot with a panic instead of being skipped.
 
-- [ ] **13. FAT write panics when `sectors_per_cluster > 8`** (`kernel/src/fs/volume.rs:171-180`, `kernel/src/fs/fat/bpb.rs:46-49`)
-  - **What this is:** `Volume::write` builds one cluster into a fixed `cluster_buf = [0u8; 4096]`, copying `sectors_per_cluster` 512-byte sectors into it.
-  - **Problem:** `parse_bpb` only rejects `sectors_per_cluster == 0`. A disk image with `sectors_per_cluster = 9..=255` plus any file write panics (slice range out of range) → kernel panic. Disk contents are semi-trusted input.
-  - **Fix:** Validate `sectors_per_cluster <= 8` in `parse_bpb` (one line), or size the buffer from geometry.
-  - **If we skip it:** A disk formatted elsewhere panics the kernel on first write instead of refusing the volume.
+- [x] **13. FAT write panics when `sectors_per_cluster > 8`** (`kernel/src/fs/fat/bpb.rs:46-49`) — FIXED: `parse_bpb` now rejects `sectors_per_cluster > 8` in addition to `== 0`.
 
-- [ ] **14. FAT cluster-chain cycle exhausts memory** (`kernel/src/fs/fat/file.rs:21-36`)
-  - **What this is:** `read_file` follows the FAT cluster chain until `file_size` bytes are read.
-  - **Problem:** No cycle detection, no bound beyond `file_size`. A directory entry with `file_size = 0xFFFFF000`, `first_cluster = 2`, FAT[2]=3, FAT[3]=2 makes the loop run ~8 million sector reads while appending to `data` until the heap is exhausted (OOM). Reachable from `NtReadFile` on any opened file (`syscalls/io.rs:242`).
-  - **Fix:** Cap iterations at `cluster_count + 2` and error out (or track visited clusters in a bounded set).
-  - **If we skip it:** A corrupted or malicious disk image OOMs the kernel on a plain read.
+- [x] **14. FAT cluster-chain cycle exhausts memory** (`kernel/src/fs/fat/file.rs:21-36`) — FIXED: `read_file` now tracks visited clusters in a `BTreeSet` and returns `BlockError::DeviceError` on cycle detection.
 
 - [x] **15. `volume_files` grows without bound from two trivial user paths** (`kernel/src/syscalls/io.rs:363-386`, `kernel/src/syscalls/files.rs:153-162,285-293`) — FIXED: `volume_files` is now `Vec<Option<OpenFile>>`; `allocate_volume_slot` reuses freed `None` slots; `close_handle` sets `volume_files[index] = None` for Volume-backed handles; 64-cycle churn test passes (`check_volume_slot_reuse`).
   - **What this is:** Every `NtCreateFile` on a persistent volume pushes an `OpenFile` onto `state.volume_files`. `NtClose` removes only the handle-table slot.
@@ -326,13 +314,15 @@ Completed fixes (verified green): socket pointer validation + register mapping
 (11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
 BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
 `CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, per-thread
-VEH dispatch state (4), VEH return trampoline (5), and ISR print self-deadlock
-(8) via `try_lock` in `write_bytes`, and `bind()` port offset (9).
+VEH dispatch state (4), VEH return trampoline (5), ISR print self-deadlock
+(8) via `try_lock` in `write_bytes`, `bind()` port offset (9), UDP checksum
+written to correct offset (10), FAT `sectors_per_cluster <= 8` validation
+(13), and FAT cluster-chain cycle detection in `read_file` (14).
 
 Remaining (still broken): process termination semantics, and the remaining
 Should/Nice items.
 
-Suggested next order: 10 → the rest of Should → Nice when touching
+Suggested next order: 16 → the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
