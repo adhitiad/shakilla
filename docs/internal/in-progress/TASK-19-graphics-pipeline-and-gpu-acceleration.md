@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A surface foundation and Phase B software compositor/frame lifecycle landed; GPU/accel not started)
+- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, and Phase C software present/fallback path landed; GPU/accel not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -41,6 +41,7 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - [x] Establish a framebuffer software-rendering path with bounds and pixel-format tests. (Phase A: off-screen bounds/pixel-format/stride tests in `selftest.rs`.)
 - [x] Implement a basic compositor with clipping, damage tracking and bounded allocation. (Phase B: `compositor.rs` bounded ordered layers/clipping/damage union, no compose heap allocation; `GRAPHICS_COMPOSITOR_OK` self-test.)
 - [x] Add frame lifecycle/stats with measurable frame time and dropped-frame counting (software path). (Phase B: `FrameTracker`/`FrameStats`, fixed 32-sample window, monotonic `now_ns()`; no GPU presentation queue.)
+- [x] Add software present path (compose -> `DisplayDevice` -> `present()`) with explicit fallback when no boot framebuffer is active. (Phase C: `presenter.rs` `present_to_device`/`try_present_boot_framebuffer`, mock/off-screen self-test; `GRAPHICS_PRESENT_OK` marker; no GPU/virtio-gpu.)
 - [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
 - [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
@@ -68,6 +69,15 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
   - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 246 source files: OK`, exit 0).
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; no `warning:`/`error:` lines). 0 warnings, 0 errors.
   - `cargo run -p xtask -- test` — **NOT FULLY PASSING in this dirty worktree** (exit 1, QEMU exited 1; expected 33). Serial log observed `GRAPHICS_SURFACE_OK` and `GRAPHICS_COMPOSITOR_OK` (also `USB_ENUMERATION_OK`, `DRIVER_MODEL_OK`, `VIRTIO_BLK_OK`, `AHCI_OK`, `NVME_OK`, `AUDIO_OK`), but ended after `AUDIO_OK` and did **not** show `FRAMEBUFFER_OK` or `USER_EXIT_OK`. Not attributable to docs-only changes; run was contaminated by unrelated dirty kernel/xtask/userland modifications present in the worktree. Not boot proof for full suite.
+
+## Phase C evidence (2026-12-26)
+
+- Scope delivered (Phase C only): software present path (`presenter.rs`) composes layers into a `DisplayDevice` and calls `present()` only after successful compose; `try_present_boot_framebuffer()` returns `Ok(false)` when no boot framebuffer is active (explicit fallback). Self-test uses an off-screen/mock device (no physical display corruption) and covers compose+present, compose-error does not present, and no-device fallback. `register()` prints `GRAPHICS_PRESENT_OK` / `GRAPHICS_PRESENT_FAIL <reason>`. No GPU/virtio-gpu, multi-GPU, accelerated 2D, or performance claims.
+- Markers: `GRAPHICS_PRESENT_OK` (failure: `GRAPHICS_PRESENT_FAIL <reason>`), in xtask expected/failure marker lists.
+- Commands / results (run 2026-12-26, dirty worktree with many unrelated modified/untracked files; only the two docs in this task were changed by this step):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 247 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
+  - `cargo run -p xtask -- test` — **PASS** (xtask: "test passed: all markers present, exit code 33 (reboot-persist verified)"; QEMU exit 33). `GRAPHICS_PRESENT_OK` is in the xtask expected-marker set and xtask reported all markers present. Run occurred on the same dirty worktree (unrelated changes present); result is real QEMU boot evidence but not a clean-worktree claim.
 
 ## Acceptance criteria
 

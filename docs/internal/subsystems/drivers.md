@@ -291,6 +291,11 @@ graphics layer (TASK-19):
   `FrameTracker`/`FrameStats` (fixed 32-sample window, monotonic `now_ns()`,
   dropped-frame counter). `register()` runs their self-tests and prints
   `GRAPHICS_COMPOSITOR_OK` (or `GRAPHICS_COMPOSITOR_FAIL <reason>`).
+- `presenter.rs` (Phase C): software present path composes layers into a
+  `DisplayDevice` and calls `present()` only after successful compose.
+  `try_present_boot_framebuffer()` returns `Ok(false)` when no boot framebuffer
+  is active (explicit fallback). `register()` runs an off-screen/mock self-test
+  and prints `GRAPHICS_PRESENT_OK` (or `GRAPHICS_PRESENT_FAIL <reason>`).
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.
