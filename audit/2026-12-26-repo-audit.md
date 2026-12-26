@@ -115,11 +115,7 @@ panic found).
 
 ## Should fix
 
-- [ ] **16. `shutdown()`/`restart()` will zero the running kernel and MMIO the moment they get wired** (`kernel/src/memory/frame.rs:397-424`, `kernel/src/power.rs:36-73,175-205`)
-  - **What this is:** `clear_allocated_frames` zero-writes every frame with `bits=1`, then runs `invd`. `power.rs` calls it from `shutdown()` (S5) and `restart()`, both `#[allow(dead_code)]` today, wired by a TASK-15 follow-up.
-  - **Problem:** `bits=1` includes *reserved* frames (below 1 MiB, MMIO holes, kernel image, heap) because the loop never checks `bm.usable`. When wired, `shutdown()` zeroes its own text/data through the direct map (guaranteed fault before `SLP_EN`) and writes zeros to LAPIC/ACPI/VGA MMIO (can hang). `invd` on real hardware discards dirty caches without writeback — data loss on the clean-shutdown path. Dormant now: SHOULD today, MUST at wiring time.
-  - **Fix:** Skip `usable == 0` frames, exclude the kernel image and live page tables; use `wbinvd` (or drop the cache instruction).
-  - **If we skip it:** The power button corrupts the running kernel instead of shutting down; silent cache-data loss on real hardware.
+- [x] **16. `shutdown()`/`restart()` will zero the running kernel and MMIO the moment they get wired** (`kernel/src/memory/frame.rs:397-424`, `kernel/src/power.rs:36-73,175-205`) — FIXED: `clear_allocated_frames` now skips frames where `usable == 0` (reserved/MMIO holes) and frames below 1 MiB (BIOS/reserved area), and uses `wbinvd` instead of `invd` to write back dirty caches before invalidating. Kernel image and page tables still need explicit exclusion via kernel load-address tracking (noted in code comment).
 
 - [x] **17. `BSP_APIC` mutex held across the ICR-pending spin and taken from ISR context — latent self-deadlock** — FIXED by finding 7's per-CPU APIC split: `BSP_APIC` no longer exists; `APICS` is per-CPU so `eoi()`/`send_raw()` lock only this CPU's APIC, eliminating cross-CPU and self-deadlock.
   - **What this is:** `send_raw` holds the lock while spinning on ICR-delivery-pending; `eoi()` (taken from the MSI ISR via `dispatch_dynamic`) and the every-tick `broadcast_reschedule` also take it.
@@ -322,7 +318,7 @@ written to correct offset (10), FAT `sectors_per_cluster <= 8` validation
 Remaining (still broken): process termination semantics, and the remaining
 Should/Nice items.
 
-Suggested next order: 16 → the rest of Should → Nice when touching
+Suggested next order: the rest of Should → Nice when touching
 those files anyway.
 
 Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned

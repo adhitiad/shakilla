@@ -391,9 +391,15 @@ pub fn stats() -> FrameStats {
 
 /// Zero all allocated frames to prevent data remanence on shutdown.
 ///
-/// Walks the bitmap and writes zeros to every allocated (non-free) frame.
-/// On real hardware, this is followed by INVD to flush CPU caches.
-/// QEMU doesn't have physical caches, so the operation is safe there as well.
+/// Walks the bitmap and writes zeros to every allocated (non-free) frame that
+/// is also marked usable. Reserved frames (below 1 MiB, MMIO holes, etc.) and
+/// frames that are not usable are skipped. The kernel image and page tables
+/// are NOT excluded here — callers must ensure those ranges are not zeroed
+/// (for example by not calling this while the kernel is still using them, or
+/// by tracking the kernel's physical range separately).
+///
+/// On real hardware, this is followed by WBINVD to flush and write back CPU
+/// caches. QEMU doesn't have physical caches, so INVD/WBINVD is a no-op there.
 pub fn clear_allocated_frames() {
     let bm = BITMAP.lock();
     for word_idx in 0..bm.scan_words {
@@ -404,6 +410,17 @@ pub fn clear_allocated_frames() {
         for bit_idx in 0..64 {
             if (allocated_mask >> bit_idx) & 1 == 1 {
                 let frame_idx = word_idx * 64 + bit_idx;
+                // Only zero frames that are both allocated and usable.
+                // Reserved frames (below 1 MiB, MMIO holes, etc.) have
+                // usable == 0 and must not be zeroed.
+                if bm.usable[word_idx] & (1u64 << bit_idx) == 0 {
+                    continue;
+                }
+                // Frames below 1 MiB are in the reserved/BIOS area and must
+                // not be zeroed.
+                if frame_idx < (1 * 1024 * 1024 / PAGE_SIZE as usize) {
+                    continue;
+                }
                 let pa = frame_idx as u64 * PAGE_SIZE;
                 // SAFETY: Frame is allocated and mapped in the direct physical
                 // memory map; we zero it to prevent data remanence
@@ -415,10 +432,11 @@ pub fn clear_allocated_frames() {
         }
     }
     drop(bm);
-    
+
     // SAFETY: Requires ring-0 privilege; caller has it.
-    // QEMU doesn't have physical caches, so INVD is a no-op there.
+    // WBINVD writes back and invalidates CPU caches, preventing data loss on
+    // real hardware. QEMU doesn't have physical caches, so WBINVD is a no-op.
     unsafe {
-        core::arch::asm!("invd", options(nostack));
+        core::arch::asm!("wbinvd", options(nostack));
     }
 }
