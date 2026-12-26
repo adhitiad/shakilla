@@ -81,6 +81,7 @@ const REQUIRED_MARKERS: &[&str] = &[
     "AHCI_OK",
     "NVME_OK",
     "FRAMEBUFFER_OK",
+    "GRAPHICS_SURFACE_OK",
     "AUDIO_OK",
     "MSI_OK",
 ];
@@ -124,6 +125,7 @@ const FAILURE_MARKERS: &[&str] = &[
     "AHCI_FAIL",
     "NVME_FAIL",
     "FRAMEBUFFER_FAIL",
+    "GRAPHICS_SURFACE_FAIL",
     "AUDIO_FAIL",
     "MSI_FAIL",
 ];

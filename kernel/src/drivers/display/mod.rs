@@ -17,6 +17,7 @@
 pub mod bootfb;
 pub mod buffer;
 pub mod contract;
+mod selftest;
 
 use crate::drivers::framework::device::{Device, Resource};
 use crate::drivers::framework::registry;
@@ -31,6 +32,7 @@ pub fn provide_boot_framebuffer(
 
 /// Register the display devices and drivers with the framework.
 pub fn register() {
+    selftest::run();
     let Some((addr, len)) = bootfb::adopted_window() else {
         return;
     };
