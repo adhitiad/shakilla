@@ -8,10 +8,12 @@
 //! EXCEPTION_CONTINUE_SEARCH (try the next handler), or any other value
 //! (unhandled → process terminates).
 
-use super::{user, Outcome, ProcessState, SavedUserContext, VeHandler};
 use crate::arch::interrupts::InterruptFrame;
 use crate::arch::syscall::SyscallFrame;
+use crate::sched::thread::SavedUserContext;
 use shakilla_abi::*;
+
+use super::{user, Outcome, ProcessState, VeHandler};
 
 // ---------------------------------------------------------------------------
 // Exception record structures (Windows x64 layout, #[repr(C)])
@@ -147,11 +149,12 @@ pub fn remove_vectored_exception_handler(
         Some(index) => {
             state.veh_handlers.remove(index);
             // Adjust the current index if we removed a handler before it.
-            if state.current_veh_index > index {
-                state.current_veh_index -= 1;
+            let thread = &mut state.threads[state.current];
+            if thread.current_veh_index > index {
+                thread.current_veh_index -= 1;
             }
-            if state.current_veh_index >= state.veh_handlers.len() {
-                state.current_veh_index = 0;
+            if thread.current_veh_index >= state.veh_handlers.len() {
+                thread.current_veh_index = 0;
             }
             Outcome::Status(STATUS_SUCCESS)
         }
@@ -168,7 +171,8 @@ pub fn remove_vectored_exception_handler(
 ///   other                            → unhandled, terminate process
 pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
     let disposition = frame.r10 as u32;
-    match state.exception_context.take() {
+    let thread = &mut state.threads[state.current];
+    match thread.exception_context.take() {
         Some(saved) => match disposition {
             0 => {
                 // EXCEPTION_CONTINUE_EXECUTION → resume original execution.
@@ -190,9 +194,9 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
                 frame.r13 = saved.r13;
                 frame.r14 = saved.r14;
                 frame.r15 = saved.r15;
-                state.current_veh_index = 0;
-                state.veh_stack_ptr = 0;
-                state.veh_pointers_va = 0;
+                thread.current_veh_index = 0;
+                thread.veh_stack_ptr = 0;
+                thread.veh_pointers_va = 0;
                 // `frame.rax` now holds the restored user RAX (saved.rax);
                 // dispatch must not overwrite it with a status value, so the
                 // handler returns Outcome::Frame (TASK-05 T5-02).
@@ -200,15 +204,15 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
             }
             1 => {
                 // EXCEPTION_CONTINUE_SEARCH → try next VEH handler.
-                state.current_veh_index += 1;
-                if state.current_veh_index < state.veh_handlers.len() {
-                    let handler = state.veh_handlers[state.current_veh_index].handler;
+                thread.current_veh_index += 1;
+                if thread.current_veh_index < state.veh_handlers.len() {
+                    let handler = state.veh_handlers[thread.current_veh_index].handler;
                     // Re-use the exception info already on the user stack.
                     frame.rip = handler as u64;
-                    frame.user_rsp = state.veh_stack_ptr;
-                    frame.rcx = state.veh_pointers_va;
+                    frame.user_rsp = thread.veh_stack_ptr;
+                    frame.rcx = thread.veh_pointers_va;
                     frame.rflags = 0x202;
-                    state.exception_context = Some(saved);
+                    thread.exception_context = Some(saved);
                     // The live frame carries the next handler's entry state;
                     // dispatch must not touch `frame.rax`.
                     Outcome::Frame
@@ -315,12 +319,13 @@ fn dispatch_user_exception_inner(
     // A fault while an exception is already being dispatched (for example a
     // VEH handler touching a bad address) must not recurse and livelock the
     // kernel; treat it as fatal instead (TASK-05).
-    if state.exception_context.is_some() {
+    let thread = &mut state.threads[state.current];
+    if thread.exception_context.is_some() {
         return false;
     }
 
     // Save the original user context so we can resume or re-dispatch.
-    state.exception_context = Some(save_user_context(
+    thread.exception_context = Some(save_user_context(
         frame.rip, frame.cs, frame.rflags, frame.rsp, frame.ss,
         frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rbp,
         frame.rsi, frame.rdi, frame.r8, frame.r9, frame.r10, frame.r11,
@@ -335,7 +340,8 @@ fn dispatch_user_exception_inner(
     // Validate the user stack range.
     if let Err(status) = user::check_range(&state.space, new_rsp, STACK_SIZE as usize, true) {
         crate::kprintln!("[veh] user stack not writable: {:#x}", status);
-        state.exception_context = None;
+        let thread = &mut state.threads[state.current];
+        thread.exception_context = None;
         return false;
     }
 
@@ -452,18 +458,20 @@ fn dispatch_user_exception_inner(
 
     if let Err(status) = write_result {
         crate::kprintln!("[veh] failed to write exception info: {:#x}", status);
-        state.exception_context = None;
+        let thread = &mut state.threads[state.current];
+        thread.exception_context = None;
         return false;
     }
 
     // Set up tracking for VEH dispatch chain.
-    state.current_veh_index = 0;
-    state.veh_stack_ptr = new_rsp + RET_ADDR_OFF;
-    state.veh_pointers_va = ptr_va;
+    let thread = &mut state.threads[state.current];
+    thread.current_veh_index = 0;
+    thread.veh_stack_ptr = new_rsp + RET_ADDR_OFF;
+    thread.veh_pointers_va = ptr_va;
 
     // Set up the frame to call the first VEH handler.
     let handler = state.veh_handlers[0].handler;
-    state.exception_context = Some(save_user_context(
+    thread.exception_context = Some(save_user_context(
         frame.rip, frame.cs, frame.rflags, frame.rsp, frame.ss,
         frame.rax, frame.rcx, frame.rdx, frame.rbx, frame.rbp,
         frame.rsi, frame.rdi, frame.r8, frame.r9, frame.r10, frame.r11,

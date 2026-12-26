@@ -4,6 +4,29 @@
 use crate::arch::syscall::SyscallFrame;
 use alloc::vec::Vec;
 
+/// Saved user-mode register context during VEH exception dispatch.
+#[derive(Clone, Copy)]
+pub struct SavedUserContext {
+    pub rip: u64,
+    pub rsp: u64,
+    pub rflags: u64,
+    pub rax: u64,
+    pub rcx: u64,
+    pub rdx: u64,
+    pub rbx: u64,
+    pub rbp: u64,
+    pub rsi: u64,
+    pub rdi: u64,
+    pub r8: u64,
+    pub r9: u64,
+    pub r10: u64,
+    pub r11: u64,
+    pub r12: u64,
+    pub r13: u64,
+    pub r14: u64,
+    pub r15: u64,
+}
+
 /// Life-cycle state of a user thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadState {
@@ -115,6 +138,20 @@ pub struct Thread {
     /// status is queued here and applied at load time instead of being written
     /// into the saved frame.
     pub pending_status: Option<i32>,
+
+    /// Saved user context during VEH exception dispatch (None when not
+    /// dispatching). Per-thread so a preempted thread's in-flight dispatch
+    /// cannot be mistaken for re-entrancy by another thread's fault.
+    pub exception_context: Option<SavedUserContext>,
+    /// Index of the VEH handler currently being dispatched (used by
+    /// `NtExceptionComplete` to find the next handler on `CONTINUE_SEARCH`).
+    pub current_veh_index: usize,
+    /// User stack pointer used for the current VEH call frame (reused on
+    /// `CONTINUE_SEARCH` to avoid rebuilding exception info).
+    pub veh_stack_ptr: u64,
+    /// Address of the `EXCEPTION_POINTERS` structure on the user stack
+    /// (reused on `CONTINUE_SEARCH`).
+    pub veh_pointers_va: u64,
 }
 
 impl Thread {
@@ -141,6 +178,10 @@ impl Thread {
             tls: Vec::new(),
             fpu: FxSaveArea::new(),
             pending_status: None,
+            exception_context: None,
+            current_veh_index: 0,
+            veh_stack_ptr: 0,
+            veh_pointers_va: 0,
         }
     }
 

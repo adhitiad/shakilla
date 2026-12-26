@@ -52,28 +52,6 @@ pub struct VeHandler {
     pub first: bool,
 }
 
-/// Saved user-mode register context during exception dispatch.
-pub struct SavedUserContext {
-    pub rip: u64,
-    pub rsp: u64,
-    pub rflags: u64,
-    pub rax: u64,
-    pub rcx: u64,
-    pub rdx: u64,
-    pub rbx: u64,
-    pub rbp: u64,
-    pub rsi: u64,
-    pub rdi: u64,
-    pub r8: u64,
-    pub r9: u64,
-    pub r10: u64,
-    pub r11: u64,
-    pub r12: u64,
-    pub r13: u64,
-    pub r14: u64,
-    pub r15: u64,
-}
-
 /// Kernel-side state of one process.
 pub struct ProcessState {
     pub space: AddressSpace,
@@ -92,18 +70,6 @@ pub struct ProcessState {
     /// Registered vectored exception handlers (LIFO order: first handlers
     /// before last handlers).
     pub veh_handlers: Vec<VeHandler>,
-    /// Saved user context during VEH exception dispatch (None when not
-    /// dispatching).
-    pub exception_context: Option<SavedUserContext>,
-    /// Index of the VEH handler currently being dispatched (used by
-    /// `NtExceptionComplete` to find the next handler on `CONTINUE_SEARCH`).
-    pub current_veh_index: usize,
-    /// User stack pointer used for the current VEH call frame (reused on
-    /// `CONTINUE_SEARCH` to avoid rebuilding exception info).
-    pub veh_stack_ptr: u64,
-    /// Address of the `EXCEPTION_POINTERS` structure on the user stack
-    /// (reused on `CONTINUE_SEARCH`).
-    pub veh_pointers_va: u64,
     /// Writable in-memory filesystem for this process.
     pub writable_fs: WritableFs,
     /// Persistent block-backed volume (owned by the boot process; child
