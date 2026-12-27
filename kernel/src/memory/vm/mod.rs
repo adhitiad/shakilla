@@ -99,6 +99,8 @@ pub enum VmError {
     WrongOrigin,
     /// Page mapping failed or the area cap was reached.
     OutOfMemory,
+    /// A page-table update failed for an existing area.
+    PageTable,
 }
 
 /// One contiguous virtual-memory area.

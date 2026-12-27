@@ -71,37 +71,26 @@ pub fn query_directory_file(
         }
 
         // next_entry_offset
-        if state
-            .space
-            .write_u32(buffer_ptr + offset as u64, next_offset)
-            .is_err()
-        {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+        if let Err(status) = user::write_u32(&state.space, buffer_ptr + offset as u64, next_offset) {
+            return Outcome::Status(status);
         }
         // file_index
-        if state
-            .space
-            .write_u32(buffer_ptr + offset as u64 + 4, i as u32)
-            .is_err()
-        {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+        if let Err(status) = user::write_u32(&state.space, buffer_ptr + offset as u64 + 4, i as u32) {
+            return Outcome::Status(status);
         }
         // file_name_length
-        if state
-            .space
-            .write_u32(buffer_ptr + offset as u64 + 8, (name_units.len() * 2) as u32)
-            .is_err()
-        {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+        if let Err(status) = user::write_u32(
+            &state.space,
+            buffer_ptr + offset as u64 + 8,
+            (name_units.len() * 2) as u32,
+        ) {
+            return Outcome::Status(status);
         }
         // file_name
         for (j, unit) in name_units.iter().enumerate() {
-            if state
-                .space
-                .write_u16(buffer_ptr + offset as u64 + 12 + j as u64 * 2, *unit)
-                .is_err()
-            {
-                return Outcome::Status(STATUS_ACCESS_VIOLATION);
+            let va = buffer_ptr + offset as u64 + 12 + j as u64 * 2;
+            if let Err(status) = user::copy_to_user(&state.space, va, &unit.to_le_bytes()) {
+                return Outcome::Status(status);
             }
         }
 

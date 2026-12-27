@@ -117,9 +117,7 @@ pub fn setup_tls_callbacks(
     // Write chain to user stack.
     for (i, addr) in chain.iter().enumerate() {
         let va = new_rsp + i as u64 * 8;
-        space
-            .write_u64(va, *addr)
-            .map_err(|_| "tls: cannot write chain entry")?;
+        user::write_u64(space, va, *addr).map_err(|_| "tls: cannot write chain entry")?;
     }
 
     // Enter the chain through `RtlTlsStartThunk`: every scheduled thread

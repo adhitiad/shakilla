@@ -111,12 +111,8 @@ pub fn resolve_imports(
                 return Err("imports: RVA outside image bounds");
             }
         }
-        let iat_end = (first_thunk as u64)
-            .checked_add(MAX_THUNKS as u64 * 8)
-            .ok_or("imports: IAT range overflow")?;
-        if iat_end > image_size {
-            return Err("imports: IAT range outside image bounds");
-        }
+        let iat_bytes = image_size - first_thunk as u64;
+        let max_iat_thunks = (iat_bytes / 8).min(MAX_THUNKS);
         let Some(module) = find_module(modules, dll_name) else {
             crate::kprintln!("[loader] missing imported DLL: {}", dll_name);
             return Err("imports: imported DLL is not loaded");
@@ -129,7 +125,7 @@ pub fn resolve_imports(
         };
         let lookup_va = base + lookup_rva as u64;
         let iat_va = base + first_thunk as u64;
-        for index in 0..MAX_THUNKS {
+        for index in 0..max_iat_thunks {
             let thunk = space
                 .read_u64(lookup_va + index * 8)
                 .map_err(|_| "imports: truncated thunk table")?;
@@ -150,7 +146,7 @@ pub fn resolve_imports(
             space
                 .write_u64(iat_va + index * 8, target)
                 .map_err(|_| "imports: failed to patch IAT")?;
-            if index + 1 == MAX_THUNKS {
+            if index + 1 == max_iat_thunks {
                 return Err("imports: too many thunks");
             }
         }

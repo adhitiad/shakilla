@@ -99,26 +99,20 @@ pub fn create_key(
     if let Err(status) = user::check_range(&state.space, handle_ptr, 8, true) {
         return Outcome::Status(status);
     }
-    if let Err(status) = user::check_range(&state.space, object_attributes, 0x30, false) {
-        return Outcome::Status(status);
-    }
-    let name_va = match state.space.read_u64(object_attributes + 0x10) {
+    let name_va = match user::read_u64(&state.space, object_attributes + 0x10) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_va == 0 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    if let Err(status) = user::check_range(&state.space, name_va, 0x10, false) {
-        return Outcome::Status(status);
-    }
-    let name_length = match state.space.read_u16(name_va) {
+    let name_length = match user::read_u16(&state.space, name_va) {
         Ok(value) => value as usize,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
-    let name_buffer = match state.space.read_u64(name_va + 8) {
+    let name_buffer = match user::read_u64(&state.space, name_va + 8) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
@@ -182,18 +176,14 @@ pub fn set_value_key(
         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
     }
 
-    // Read value name. The UNICODE_STRING header is validated above the
-    // buffer read; `read_wstr` validates the buffer range itself.
-    if let Err(status) = user::check_range(&state.space, value_name_va, 0x10, false) {
-        return Outcome::Status(status);
-    }
-    let name_length = match state.space.read_u16(value_name_va) {
+    // Read value name through safe user-memory helpers.
+    let name_length = match user::read_u16(&state.space, value_name_va) {
         Ok(value) => value as usize,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
-    let name_buffer = match state.space.read_u64(value_name_va + 8) {
+    let name_buffer = match user::read_u64(&state.space, value_name_va + 8) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
@@ -253,17 +243,14 @@ pub fn query_value_key(
         _ => return Outcome::Status(STATUS_INVALID_HANDLE),
     }
 
-    // Read value name.
-    if let Err(status) = user::check_range(&state.space, value_name_va, 0x10, false) {
-        return Outcome::Status(status);
-    }
-    let name_length = match state.space.read_u16(value_name_va) {
+    // Read value name through safe user-memory helpers.
+    let name_length = match user::read_u16(&state.space, value_name_va) {
         Ok(value) => value as usize,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
-    let name_buffer = match state.space.read_u64(value_name_va + 8) {
+    let name_buffer = match user::read_u64(&state.space, value_name_va + 8) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_length == 0 || name_length > MAX_KEY_LEN * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);

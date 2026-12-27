@@ -386,16 +386,10 @@ fn load_thread(
 }
 
 fn wait_until(deadline: u64) {
-    // SAFETY: IDT/PIC are initialized before user mode starts. Interrupts are
-    // enabled only around the halt loop and masked again before returning.
-    unsafe {
-        core::arch::asm!("sti", options(nomem, nostack));
-    }
+    // SAFETY: lock_processes() keeps IF enabled so IRQ0 advances ticks; timer/IPI
+    // handlers only try_lock PROCESSES while this CPU holds it.
     while ticks() < deadline {
         crate::arch::hlt();
-    }
-    unsafe {
-        core::arch::asm!("cli", options(nomem, nostack));
     }
 }
 

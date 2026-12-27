@@ -403,12 +403,63 @@ static void check_io_error(void) {
     print("FS_IO_ERROR_OK\r\n");
 }
 
+static void check_lfn_multicluster(void) {
+    const char *path = "C:\\Shakilla\\LONGNAME_MULTIENTRY_TEST_FILE.TXT";
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h == INVALID_HANDLE_VALUE) fail("lfn_multi_open");
+    char buf[32];
+    DWORD got = 0;
+    if (!ReadFile(h, buf, sizeof(buf), &got, 0)) {
+        CloseHandle(h);
+        fail("lfn_multi_read");
+    }
+    CloseHandle(h);
+    const char *expect = "LFN_MULTI_CLUSTER_OK";
+    if (got != 20) fail("lfn_multi_size");
+    for (DWORD i = 0; i < got; i++) {
+        if (buf[i] != expect[i]) fail("lfn_multi_data");
+    }
+    print("LFN_MULTI_CLUSTER_OK\r\n");
+}
+
+static void check_bad_iosb_createfile(void) {
+    __declspec(dllimport) long __stdcall NtCreateFile(
+        void *handle, unsigned long access, void *obj_attr, void *iosb,
+        void *alloc_size, unsigned long file_attr, unsigned long share,
+        unsigned long disposition, unsigned long options, void *ea,
+        unsigned long ea_len);
+    static unsigned short name_buf[] = {
+        'C', ':', '\\', 'S', 'h', 'a', 'k', 'i', 'l', 'l', 'a', '\\',
+        'D', 'a', 't', 'a', '\\', 's', 'a', 'm', 'p', 'l', 'e', '.', 't', 'x', 't', 0};
+    struct { unsigned short len; unsigned short max; unsigned int pad; unsigned short *buf; } us;
+    struct { unsigned long len; void *root; void *name; unsigned long attrs; void *sec; void *qos; } oa;
+    void *handle = (void *)(long long)-1;
+    us.len = 27 * 2;
+    us.max = 28 * 2;
+    us.pad = 0;
+    us.buf = name_buf;
+    oa.len = sizeof(oa);
+    oa.root = 0;
+    oa.name = &us;
+    oa.attrs = 0;
+    oa.sec = 0;
+    oa.qos = 0;
+    /* Bad IOSB pointer must fail before side effects. */
+    long st = NtCreateFile(&handle, 0x80000000uL, &oa, (void *)0x1000, 0, 0, 1, 1, 0, 0, 0);
+    if (st != NT_STATUS_ACCESS_VIOLATION) fail("createfile_bad_iosb");
+    if (handle != (void *)(long long)-1) fail("createfile_bad_iosb_handle");
+    print("CREATEFILE_BAD_IOSB_OK\r\n");
+}
+
 /* Suite entry point for the file surface (called by run_conformance). */
 void check_conformance_files(void) {
     check_initramfs_files();
     check_writable_files();
     check_user_buffer_boundaries();
     check_persistence();
+    check_lfn_multicluster();
+    check_bad_iosb_createfile();
     check_conformance_vol();
     check_reboot_persistence();
     check_disk_full();

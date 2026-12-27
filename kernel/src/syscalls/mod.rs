@@ -145,31 +145,22 @@ static NEXT_PID: Mutex<u32> = Mutex::new(2); // PID 1 is the initial process
 
 /// Acquire the process table lock from a syscall path.
 ///
-/// While another CPU holds the lock, interrupts stay enabled so IRQ0 keeps
-/// advancing the tick counter: the holder may be waiting on a timer deadline
-/// (stdin read, timed waits, the `hlt` idle loop), and spinning with
-/// interrupts masked would freeze that timer and deadlock the system. The
-/// timer and IPI paths use `try_lock`, so they cannot deadlock with this wait.
+/// Call only from non-IRQ syscall/boot contexts. IRQs stay enabled while
+/// spinning and while the lock is held so BSP IRQ0 ticks keep advancing;
+/// timer/IPI handlers only     ry_lock PROCESSES. Never block/sleep while
+/// holding it.
 pub fn lock_processes() -> spin::MutexGuard<'static, Vec<Process>> {
-    if let Some(guard) = PROCESSES.try_lock() {
-        return guard;
-    }
-    // SAFETY: toggling IF is architectural; a ring-0 timer interrupt never
-    // preempts the kernel, so the wait below is not reentered.
+    // SAFETY: enabling IF keeps the PIT tick alive while we wait/hold the lock.
+    // Timer/IPI handlers never block on PROCESSES (try_lock only).
     unsafe {
         core::arch::asm!("sti", options(nomem, nostack));
     }
-    let guard = loop {
+    loop {
         if let Some(guard) = PROCESSES.try_lock() {
-            break guard;
+            return guard;
         }
         core::hint::spin_loop();
-    };
-    // SAFETY: syscall dispatch continues with interrupts masked, as at entry.
-    unsafe {
-        core::arch::asm!("cli", options(nomem, nostack));
     }
-    guard
 }
 
 /// Install the first process before entering ring 3.
@@ -247,8 +238,21 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             io::write_file(state, frame)
         }
         SSN_NT_READ_FILE => {
-            let state = &mut processes[current_idx].state;
-            io::read_file(state, frame)
+            if frame.r10 == HANDLE_STDIN as u64 {
+                // Stdin may block waiting for COM2 input. Release the process
+                // table lock while waiting so other CPUs can still dispatch;
+                // keep the process owned by this CPU so it cannot be reaped or
+                // scheduled elsewhere.
+                let pid = processes[current_idx].pid;
+                let (status, guard, idx) =
+                    io::read_stdin_blocking(processes, current_idx, frame);
+                processes = guard;
+                current_idx = find_process_index(&processes, pid).unwrap_or(idx);
+                status
+            } else {
+                let state = &mut processes[current_idx].state;
+                io::read_file(state, frame)
+            }
         }
         SSN_NT_CLOSE => {
             let state = &mut processes[current_idx].state;
@@ -348,14 +352,16 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             registry::query_value_key(state, frame)
         }
         SSN_NT_CREATE_SOCKET => {
-            socket::create_socket(frame)
+            let state = &mut processes[current_idx].state;
+            socket::create_socket(state, frame)
         }
         SSN_NT_BIND_SOCKET => {
             let state = &mut processes[current_idx].state;
             socket::bind_socket(state, frame)
         }
         SSN_NT_LISTEN_SOCKET => {
-            socket::listen_socket(frame)
+            let state = &mut processes[current_idx].state;
+            socket::listen_socket(state, frame)
         }
         SSN_NT_CONNECT_SOCKET => {
             let state = &mut processes[current_idx].state;
@@ -370,7 +376,8 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             socket::receive(state, frame)
         }
         SSN_NT_CLOSE_SOCKET => {
-            socket::close_socket(frame)
+            let state = &mut processes[current_idx].state;
+            socket::close_socket(state, frame)
         }
         unknown => {
             crate::kprintln!("[syscall] unimplemented SSN {:#x}", unknown);

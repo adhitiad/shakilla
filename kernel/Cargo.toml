@@ -13,8 +13,8 @@ test = false
 bootloader_api = "0.11.17"
 linked_list_allocator = "0.10"
 spin = "0.9"
-shakilla-abi = { path = "../crates/abi" }
-shakilla-pe = { path = "../crates/pe" }
+shakilla-abi = { version = "0.0.1-alpha", path = "../crates/abi" }
+shakilla-pe = { version = "0.0.1-alpha", path = "../crates/pe" }
 
 [lints.clippy]
 unwrap_used = "deny"

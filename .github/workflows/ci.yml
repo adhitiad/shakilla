@@ -41,6 +41,9 @@ jobs:
       - name: Clippy (Windows compatibility DLLs)
         run: cargo clippy --locked -p ntdll -p kernel32 --target x86_64-pc-windows-msvc
 
+      - name: Host-side unit tests (parser/ABI/xtask)
+        run: cargo test --locked -p shakilla-pe -p shakilla-abi -p xtask
+
       - name: Verify benchmark schema/runner (correctness gate)
         run: cargo run --locked -p xtask -- verify-bench
 
@@ -58,9 +61,9 @@ jobs:
 
       - name: Install cargo-deny, cargo-audit and cargo-about
         run: |
-          cargo install cargo-deny --locked
-          cargo install cargo-audit --locked
-          cargo install cargo-about --locked --features cli
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo install cargo-about --locked --version 0.9.3 --features cli
 
       # Recursive license/dependency gate (rule 09): walks the full Cargo.lock
       # graph, bans copyleft, and fails on any unlisted license.
@@ -106,7 +109,6 @@ jobs:
         run: cargo run --locked -p xtask -- test --firmware ${{ matrix.firmware }} --smp ${{ matrix.smp }}
 
       - name: PE image and relocation evidence
-        if: matrix.firmware == 'bios'
         shell: bash
         run: |
           set -euo pipefail

@@ -9,7 +9,7 @@
 //! Mapping, TEB initialization, VMA registration and rollback for
 //! `NtCreateThread` (TASK-14 Phase A split out of `threads.rs`).
 
-use super::ProcessState;
+use super::{user, ProcessState};
 use crate::memory::frame::PAGE_SIZE;
 use crate::memory::paging::{AddressSpace, PAGE_NX, PAGE_USER, PAGE_WRITABLE};
 use crate::memory::vm::{self, VmError, VmKind, VmList, VmState, STACK_GUARD_SIZE};
@@ -61,9 +61,7 @@ pub(super) fn write_teb(
         (TEB_PEB, PEB_ADDR),
     ];
     for (offset, value) in fields {
-        space
-            .write_u64(teb + offset, value)
-            .map_err(|_| shakilla_abi::STATUS_ACCESS_VIOLATION)?;
+        user::write_u64(space, teb + offset, value)?;
     }
     Ok(())
 }

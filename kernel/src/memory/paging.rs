@@ -170,6 +170,9 @@ pub struct AddressSpace {
 impl AddressSpace {
     /// Create an empty user address space sharing the kernel's supervisor-only
     /// PML4 entries from `kernel_root`.
+    // Invariant: mutating methods (map/protect/unmap) require exclusive ownership
+    // of this address space (owner CPU/syscall path, or not loaded/runnable elsewhere).
+    // Paging has no internal lock.
     pub fn new(kernel_root: u64) -> Option<Self> {
         let root = frame::alloc_frame()?;
         // SAFETY: `root` is a freshly allocated zeroed frame; `kernel_root` is
@@ -438,9 +441,6 @@ impl AddressSpace {
         Ok(())
     }
 
-    pub fn write_u16(&self, va: u64, value: u16) -> Result<(), ()> {
-        self.write_bytes(va, &value.to_le_bytes())
-    }
 
     pub fn write_u32(&self, va: u64, value: u32) -> Result<(), ()> {
         self.write_bytes(va, &value.to_le_bytes())
