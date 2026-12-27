@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A-C software display path, Phase D0 software-only GPU contract prep, Phase D1 virtio-gpu 2D command-path self-test, and Phase D2 virtio-gpu 2D scanout present integration with fallback landed; virgl/3D acceleration not started)
+- Status: In progress (Phase A-C software display path, Phase D0 software-only GPU contract prep, Phase D1 virtio-gpu 2D command-path self-test, Phase D2 virtio-gpu 2D scanout present integration with fallback, and Phase E minimal display/GPU reporting landed; virgl/3D acceleration not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -101,6 +101,12 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - Scope delivered (Phase D2, virtio-gpu 2D scanout present integration; **no virgl/3D accel**): presenter composes into fixed 64x64 scratch and presents to virtio-gpu 2D scanout (`TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH`) when available; fallback path remains (`present_with_fallback` tries virtio-gpu then boot framebuffer). Real QEMU self-test marker `VIRTIO_GPU_PRESENT_OK` / `VIRTIO_GPU_PRESENT_FAIL <reason>`.
 - Commands / results (run 2026-12-27):
   - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `GRAPHICS_PRESENT_OK`, `VIRTIO_GPU_2D_OK`, `VIRTIO_GPU_PRESENT_OK`, `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
+
+## Phase E evidence (2026-12-27)
+
+- Scope delivered (Phase E minimal, honest reporting; **no multi-GPU proof**): display/GPU report marker `GRAPHICS_REPORT_OK devices=<n> bootfb=<0|1> virtio_gpu=<0|1>` printed after virtio-gpu present self-test. No VRAM-size claim (not exposed by current minimal virtio-gpu driver).
+- Commands / results (run 2026-12-27, custom ports due local port conflict):
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_PRESENT_OK`, `GRAPHICS_REPORT_OK devices=1 bootfb=0 virtio_gpu=1`, `USER_EXIT_OK`. Single-device QEMU evidence only.
 
 ## Acceptance criteria
 
