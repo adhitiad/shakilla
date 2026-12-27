@@ -296,6 +296,12 @@ graphics layer (TASK-19):
   `try_present_boot_framebuffer()` returns `Ok(false)` when no boot framebuffer
   is active (explicit fallback). `register()` runs an off-screen/mock self-test
   and prints `GRAPHICS_PRESENT_OK` (or `GRAPHICS_PRESENT_FAIL <reason>`).
+- `gpu_contract/` (Phase D0 prep, software-only): bounded GPU command/resource/
+  fence validation contract (fixed-capacity resource table and fence queue,
+  explicit `GpuError`, device-loss state/propagation) with a deterministic
+  self-test. `register()` prints `GRAPHICS_GPU_CONTRACT_OK` (or
+  `GRAPHICS_GPU_CONTRACT_FAIL <reason>`). No virtio-gpu transport, hardware
+  submission, or acceleration; real GPU transport remains gated on TASK-15.
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.

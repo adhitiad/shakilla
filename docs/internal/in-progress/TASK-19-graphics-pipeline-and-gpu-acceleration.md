@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, and Phase C software present/fallback path landed; GPU/accel not started)
+- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, Phase C software present/fallback path, and Phase D0 software-only GPU contract validation prep landed; virtio-gpu/acceleration not started, gated on TASK-15)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -43,10 +43,10 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - [x] Add frame lifecycle/stats with measurable frame time and dropped-frame counting (software path). (Phase B: `FrameTracker`/`FrameStats`, fixed 32-sample window, monotonic `now_ns()`; no GPU presentation queue.)
 - [x] Add software present path (compose -> `DisplayDevice` -> `present()`) with explicit fallback when no boot framebuffer is active. (Phase C: `presenter.rs` `present_to_device`/`try_present_boot_framebuffer`, mock/off-screen self-test; `GRAPHICS_PRESENT_OK` marker; no GPU/virtio-gpu.)
 - [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
-- [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
+- [x] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions. (Phase D0 prep: bounded software-only `gpu_contract` resource table/fence queue/device-loss state + self-test; no virtio-gpu hardware submission.)
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
 - [ ] Add multi-GPU detection: enumerate each GPU/VRAM bank separately, report VRAM size per device, and keep allocation pools/queues/fences per device; fallback to single-GPU + software renderer when multiple GPUs are present.
-- [ ] Add command/resource validation and malformed-input tests before hardware submission.
+- [x] Add command/resource validation and malformed-input tests before hardware submission. (Phase D0 prep: validated command/resource/fence contract rejects invalid handle/size/offset/out-of-slots and marks device-lost fallback; no hardware submission.)
 - [ ] Add accelerated 2D path only after the software reference path is stable.
 - [ ] Keep software fallback behavior covered by tests.
 - [ ] Measure frame-time distributions and CPU/GPU utilization where available.
@@ -78,6 +78,14 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
   - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 247 source files: OK`, exit 0).
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
   - `cargo run -p xtask -- test` — **PASS** (xtask: "test passed: all markers present, exit code 33 (reboot-persist verified)"; QEMU exit 33). `GRAPHICS_PRESENT_OK` is in the xtask expected-marker set and xtask reported all markers present. Run occurred on the same dirty worktree (unrelated changes present); result is real QEMU boot evidence but not a clean-worktree claim.
+
+## Phase D0 evidence (2026-12-27)
+
+- Scope delivered (Phase D0 prep only): bounded, software-only GPU command/resource/fence validation contract (`kernel/src/drivers/display/gpu_contract/`) with fixed-capacity resource table/fence queue, explicit `GpuError` validation (invalid handle/size/offset, out-of-slots, unsupported), device-loss state/propagation, and deterministic self-test wired in display registration. Markers: success `GRAPHICS_GPU_CONTRACT_OK`; failure `GRAPHICS_GPU_CONTRACT_FAIL <reason>` (xtask expected/failure markers). This is **not** a virtio-gpu driver, not hardware command submission, and not GPU acceleration; virtio-gpu remains gated on TASK-15.
+- Commands / results (run 2026-12-27, dirty worktree with many unrelated modified/untracked files; only the two docs in this task were changed by this step):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 253 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
+  - `cargo run -p xtask -- test` — **NOT PASSING / NO BOOT EVIDENCE** (exit 1). Kernel/image build completed (0 warnings/errors), but QEMU failed before boot: `-monitor tcp:127.0.0.1:45459,server=on,wait=off: Failed to find an available port: Address already in use` (port held by PID 14340 on this machine). Serial log empty; no `GRAPHICS_GPU_CONTRACT_OK` or other boot markers observed. Not boot proof. Blocker is environment port conflict; run also occurred on a dirty worktree with unrelated changes.
 
 ## Acceptance criteria
 
