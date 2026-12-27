@@ -40,6 +40,7 @@ pub fn init() {
     crate::drivers::audio::register();
     crate::drivers::edu::register();
     let started = registry::bind_all();
+    let _ = crate::drivers::display::run_virtio_present_selftest();
     crate::kprintln!(
         "[drivers] {} PCI function(s) discovered, {} device(s) started",
         pci_functions,

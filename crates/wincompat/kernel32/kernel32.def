@@ -16,6 +16,7 @@ GetCurrentProcess
 GetCurrentProcessId
 GetCurrentThread
 GetCurrentThreadId
+GetExitCodeProcess
 GetFileSizeEx
 GetLastError
 GetStdHandle

@@ -16,7 +16,12 @@
 
 pub mod bootfb;
 pub mod buffer;
+pub mod compositor;
 pub mod contract;
+pub mod frame;
+pub mod gpu_contract;
+pub mod presenter;
+mod selftest;
 
 use crate::drivers::framework::device::{Device, Resource};
 use crate::drivers::framework::registry;
@@ -31,6 +36,17 @@ pub fn provide_boot_framebuffer(
 
 /// Register the display devices and drivers with the framework.
 pub fn register() {
+    selftest::run();
+    let compositor_ok = compositor::run_selftest() && frame::run_selftest();
+    if compositor_ok {
+        crate::kprintln!("GRAPHICS_COMPOSITOR_OK");
+    }
+    if presenter::run_selftest() {
+        crate::kprintln!("GRAPHICS_PRESENT_OK");
+    }
+    if gpu_contract::run_selftest() {
+        crate::kprintln!("GRAPHICS_GPU_CONTRACT_OK");
+    }
     let Some((addr, len)) = bootfb::adopted_window() else {
         return;
     };
@@ -38,6 +54,26 @@ pub fn register() {
         Device::platform("boot-framebuffer").with_resource(Resource::MappedMemory { addr, len }),
     );
     let _ = registry::register_driver(&bootfb::BOOT_FRAMEBUFFER_DRIVER);
+}
+
+/// Report detected display/GPU devices (honest, QEMU single-GPU expected).
+fn report() {
+    let bootfb = bootfb::adopted_window().is_some();
+    let virtio_gpu = crate::drivers::virtio::gpu::is_active();
+    let total = (bootfb as usize) + (virtio_gpu as usize);
+    crate::kprintln!(
+        "GRAPHICS_REPORT_OK devices={} bootfb={} virtio_gpu={}",
+        total,
+        bootfb as u8,
+        virtio_gpu as u8
+    );
+}
+
+/// Run virtio-gpu present selftest after GPU driver bind.
+pub fn run_virtio_present_selftest() -> bool {
+    let ok = presenter::run_virtio_present_selftest();
+    report();
+    ok
 }
 
 /// Clear the framebuffer to prevent VRAM data remanence on shutdown.

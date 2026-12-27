@@ -281,6 +281,33 @@ graphics layer (TASK-19):
 - `DisplayDevice`: `surface_info`, `surface` (temporary exclusive pixels) and
   `present` (flush for GPUs, no-op for linear framebuffers). The driver owns
   the surface memory; consumers never receive the raw pointer.
+- `SurfaceBuffer` (`buffer.rs`): owned, zeroed off-screen pixel buffer with
+  bounded allocation (`MAX_SURFACE_BYTES = 64 * 1024 * 1024`, rejects oversize
+  with `DisplayError::TooLarge`) and `as_surface()` for bounds-checked drawing.
+  `selftest.rs` runs a deterministic off-screen-only check at display register
+  time and prints `GRAPHICS_SURFACE_OK` (or `GRAPHICS_SURFACE_FAIL <reason>`).
+- `compositor.rs` / `frame.rs` (Phase B): bounded software compositor
+  (ordered layers, clipping, damage union, no compose heap allocation) and
+  `FrameTracker`/`FrameStats` (fixed 32-sample window, monotonic `now_ns()`,
+  dropped-frame counter). `register()` runs their self-tests and prints
+  `GRAPHICS_COMPOSITOR_OK` (or `GRAPHICS_COMPOSITOR_FAIL <reason>`).
+- `presenter.rs` (Phase C): software present path composes layers into a
+  `DisplayDevice` and calls `present()` only after successful compose.
+  `try_present_boot_framebuffer()` returns `Ok(false)` when no boot framebuffer
+  is active (explicit fallback). `register()` runs an off-screen/mock self-test
+  and prints `GRAPHICS_PRESENT_OK` (or `GRAPHICS_PRESENT_FAIL <reason>`).
+- `gpu_contract/` (Phase D0 prep, software-only): bounded GPU command/resource/
+  fence validation contract (fixed-capacity resource table and fence queue,
+  explicit `GpuError`, device-loss state/propagation) with a deterministic
+  self-test. `register()` prints `GRAPHICS_GPU_CONTRACT_OK` (or
+  `GRAPHICS_GPU_CONTRACT_FAIL <reason>`). No hardware submission/acceleration.
+- `drivers/virtio/gpu.rs` (Phase D1/D2, QEMU virtio-gpu 2D): real controlq command
+  path (`GET_DISPLAY_INFO`, `RESOURCE_CREATE_2D`, `ATTACH_BACKING`,
+  `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH`) with response
+  validation; boot self-test prints `VIRTIO_GPU_2D_OK` / `VIRTIO_GPU_2D_FAIL`.
+  D2 adds fixed-scanout present (`try_present_frame`) used by presenter
+  fallback path; self-test marker `VIRTIO_GPU_PRESENT_OK`/`VIRTIO_GPU_PRESENT_FAIL`.
+  2D only, no virgl/3D/accel.
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.
@@ -389,7 +416,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | xHCI | QEMU `qemu-xhci`, PCI class 0C/03/30 | PCI | `xhci` | Controller bring-up, command/event rings, device slots, Address Device, EP0 control transfers, USB device enumeration (`0x80\|slot` logical addresses), Configure Endpoint for HID interrupt-IN, polled interrupt-IN TRB ring and HID boot keyboard report decode | Bulk/isochronous endpoint rings, SuperSpeed devices, hotplug removal, physical hardware, verified USB mouse input | `XHCI_OK` (enumerates QEMU `usb-kbd` into slot 1); `XHCI_HID_INPUT_OK` (monitor `sendkey h` decoded); lifecycle Started | Tested-QEMU |
 | Display/GPU | firmware linear framebuffer (VBE/GOP window) | platform | `boot-framebuffer` | geometry validation, Rgb/Bgr/Gray, bounds-checked drawing, readback self-test | mode setting, double buffering, GPU acceleration | `FRAMEBUFFER_OK 1280x720` | Tested-QEMU |
 | QEMU VGA adapter | `1234:1111` | PCI | — | firmware owns the mode; pixels reachable through the boot framebuffer | PCI-level mode setting | none | Registered |
-| virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
+| virtio-gpu (2D) | QEMU `virtio-gpu-pci` | PCI (legacy virtio) | controlq | — (polled) | 3D/virgl, fences, cursor, multi-scanout, accel | `VIRTIO_GPU_2D_OK` / `VIRTIO_GPU_2D_FAIL` (D1 2D command path) | Working (QEMU 2D path) |
 | Physical GPU | — | PCI | — | — | vendor drivers, acceleration | none | Unsupported |
 | Audio (AC'97) | `8086:2415`, PCI class 04/01/00 | PCI | `ac97` | codec reset/ready, unmute, 48 kHz 16-bit stereo PCM out via BDL, tone playback | capture, variable rates, HDA, multiple streams, IRQ completion | `AUDIO_OK codec=0x8384` | Tested-QEMU |
 | ACPI power | FADT PM1a/PM1b, DSDT `_Sx_` | platform | arch power | reset register, S5 via `_S5_`, sleep-state enumeration (S1-S5), suspend/resume hooks | S1-S4 entry (no wake/restore path), S4 hibernation | `POWER_DISCOVERY_OK`; `[power]` S3/S4/S5 lines under BIOS and UEFI | Tested-QEMU |

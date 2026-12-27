@@ -28,7 +28,7 @@ __declspec(dllimport) int __stdcall QueryPerformanceCounter(LARGE_INTEGER *);
 __declspec(dllimport) DWORD __stdcall GetCurrentProcessId(void);
 __declspec(dllimport) DWORD __stdcall GetCurrentThreadId(void);
 __declspec(dllimport) HANDLE __stdcall CreateThread(void *, unsigned long, DWORD (__stdcall *)(void *), void *, DWORD, DWORD *);
-__declspec(dllimport) DWORD __stdcall CreateProcessA(const char *, char *, int, int, int, int, int, const char *, int, int);
+__declspec(dllimport) DWORD __stdcall CreateProcessA(const char *, char *, int, int, int, int, int, const char *, void *, void *);
 __declspec(dllimport) DWORD __stdcall ResumeThread(HANDLE);
 __declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) DWORD __stdcall WaitForMultipleObjects(DWORD, const HANDLE *, BOOL, DWORD);
@@ -37,6 +37,15 @@ __declspec(dllimport) int __stdcall SwitchToThread(void);
 __declspec(dllimport) int __stdcall CloseHandle(HANDLE);
 __declspec(dllimport) int __stdcall SetThreadPriority(HANDLE, int);
 __declspec(dllimport) HANDLE __stdcall GetCurrentThread(void);
+__declspec(dllimport) DWORD __stdcall GetExitCodeProcess(HANDLE, DWORD *);
+
+typedef struct {
+    void *hProcess;
+    void *hThread;
+    unsigned int process_id;
+    unsigned int thread_id;
+} PROCESS_INFORMATION;
+
 __declspec(dllimport) HANDLE __stdcall CreateFileA(const char *, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
 __declspec(dllimport) int __stdcall ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
 __declspec(dllimport) DWORD __stdcall GetLastError(void);
@@ -325,7 +334,12 @@ void entry(void) {
         if (waiter && WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0) {
             print(out, "EVENT_OK\r\n");
         }
-        if (waiter) CloseHandle(waiter);
+        if (waiter) {
+            /* Wait for the event thread to call ExitThread so it does not
+               stay Ready in the scheduler and starve child processes on SMP. */
+            WaitForSingleObject(waiter, INFINITE);
+            CloseHandle(waiter);
+        }
         CloseHandle(event);
     }
 
@@ -376,6 +390,23 @@ void entry(void) {
     run_thread_stress(out);
 
     run_conformance(out);
+
+    /* Run the network test sample to exercise the socket syscall layer. */
+    {
+        PROCESS_INFORMATION pi = {0};
+        char cmdline[] = "Apps/network_test.exe";
+        if (CreateProcessA("Apps/network_test.exe", cmdline, 0, 0, FALSE,
+                           0, 0, "C:\\Shakilla", 0, &pi)) {
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            DWORD exit_code = 0;
+            GetExitCodeProcess(pi.hProcess, &exit_code);
+            print(out, "NETWORK_TEST_DONE\r\n");
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            print(out, "NETWORK_TEST_FAIL\r\n");
+        }
+    }
 
     HANDLE in = GetStdHandle((DWORD)-10); /* STD_INPUT_HANDLE */
     print(out, "STDIN_READY\r\n");

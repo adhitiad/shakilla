@@ -331,3 +331,18 @@ pub unsafe extern "system" fn QueryPerformanceCounter(counter: *mut i64) -> i32 
         0
     }
 }
+
+/// `BOOL GetExitCodeProcess(HANDLE hProcess, LPDWORD lpExitCode)`
+///
+/// Milestone 0 stub: reports STILL_ACTIVE for any valid handle. Real process
+/// exit-code tracking is deferred to a later milestone.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetExitCodeProcess(_process: usize, exit_code: *mut u32) -> i32 {
+    if exit_code.is_null() {
+        set_last_error_raw(87); // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    *exit_code = 259; // STILL_ACTIVE
+    set_last_error_raw(0); // ERROR_SUCCESS
+    1
+}

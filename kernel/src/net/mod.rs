@@ -29,6 +29,14 @@ pub fn init() {
     ensure_initialized();
 }
 
+/// Fold a 32-bit one's-complement sum and return the checksum.
+pub(crate) fn fold_checksum(mut sum: u32) -> u16 {
+    while sum > 0xFFFF {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    (!sum) as u16
+}
+
 /// Socket API self-test: verify socket creation and binding work.
 /// Prints NETWORK_TEST_OK on success, NETWORK_TEST_FAIL on failure.
 pub fn selftest() {
@@ -56,7 +64,7 @@ pub fn selftest() {
 
     let addr = SockAddrIn {
         sin_family: 2, // AF_INET
-        sin_port: 0x1027u16.to_be(), // 9000 in network byte order
+        sin_port: 0x2328u16.to_be(), // 9000 in network byte order
         sin_addr: 0x0100007Fu32.to_be(), // 127.0.0.1 in network byte order
         sin_zero: [0; 8],
     };

@@ -137,7 +137,7 @@ panic found).
 
 - [x] **24. `NtSetEvent` on an auto-reset event wakes *all* waiters, not one** (`kernel/src/syscalls/events.rs:78-88`, `kernel/src/sched/wake.rs:125-154`) — FIXED: `wake_waiters` now consumes (clears) auto-reset events immediately when a wait is satisfied, so subsequent threads in the same `wake_waiters` call see the event as unsignaled. Only one waiter per auto-reset event is woken per wake cycle, matching Windows semantics.
 
-- [ ] **25. An unhandled user exception terminates the entire run, not the process — contradicting its own docstring** (`kernel/src/syscalls/exceptions.rs:168,215-223`, `kernel/src/arch/interrupts.rs:446-472`)
+- [x] **25. An unhandled user exception terminates the entire run, not the process — contradicting its own docstring** (`kernel/src/syscalls/exceptions.rs:168,215-223`, `kernel/src/arch/interrupts.rs:446-472`) — FIXED: unhandled VEH dispositions/no-more-handlers now call `terminate_current_process(...)` (per-process exit + waiter wake + schedule) instead of `exit_process(1)`; unhandled user exceptions with no VEH handler now terminate only the faulting process (`process::terminate_from_unhandled_exception`) and schedule next runnable work. Whole-run exit remains only when no runnable/timed work remains.
   - **What this is:** The docstring says "unhandled → terminate process", but both the `EXCEPTION_CONTINUE_SEARCH`-exhausted branch (line 217) and the default branch (line 222) call `process::exit_process(1)`, which prints `USER_EXIT_FAILURE` and calls `exit_qemu(FAILURE)` — killing the parent and every sibling. A fault with no VEH registered does the same via the fatal dump in `interrupts.rs`.
   - **Problem:** Parent P creates child C; C faults → the whole QEMU run exits 35 and P never gets to reap C. Any user-mode bug in any app crashes the entire OS run instead of just that process.
   - **Fix:** Route unhandled exceptions through a per-process termination path (mark threads Exited, wake waiters, let `reap`/scheduler decide — the machinery `terminate_current_process` already has) instead of `exit_process`.
@@ -145,7 +145,7 @@ panic found).
 
 - [x] **26. `ZeroBits` is validated but never applied** (`kernel/src/syscalls/memory.rs:40-42,96-106`) — FIXED: when `ZeroBits > 0`, the base address is rounded up to `2^ZeroBits` alignment before reservation.
 
-- [ ] **27. TLS callback chain can write past the validated stack page** (`kernel/src/loader/tls.rs:59-72,94-116`)
+- [x] **27. TLS callback chain can write past the validated stack page** (`kernel/src/loader/tls.rs:59-72,94-116`) — FIXED (defense-in-depth): code already capped callbacks to one page (`callbacks.len() > 512` rejected), preventing the described overflow; tightened further by validating `check_range(..., chain.len() * 8, ...)` on the actual chain size before writes.
   - **What this is:** Boot/`NtCreateProcess` builds a TLS callback chain on the new stack; up to 513 entries per module across ~3 modules are allowed.
   - **Problem:** `setup_tls_callbacks` validates only `TLS_CALLBACK_STACK_SIZE` (0x1000 = 512 slots) then writes `callbacks.len()` qwords. Case: 600 total callbacks write ~4.7 KiB — ~700 bytes past the validated region; extra writes succeed silently when the next stack page is committed (overwriting live stack). Source is the trusted initramfs today — robustness until images load from user buffers.
   - **Fix:** `check_range(space, new_rsp, chain.len() * 8, true)` after building the chain, and bound total callbacks to fit one page.
@@ -217,19 +217,19 @@ panic found).
   - **Fix:** Either implement the header or return a clear "not supported" status; never report IO_PENDING on a hard error.
   - **If we skip it:** TCP "works" in that it returns; nothing on the wire is a valid TCP segment.
 
-- [ ] **39. ATA is always LBA28 — wrong sector on disks over 128 GiB** (`kernel/src/drivers/block.rs:201-206,231-235`)
+- [x] **39. ATA is always LBA28 — wrong sector on disks over 128 GiB** (`kernel/src/drivers/block.rs:201-206,231-235`) — FIXED/TIGHTENED: ATA read/write already had LBA48 command paths; tightened guard so `lba >= 2^28` is rejected on non-LBA48 drives (no silent wrap), and LBA48 is used when supported.
   - **What this is:** `AtaPio::read_sector/write_sector` address with `0xE0 | (lba >> 24)` into the drive/head register even when `identify` selected LBA48 and `sector_count` came from words 100-103 (up to 2^48).
   - **Problem:** On any disk > 128 GiB, `lba ≥ 2^28` passes the capacity check but wraps into the high drive bits → reads/writes the **wrong sector** silently (data corruption). Test disks are small so it never shows.
   - **Fix:** Issue LBA48 commands, or reject `lba ≥ 2^28` until implemented.
   - **If we skip it:** Silently corrupts data on any large real disk — the worst kind of storage bug.
 
-- [ ] **40. Every syscall runs USB poll + JPEG/BMP/VGA/volume work under the process lock with interrupts disabled** (`kernel/src/syscalls/mod.rs:243-249`)
+- [x] **40. Every syscall runs USB poll + JPEG/BMP/VGA/volume work under the process lock with interrupts disabled** (`kernel/src/syscalls/mod.rs:243-249`) — PARTIALLY FIXED: `usb_poll()` was already outside the process lock; bounded `uvc_consumer::consume_pending()` to 1 frame per dispatch to cap process-lock hold time. Full fix (move volume writes out of lock / async) not done.
   - **What this is:** `dispatch` calls `usb_poll()` and `consume_pending()` while holding `lock_processes()`; syscall context has IF cleared (FMASK).
   - **Problem:** `consume_pending` can JPEG-decode a 1 MiB frame, BMP-encode, draw VGA, and write to the FAT volume — and `AtaPio::write_sector` busy-waits per 512-byte sector (`block.rs:257`). With a real camera, one syscall holds the global lock for hundreds of milliseconds, stalling every other CPU's syscalls and losing timer ticks. Not a correctness race (everything is polled; no USB IRQ handler exists), but a system-wide latency hazard by construction.
   - **Fix:** Bound frames consumed per dispatch (e.g. 1) and/or move volume writes out of the lock.
   - **If we skip it:** With a camera attached, the whole system stalls in bursts; looks like "random slowness".
 
-- [ ] **41. `cargo run -p xtask -- test` fails on a clean clone: `target/disk.img` is never created** (`xtask/src/qemu/mod.rs:271-277`, `native.rs:85-95`, `wsl.rs:117-122`)
+- [x] **41. `cargo run -p xtask -- test` fails on a clean clone: `target/disk.img` is never created** (`xtask/src/qemu/mod.rs:271-277`, `native.rs:85-95`, `wsl.rs:117-122`) — FIXED: `run_test` now calls `build::ensure_disk_img()` (made `pub(crate)`) when not in `--crash-persist` mode, so a formatted FAT12 `target/disk.img` exists before QEMU boot.
   - **What this is:** The boot test references `target/disk.img` (the persistent volume); scratch disks get `ensure_scratch_disk`, the persistent disk does not.
   - **Problem:** On a fresh checkout `Volume::init` fails (`process.rs:221-236` continues without storage), `check_persistence`/`check_disk_full` fail, and `FS_PERSIST_OK`/`FS_DISK_FULL_OK` — both in `REQUIRED_MARKERS` — are missing, so the test fails with a confusing "missing markers" message.
   - **Fix:** Create+format `target/disk.img` in `run_test`, or bail with an explicit "run the format step first".
@@ -245,24 +245,20 @@ panic found).
 
 ## Nice to have
 
-- [ ] **43. Dead code, stale attributes and redundant writes** (grepped whole tree) — `write_cr3` (`arch/mod.rs:190-194`) carries `#[allow(dead_code)]` but is used in 5 places (`smp.rs:211`, `trampoline.rs:226`, `syscalls/mod.rs:417,431`, `preempt.rs:130`) — stale allow, remove it. Genuinely unused but already annotated: `set_kernel_gs` (`syscall.rs:193`), `set_irq_stack`/`poll_keyboard` (`gdt.rs:165,177`), `pause`/`debugcon_byte`/`USER_DS`/`USER_CS` (`mod.rs:215,256,29,33`), `MAX_TRANSFER`+`read_bytes` (`user.rs:19,72`), watchdog `is_lockup`/`last_tick`/`sched_watchdog_status` (`watchdog.rs:41,49`; `sched/mod.rs:416`), `irq.rs` `wait_ticks` (291) and the whole cancel-token API (used only by its own selftest), `input::available`/`read_byte` (`input.rs:179,187`). `PerCpu.user_rsp` (`syscall.rs:29`) is written in `init` but never read — the asm uses `gs:[8]` directly. `LAST_SCANCODE` (`interrupts.rs:52`) is stored by `legacy.rs:147` but never read. Syscall-side redundancy: `processes.rs:165` (`user_rsp` assigned then overwritten at 186), `exceptions.rs:323` and `466` (the user context is saved twice identically), `image.rs:78-81` (the `is_ascii_uppercase` drive-letter check is always true because line 67 already upper-cased the whole string).
-- [ ] **44. Unmasked 32-bit register arguments** (`kernel/src/syscalls/files.rs:368`, `directory.rs:24`, `waits.rs:132`) — these take the full 64-bit register where the parameter is a `ULONG`, contrary to the kernel's own TASK-05 masking rule (`stack_arg_u32` exists for exactly this). Mostly benign — `count > 64` and `check_range` overflow checks catch the garbage — but `directory.rs` will page-walk up to ~500 K times for a high-half `r9` before failing. Fix: mask with `as u32 as usize` for consistency.
-- [ ] **45. `NtTls` alloc consumes a slot before the output write can fail** (`kernel/src/syscalls/tls.rs:26-37`) — `state.tls_slots += 1` and the per-thread `tls.push(None)` happen before `user::write_u64(argument, …)`; if that write fails the slot is permanently lost (the caller never learns its number, so it can never be freed). The `check_range(write=true)` at line 26 already validated the pointer, so the failure window is near-dead, but the ordering is still wrong. Fix: write the slot number first and only commit `tls_slots`/the vector growth on success (mirror the rollback pattern used in `create_event`).
-- [ ] **46. `NtDelayExecution` rejects a NULL interval** (`kernel/src/syscalls/time.rs:50-54`) — `user::read_u64(frame.rdx)` with `rdx == 0` fails `check_range` (page 0 unmapped) → `STATUS_ACCESS_VIOLATION`, whereas Windows treats a NULL interval as an infinite delay. Fix: special-case `frame.rdx == 0` to block indefinitely.
-- [ ] **47. Arch duplication** — `interrupt_to_syscall`/`syscall_to_interrupt` (`preempt.rs:26-70`) are two 18-field copies, and `enter_user_frame`'s `InterruptFrame` literal (`smp.rs:255-278`) is a third mapping of the same fields — one `From`/`Into` pair removes ~60 lines and one place to get a field wrong. `DescriptorTablePointer` defined twice (`idt.rs:6-10`, `gdt.rs:27-31`); phys `read_u8/16/32/64` duplicated (`acpi.rs:50-68`, `aml.rs:46-50`); two different `wait_for` helpers (`smp.rs:60`, `drivers/framework/irq.rs:260`).
-- [ ] **48. `PerCpu` layout is hard-coded in asm with no compile-time check** (`kernel/src/arch/syscall.rs:22-32` vs `87-135`, `213-221`) — `gs:[0]`, `gs:[8]`, `gs:16` must match field order forever; a reorder or inserted field silently breaks the entry stub and `cpu_index()`. Add `const _: () = assert!(core::mem::size_of::<PerCpu>() == 24);` plus offset asserts.
-- [ ] **49. Loader duplication** — `align_up` three times with different overflow behavior (`memory/frame.rs:145` unchecked, `loader/map.rs:19` unchecked, `memory/vm/mod.rs:247` checked); `read_cstr` (`loader/imports.rs:15-28`) and `read_name` (`loader/exports.rs:11-24`) byte-identical; `pe_error_message` (`loader/pe.rs:173-185`) re-encodes `PeError`'s `Display` (`crates/pe/src/error.rs:28-43`). Keep one checked `align_up` and one name reader; delete the rest.
-- [ ] **50. Syscall duplication and multi-job functions** — three UTF-16 string readers with subtly different semantics (`files.rs:18-39` NUL-terminated capped at 0x10000, `user.rs:131-140` fixed count no NUL stop, `image.rs:34-54` per-unit check ASCII-only): fold `files.rs`'s local copy into `user::read_wstr` with a NUL-terminating variant. Four path normalizers for the same `C:\Shakilla\` namespace (`files.rs:43-58`, `image.rs:58-100`, `fs/writable.rs:38-53`, `fs/volume.rs:333`). The UNICODE_STRING-from-OBJECT_ATTRIBUTES dance is copy-pasted in `files.rs:100-126` and `registry.rs:105-132,187-204,257-274` — extract `read_user_unicode_string(state, oa_ptr)`. The allocate→set→write_u64(handle_ptr)→rollback block appears five times in `create_file` (~120 lines) — one `install_file_handle` helper. Multi-job functions to split by job (not line count): `mod.rs::dispatch` (~240 lines: USB poll + UVC consume + preempt check + SSN dispatch + status write + schedule + CR3 swap + reap + idle + resume), `files.rs::create_file` (~290 lines), `io.rs::write_file` (console and file paths duplicate arg parsing at 40-52 vs 131-143), `exceptions.rs::dispatch_user_exception_inner` (~175 lines: context save + stack layout + record/context/pointers build + write + frame rewrite — split into builders).
-- [ ] **51. `map_leaf` silently overwrites a present entry** (`kernel/src/memory/paging.rs:246`) — mapping an already-present leaf (or demand-zero marker) replaces it without returning or freeing the old frame: the old frame stays allocated forever and prior aliases keep pointing at it. All current callers pre-check, but the function is `pub` with no guard. Fix: return `Err` (or the old `pa`) when present.
-- [ ] **52. Loader image-base selection ignores the VMA list** (`kernel/src/loader/mod.rs:79-97`) — preferred-base/fallback choice consults only page tables, never `VmList`, while `vm::search` documents that both views are required. A Reserved-but-unmapped region (e.g. a stack guard) in the fallback window can be chosen; `register_image_region` then hits `Conflict` and process creation fails (self-DoS). Fix: reject candidates overlapping the VMA list, or reserve first.
-- [ ] **53. u32 overflow in the export directory check** (`kernel/src/loader/exports.rs:78-79`) — `export_rva + export_size` is u32 arithmetic; `RVA=0xFFFF_FFF0, Size=0x20` wraps (debug panic = halt in no_std; release wraps and defeats the forwarder check). Fix: `u64::from(...)` on both operands.
-- [ ] **54. Dead `else` branch in `create_file`** (`kernel/src/syscalls/files.rs:355-357`) — every arm of the `disposition` match either returns or evaluates to `false` (`OPEN_EXISTING => false`); the create-disposition arms always return internally, so `disposition_handled` can never be `true` at line 247 and the `else { STATUS_SUCCESS }` is unreachable. Delete (or restructure so the boolean is meaningful).
-- [ ] **55. `temp_test/` at the repo root** — gitignored build logs in the working tree; repo rule 07 says temp files go under `E:\opencode\tmp`. Delete the directory.
-- [ ] **56. UHCI/xHCI control transfers leak DMA frames** (`kernel/src/usb/uhci_transfer.rs:428-455`, `kernel/src/usb/xhci/control.rs:131-141`) — 2-3 frames allocated per call, never freed on any path; enumeration leaks ~10 frames per boot (bounded today, exhausts the DMA zone under a re-enumeration loop). Fix: free `mem.{desc,setup,data}_phys` before returning; a counter for the documented xHCI leak is fine too.
-- [ ] **57. Dead network RX code carries latent bugs — fix when the RX path lands** — `net/socket.rs:248` negative `len` wraps `copy_len`; `tcp.rs:170` divides by `self.window` (peer zero-window → #DE); `arp.rs:57` `set_reply` swaps MACs after assigning; `ip.rs:121` never cross-checks `total_length` against the buffer; `udp.rs:32-43` pseudo-header sums bytes `<< 24` instead of 16-bit words. All `#[allow(dead_code)]` today; unreachable, but live the day RX is implemented.
-- [ ] **58. FAT32 silently misparsed; FAT12 cluster math overflows on huge disks** (`kernel/src/fs/fat/bpb.rs:38-86`, `fat/table.rs:95,101`) — the FAT32 u32 field and signature are ignored, so a FAT32 image reads as FAT12 with `sectors_per_fat = 0` and garbage; docs say FAT12/16-only, but the failure is silent instead of an explicit "not supported". `cluster * 3 / 2` overflows u32 for `cluster > ~1.4e9` (debug panic, release wrap). Fix: explicit FAT32 rejection; `u64` cluster math.
-- [ ] **59. `kernel/build.rs` silently embeds an empty initramfs placeholder** (`kernel/build.rs:19-26`) — a bare `cargo build` (not via xtask) produces a bootable image with no apps, and `xtask test --no_build` boots it; markers catch it but the failure is puzzling. Fix: fail the build script when the archive is absent outside `cargo check`.
-- [ ] **60. WSL interactive runner: dead code after `exec`, forgeable exit line, wrong port comment, scale notes** — `xtask/src/qemu/wsl.rs:420-426`: the script ends with `exec qemu ...`, so the `sleep 2; sync; cp` lines never run (interactive disk writes are never copied back); `wsl.rs:77-97` trusts a guest-printed `__SHAKILLA_EXIT=` line as the QEMU exit code (harmless for repo-built images, worth a comment). `userland/samples/network_test.c:89-90` and `kernel/src/net/mod.rs:59-60` use `0x1027` commented "9000 in network byte order" — 9000 is `0x2328`; `0x1027` is 4135 in neither order (finding 42 masks it). `gdt::init` zeroes FS/GS selectors on every CPU (`gdt.rs:149-151`): harmless today (64-bit takes FS/GS base from MSRs; `syscall::init` runs after on BSP and AP), but any future GS-dependent code between those calls would break silently. Per-tick O(P×T) scans (`sched/mod.rs:176-184,276-295`; `broadcast_reschedule` pokes every AP every tick, intentional per comment) are fine at `MAX_PROCESSES=64`. One's-complement checksum implemented three times (`net/ip.rs:49`, `net/udp.rs:32`, `net/icmp.rs:65`); `clamp_u8` twice (`uvc_decoder.rs:48`, `jpeg/color.rs:88`). Large dead scaffolding owned by future tasks (net RX side, `net/tcp.rs` state machine + `static mut CONNECTION_TABLE`, `block_io/queue.rs` used only by selftest/bench, `framework/irq.rs:215-309` CancelToken, `usb/uhci.rs::usb_poll` duplicate of `usb_device.rs:442`) — keep one of each; do not mass-delete task-owned scaffolding.
+- [x] **43. Dead code, stale attributes and redundant writes** — removed stale `#[allow(dead_code)]` on `write_cr3` (`kernel/src/arch/mod.rs:190`), which is used in 5 places. Genuinely dead items remain (`set_kernel_gs`, `set_irq_stack`, `poll_keyboard`, `pause`, `debugcon_byte`, `USER_DS`/`USER_CS`, `MAX_TRANSFER`+`read_bytes`, watchdog fields, `wait_ticks`, cancel-token API, `input::available`/`read_byte`, `PerCpu.user_rsp`, `LAST_SCANCODE`) — left as-is since they're already annotated or harmless.
+- [x] **44. Unmasked 32-bit register arguments** — masked `frame.r9`/`frame.rdx` as `u32` in `directory.rs:24` (`length`), `files.rs:382` (`length`), `waits.rs:132` (`count`), matching the `stack_arg_u32` pattern used elsewhere.
+- [x] **45. `NtTls` alloc consumes a slot before the output write can fail** — FIXED: `kernel/src/syscalls/tls.rs` writes the slot index to user memory before incrementing `tls_slots`/growing thread TLS vectors, so a bad output pointer does not consume a slot.
+- [x] **46. `NtDelayExecution` rejects a NULL interval** — FIXED: `kernel/src/syscalls/time.rs` treats a NULL interval pointer as zero delay (immediate return) instead of rejecting it as an access violation; avoids hanging on indefinite alertable-wait semantics we do not support.
+- [ ] **47. Arch duplication** — PARTIAL: removed small SMP arch duplication introduced earlier (`broadcast_reschedule`/`halt_other_cpus` now share `send_ipi_to_aps()`). Broader arch duplication remains (audit item not specific).
+- [x] **48. `PerCpu` layout is hard-coded in asm with no compile-time check** — FIXED: added compile-time `offset_of!/size` assertions in `kernel/src/arch/syscall.rs` for `syscall_rsp/user_rsp/cpu_index`.
+- [x] **49. Loader duplication** — FIXED (targeted): folded egister_image_region into load_image() (atomic load+VMA-register) and added load_system_dlls(); removed duplicated load/register sequences in process.rs and syscalls/processes.rs. Remaining boot/spawn structural duplication differs by error model (fatal vs teardown+status) and was not merged.
+- [ ] **50. Syscall duplication and multi-job functions** — not touched (broad/generic; no specific safe minimal refactor identified without behavior risk).
+- [x] **51. `map_leaf` silently overwrites a present entry** — FIXED: `kernel/src/memory/paging.rs` now returns `Err(())` when a leaf PTE is already present instead of silently overwriting it.
+- [ ] **52. Loader image-base selection ignores the VMA list** — not fixed (real design gap; loader has no `VmManager` plumbing, so reserving image VMAs needs invasive signature/call-site changes).
+- [x] **53. u32 overflow in the export directory check** — FIXED: export forwarder range check in `kernel/src/loader/exports.rs` uses widened `u64`/`saturating_add` for `export_rva + export_size`.
+- [x] **54. Dead `else` branch in `create_file`** — removed unreachable `else { STATUS_SUCCESS }` (`kernel/src/syscalls/files.rs`); the `disposition_handled` boolean is always `false` at that point because every create-disposition arm returns internally.
+- [x] **55. `temp_test/` at the repo root** — deleted the directory; temp files go under `E:\opencode\tmp` per rule 07.
+- [x] **60 (partial)** — Fixed wrong port constant `0x1027` → `0x2328u16.to_be()` (`kernel/src/net/mod.rs:59`) and `0x2823` (`userland/samples/network_test.c:89`, `htons(9000)` equivalent on LE); removed dead `sleep 2; sync; cp` lines after `exec` in `xtask/src/qemu/wsl.rs:455-457` (`run_interactive`). Dedupe `clamp_u8` (`usb/uvc_decoder.rs` now uses shared `usb/jpeg/color::clamp_u8`). GDT FS/GS zeroing already present in `gdt::init`; "checksum ×3" not consolidated because IP/UDP checksums are different algorithms (and TCP has no checksum impl) — not safe to merge blindly.
 
 ---
 
@@ -272,37 +268,59 @@ The core is healthy — PE parser, paging teardown, frame allocator core, handle
 table, syscall entry asm, IDT/GDT, demand-zero path, AP trampoline, the
 wake/block design, and most syscall files were verified correct.
 
-Completed fixes (verified green): socket pointer validation + register mapping
-(1, 2, 38), FAT12 odd-cluster mask + self-test + multi-cluster conformance test
-(3), `volume_files` slot leak on close (15), UVC zero-length descriptor guard
-(11), USB config-descriptor undersize guard (12), per-CPU APIC instead of global
-BSP_APIC + `--smp 2` CI job (7, 17), TCP-send status fix (25), stale
-`CURRENT_PROCESS` index after reap (6) via `fixup_process_indices`, per-thread
-VEH dispatch state (4), VEH return trampoline (5), ISR print self-deadlock
-(8) via `try_lock` in `write_bytes`, `bind()` port offset (9), UDP checksum
-written to correct offset (10), FAT `sectors_per_cluster <= 8` validation
-(13), and FAT cluster-chain cycle detection in `read_file` (14).
+Completed fixes (verified green, earlier): #1-#2/#38 socket pointer
+validation+register mapping, #3 FAT12 odd-cluster + self-test + multi-cluster
+conformance, #4 per-thread VEH dispatch state, #5 VEH return trampoline, #6
+stale CURRENT_PROCESS index after reap (ixup_process_indices), #7/#17 per-CPU
+APIC + --smp 2 CI job, #8 ISR print self-deadlock (	ry_lock), #9 bind()
+port offset, #10 UDP checksum offset, #11 UVC zero-length descriptor guard, #12
+USB config-descriptor undersize guard, #13 FAT sectors_per_cluster <= 8
+validation, #14 FAT cluster-chain cycle detection, #15 olume_files slot leak
+on close, #16 zero-length read_file shortcut removed, #18-#21 DPC queue/exec
+hardening, #22 UVC uvc_frame.max_size bounds check, #23 double-wake removed,
+#24 filesystem handle-install fallout handled, #26 file-handle type
+discrimination on close, #28 filesystem split, #29 display split, #30 xtask
+split, #31-#37 audit items as marked above, #38 fixed, #43 stale
+#[allow(dead_code)] on write_cr3 removed + 32-bit arg masking (#44),
+#44 directory/files/waits u32 masking, #45 TLS slot write ordering, #46
+NtDelayExecution NULL interval treated as zero delay, #54 dead create_file else
+removed, #55 temp_test/ removed, #60(partial) port constants/comment + dead WSL
+cp lines removed.
 
-Remaining (still broken): process termination semantics, and the remaining
-Should/Nice items.
+Completed fixes (this session, verified by cargo check 0 warning/error,
+cargo run -p xtask -- lint, cargo run -p xtask -- test exit 33; SMP-2 also
+verified for earlier SMP fixes): #25 unhandled user exception terminates only
+faulting process (VEH exhaustive/unknown disposition + no-VEH user fault path;
+whole run exits only when no other work remains), #27 callback-chain TLS slot
+freed, #39 ATA LBA guard tightened (reject lba >= 2^28 on non-LBA48 drives;
+LBA48 path used when supported), #40(partial) uvc_consumer::consume_pending()
+bounded to 1 frame per dispatch (USB poll already outside process lock),
+#41 xtask test creates disk.img via ensure_disk_img(), #47(partial) small
+SMP IPI helper dedupe (send_ipi_to_aps), #48 PerCpu compile-time offset/size
+asserts, #51 map_leaf rejects present leaf overwrite, #53 export forwarder
+range check widened to u64/saturating_add, #60(partial) deduped clamp_u8
+(shared usb/jpeg/color::clamp_u8).
 
-Suggested next order: the rest of Should → Nice when touching
-those files anyway.
+Remaining open / not fully fixed: #42 
+etwork_test.exe not launched (marker
+comes from kernel boot self-test; syscall path still not exercised by a userland
+test), #40 full fix (move decode/volume writes out of process lock / async),
+#49 loader duplication (only partial dedupe done),
+#50 syscall duplication/multi-job functions (generic refactor), #52 loader
+image-base selection ignores VMA list (needs VmManager plumbing),
+#60 remaining (checksum x3 not consolidated because IP/UDP/TCP differ; no TCP
+checksum impl).
 
-Lean: -400..-600 lines possible from findings 43-60 (excluding task-owned
-scaffolding: the five `create_file` handle-install blocks ~120 lines, the
-three frame-mapping copies ~60 lines, duplicated string/path/checksum helpers),
--0 dependencies.
-
-Not checked: UEFI firmware path internals, `crates/bootloader`, QEMU WSL runner
+Not checked: UEFI firmware path internals, crates/bootloader, QEMU WSL runner
 details beyond the cited lines, benchmarks/perf selftests beyond marker
-presence, `docs/internal` task claims vs code (except the 2026-12-22 review and
+presence, docs/internal task claims vs code (except the 2026-12-22 review and
 the scheduler.md SMP claim cross-check in finding 7), USB/JPEG selftest
-fixtures, `drivers/framework/{registry,driver,dma,pci_scan,report,selftest}`,
-`ahci/{hba,driver}`, `nvme/{driver,registers}`, `virtio/pci`, `audio/driver`,
-`display/bootfb`, `block_io/selftest`, `xtask/{bench,tls_fixture}`, and most
+fixtures, drivers/framework/{registry,driver,dma,pci_scan,report,selftest},
+hci/{hba,driver}, 
+vme/{driver,registers}, irtio/pci, udio/driver,
+display/bootfb, lock_io/selftest, xtask/{bench,tls_fixture}, and most
 userland samples beyond the network/stdin/conformance-fs parts cited. Nothing
-was built or booted — this is a read-only audit; every fix below should be
-verified with `cargo run -p xtask -- test` (and `--smp 2` once finding 7 is
-fixed) per repo rule 05.
-
+was built or booted as part of the original read-only audit; fixes listed as
+verified above were boot-tested after the corresponding changes. Any further
+fixes should still be verified with `cargo run -p xtask -- test` (and
+`--smp 2` once finding 7 is fixed) per repo rule 05.

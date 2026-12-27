@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: Not started
+- Status: In progress (Phase A-C software display path, Phase D0 software-only GPU contract prep, Phase D1 virtio-gpu 2D command-path self-test, Phase D2 virtio-gpu 2D scanout present integration with fallback, and Phase E minimal display/GPU reporting landed; virgl/3D acceleration not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -37,18 +37,76 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 
 ## Checklist
 
-- [ ] Document display, surface, buffer and presentation contracts.
-- [ ] Establish a framebuffer software-rendering path with bounds and pixel-format tests.
-- [ ] Implement a basic compositor with clipping, damage tracking and bounded allocation.
-- [ ] Add reproducible off-screen rendering tests independent of physical display output.
-- [ ] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions.
+- [x] Document display, surface, buffer and presentation contracts. (Phase A: `SurfaceBuffer`/`MAX_SURFACE_BYTES` + display contract code; evidence note below.)
+- [x] Establish a framebuffer software-rendering path with bounds and pixel-format tests. (Phase A: off-screen bounds/pixel-format/stride tests in `selftest.rs`.)
+- [x] Implement a basic compositor with clipping, damage tracking and bounded allocation. (Phase B: `compositor.rs` bounded ordered layers/clipping/damage union, no compose heap allocation; `GRAPHICS_COMPOSITOR_OK` self-test.)
+- [x] Add frame lifecycle/stats with measurable frame time and dropped-frame counting (software path). (Phase B: `FrameTracker`/`FrameStats`, fixed 32-sample window, monotonic `now_ns()`; no GPU presentation queue.)
+- [x] Add software present path (compose -> `DisplayDevice` -> `present()`) with explicit fallback when no boot framebuffer is active. (Phase C: `presenter.rs` `present_to_device`/`try_present_boot_framebuffer`, mock/off-screen self-test; `GRAPHICS_PRESENT_OK` marker; no GPU/virtio-gpu.)
+- [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
+- [x] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions. (Phase D0 prep: bounded software-only `gpu_contract` resource table/fence queue/device-loss state + self-test; no virtio-gpu hardware submission.)
 - [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
 - [ ] Add multi-GPU detection: enumerate each GPU/VRAM bank separately, report VRAM size per device, and keep allocation pools/queues/fences per device; fallback to single-GPU + software renderer when multiple GPUs are present.
-- [ ] Add command/resource validation and malformed-input tests before hardware submission.
+- [x] Add command/resource validation and malformed-input tests before hardware submission. (Phase D0 prep: validated command/resource/fence contract rejects invalid handle/size/offset/out-of-slots and marks device-lost fallback; no hardware submission.)
 - [ ] Add accelerated 2D path only after the software reference path is stable.
 - [ ] Keep software fallback behavior covered by tests.
 - [ ] Measure frame-time distributions and CPU/GPU utilization where available.
 - [ ] Document QEMU and named physical GPU support separately; update public claims only with end-to-end evidence.
+
+## Phase A evidence (2026-12-26)
+
+- Scope delivered (Phase A only): owned off-screen `SurfaceBuffer` with bounded allocation (`MAX_SURFACE_BYTES = 64 * 1024 * 1024`, `DisplayError::TooLarge`), and deterministic off-screen self-test (`kernel/src/drivers/display/selftest.rs`) covering invalid geometry, too-large rejection, RGB/BGR/Gray roundtrip, bounds checks, stride padding, and zero-size rect no-op. No compositor, damage tracking, frame queue, GPU/virtio-gpu, multi-GPU, perf measurement, or public support claim.
+- Markers: success `GRAPHICS_SURFACE_OK`; failure `GRAPHICS_SURFACE_FAIL <reason>` (wired in `xtask/src/qemu/mod.rs` expected/failure markers).
+- Commands / results (run 2026-12-26, dirty worktree; unrelated modified files present, not touched):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 244 source files: OK`, exit 0). Note: unrelated dirty `xtask/src/build.rs` emitted 6 compile warnings while building xtask; lint result itself passed.
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **compiled (exit 0) but NOT clean**: 2 warnings from unrelated dirty `kernel/src/loader/map.rs` (`span`, `page_span` unused). 0 errors. No warnings/errors from `kernel/src/drivers/display/*`. Does not satisfy the 0-warning rule because of unrelated dirty file.
+  - `cargo run -p xtask -- test` — **NOT VERIFIED (QEMU did not run)**. Kernel/image build completed (same 2 unrelated `loader/map.rs` warnings), then xtask selected WSL QEMU path and exited `0xffffffff` before boot markers. No serial markers observed (`GRAPHICS_SURFACE_OK` / `FRAMEBUFFER_OK` / `USER_EXIT_OK` not observed). Not boot proof; blocker appears environment/WSL-QEMU execution plus dirty-worktree warning noise.
+
+## Phase B evidence (2026-12-26)
+
+- Scope delivered (Phase B only): bounded software compositor (`DamageRect`, ordered `Layer`s, `compose()` clipping/damage union, `MAX_LAYERS=8`, no compose heap allocation) and frame lifecycle stats (`FrameTracker`/`FrameStats`, fixed 32-sample window, dropped-frame counter, monotonic `now_ns()`). Self-tests run at display register and print `GRAPHICS_COMPOSITOR_OK` / `GRAPHICS_COMPOSITOR_FAIL <reason>`. No GPU/virtio-gpu, multi-GPU, accelerated 2D, device-loss/command validation for GPU, or perf claims beyond software/QEMU evidence.
+- Markers: `GRAPHICS_SURFACE_OK`, `GRAPHICS_COMPOSITOR_OK` (and failures `GRAPHICS_SURFACE_FAIL` / `GRAPHICS_COMPOSITOR_FAIL`).
+- Commands / results (run 2026-12-26, dirty worktree with many unrelated modified files; only docs changed for this task):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 246 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; no `warning:`/`error:` lines). 0 warnings, 0 errors.
+  - `cargo run -p xtask -- test` — **NOT FULLY PASSING in this dirty worktree** (exit 1, QEMU exited 1; expected 33). Serial log observed `GRAPHICS_SURFACE_OK` and `GRAPHICS_COMPOSITOR_OK` (also `USB_ENUMERATION_OK`, `DRIVER_MODEL_OK`, `VIRTIO_BLK_OK`, `AHCI_OK`, `NVME_OK`, `AUDIO_OK`), but ended after `AUDIO_OK` and did **not** show `FRAMEBUFFER_OK` or `USER_EXIT_OK`. Not attributable to docs-only changes; run was contaminated by unrelated dirty kernel/xtask/userland modifications present in the worktree. Not boot proof for full suite.
+
+## Phase C evidence (2026-12-26)
+
+- Scope delivered (Phase C only): software present path (`presenter.rs`) composes layers into a `DisplayDevice` and calls `present()` only after successful compose; `try_present_boot_framebuffer()` returns `Ok(false)` when no boot framebuffer is active (explicit fallback). Self-test uses an off-screen/mock device (no physical display corruption) and covers compose+present, compose-error does not present, and no-device fallback. `register()` prints `GRAPHICS_PRESENT_OK` / `GRAPHICS_PRESENT_FAIL <reason>`. No GPU/virtio-gpu, multi-GPU, accelerated 2D, or performance claims.
+- Markers: `GRAPHICS_PRESENT_OK` (failure: `GRAPHICS_PRESENT_FAIL <reason>`), in xtask expected/failure marker lists.
+- Commands / results (run 2026-12-26, dirty worktree with many unrelated modified/untracked files; only the two docs in this task were changed by this step):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 247 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
+  - `cargo run -p xtask -- test` — **PASS** (xtask: "test passed: all markers present, exit code 33 (reboot-persist verified)"; QEMU exit 33). `GRAPHICS_PRESENT_OK` is in the xtask expected-marker set and xtask reported all markers present. Run occurred on the same dirty worktree (unrelated changes present); result is real QEMU boot evidence but not a clean-worktree claim.
+
+## Phase D0 evidence (2026-12-27)
+
+- Scope delivered (Phase D0 prep only): bounded, software-only GPU command/resource/fence validation contract (`kernel/src/drivers/display/gpu_contract/`) with fixed-capacity resource table/fence queue, explicit `GpuError` validation (invalid handle/size/offset, out-of-slots, unsupported), device-loss state/propagation, and deterministic self-test wired in display registration. Markers: success `GRAPHICS_GPU_CONTRACT_OK`; failure `GRAPHICS_GPU_CONTRACT_FAIL <reason>` (xtask expected/failure markers). This is **not** a virtio-gpu driver, not hardware command submission, and not GPU acceleration; virtio-gpu remains gated on TASK-15.
+- Commands / results (run 2026-12-27, dirty worktree with many unrelated modified/untracked files; only the two docs in this task were changed by this step):
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 253 source files: OK`, exit 0).
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
+  - `cargo run -p xtask -- test` (Task 3 rerun) — **NO BOOT EVIDENCE** (exit 1, env issue: monitor/stdin port conflict / WSL QEMU image lock on this machine; serial log empty). Not a code failure proof.
+  - Prior boot evidence (Task 2, same code, 2026-12-27): `cargo run -p xtask -- test` **PASS** — QEMU exit 33, `GRAPHICS_GPU_CONTRACT_OK` present in serial, reboot-persist verified (`test passed: all markers present, exit code 33 (reboot-persist verified)`).
+
+## Phase D1 evidence (2026-12-27)
+
+- Scope delivered (Phase D1, virtio-gpu 2D command path on QEMU; **no virgl/3D accel**): extended `kernel/src/drivers/virtio/gpu.rs` with real 2D controlq commands: `RESOURCE_CREATE_2D` (B8G8R8A8_UNORM), `RESOURCE_ATTACH_BACKING` (1 DMA entry), `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH` (64x64 deterministic pattern). Responses validated (`RESP_OK_NODATA` / `RESP_OK_DISPLAY_INFO`); failure prints `VIRTIO_GPU_2D_FAIL <reason>`. Marker: `VIRTIO_GPU_2D_OK` (expected) / `VIRTIO_GPU_2D_FAIL` (failure) in xtask.
+- Commands / results (run 2026-12-27):
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (0 warnings, 0 errors).
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 254 source files: OK`).
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_2D_OK` and `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
+
+## Phase D2 evidence (2026-12-27)
+
+- Scope delivered (Phase D2, virtio-gpu 2D scanout present integration; **no virgl/3D accel**): presenter composes into fixed 64x64 scratch and presents to virtio-gpu 2D scanout (`TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH`) when available; fallback path remains (`present_with_fallback` tries virtio-gpu then boot framebuffer). Real QEMU self-test marker `VIRTIO_GPU_PRESENT_OK` / `VIRTIO_GPU_PRESENT_FAIL <reason>`.
+- Commands / results (run 2026-12-27):
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `GRAPHICS_PRESENT_OK`, `VIRTIO_GPU_2D_OK`, `VIRTIO_GPU_PRESENT_OK`, `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
+
+## Phase E evidence (2026-12-27)
+
+- Scope delivered (Phase E minimal, honest reporting; **no multi-GPU proof**): display/GPU report marker `GRAPHICS_REPORT_OK devices=<n> bootfb=<0|1> virtio_gpu=<0|1>` printed after virtio-gpu present self-test. No VRAM-size claim (not exposed by current minimal virtio-gpu driver).
+- Commands / results (run 2026-12-27, custom ports due local port conflict):
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_PRESENT_OK`, `GRAPHICS_REPORT_OK devices=1 bootfb=0 virtio_gpu=1`, `USER_EXIT_OK`. Single-device QEMU evidence only.
 
 ## Acceptance criteria
 

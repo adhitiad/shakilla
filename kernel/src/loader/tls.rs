@@ -100,9 +100,6 @@ pub fn setup_tls_callbacks(
     let stack_top = frame.user_rsp & !(TLS_CALLBACK_STACK_SIZE - 1);
     let new_rsp = stack_top - TLS_CALLBACK_STACK_SIZE;
 
-    user::check_range(space, new_rsp, TLS_CALLBACK_STACK_SIZE as usize, true)
-        .map_err(|_| "tls: user stack not writable")?;
-
     // Build the return-address chain. RIP starts at the first callback;
     // the stack holds the remaining callbacks in order followed by the
     // entry point, so every callback's RET falls through to the next and
@@ -112,6 +109,10 @@ pub fn setup_tls_callbacks(
         chain.push(*cb_addr);
     }
     chain.push(frame.rip); // entry point as the final return address
+
+    let chain_bytes = chain.len().saturating_mul(8);
+    user::check_range(space, new_rsp, chain_bytes, true)
+        .map_err(|_| "tls: user stack not writable")?;
 
     // Write chain to user stack.
     for (i, addr) in chain.iter().enumerate() {

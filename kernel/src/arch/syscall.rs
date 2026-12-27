@@ -41,6 +41,12 @@ impl PerCpu {
     }
 }
 
+const _: () = {
+    assert!(core::mem::offset_of!(PerCpu, syscall_rsp) == 0);
+    assert!(core::mem::offset_of!(PerCpu, user_rsp) == 8);
+    assert!(core::mem::offset_of!(PerCpu, cpu_index) == 16);
+};
+
 /// One entry per logical CPU; index 0 is the bootstrap processor.
 #[unsafe(no_mangle)]
 static PER_CPUS: [PerCpu; MAX_CPUS] = [const { PerCpu::new() }; MAX_CPUS];

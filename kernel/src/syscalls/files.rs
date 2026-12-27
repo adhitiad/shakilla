@@ -163,6 +163,20 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     STATUS_ACCESS_DENIED
                 });
             }
+            // Check volume for existing file — CREATE_NEW must not silently
+            // replace an existing volume file. Other dispositions fall through
+            // to volume.create() which handles replace/create.
+            if let Some(volume) = state.volume.as_mut() {
+                if disposition == CREATE_NEW {
+                    match volume.contains(&path) {
+                        Ok(true) => {
+                            return Outcome::Status(STATUS_OBJECT_NAME_COLLISION);
+                        }
+                        Ok(false) => {}
+                        Err(_) => {} // fall through to volume.create
+                    }
+                }
+            }
             // Prefer the persistent block-backed volume when available.
             // `Volume::create` normalizes the `C:\Shakilla\` prefix itself,
             // so pass the original `path`.
@@ -367,7 +381,9 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             Err(_) => Outcome::Status(STATUS_OBJECT_NAME_NOT_FOUND),
         }
     } else {
-        Outcome::Status(STATUS_SUCCESS)
+        // Tidak tercapai: semua arm create-disposition di atas sudah `return`;
+        // `disposition_handled` selalu `false` ketika sampai ke sini.
+        Outcome::Status(STATUS_NOT_SUPPORTED)
     }
 }
 
@@ -379,7 +395,7 @@ pub fn query_information_file(state: &mut ProcessState, frame: &SyscallFrame) ->
     let handle = frame.r10 as usize;
     let iosb_ptr = frame.rdx;
     let buffer_ptr = frame.r8;
-    let length = frame.r9 as usize;
+    let length = frame.r9 as u32 as usize;
     let class = match user::stack_arg_u32(&state.space, frame, 5) {
         Ok(value) => value,
         Err(status) => return Outcome::Status(status),

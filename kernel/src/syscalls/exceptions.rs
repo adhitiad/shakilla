@@ -169,8 +169,9 @@ pub fn remove_vectored_exception_handler(
 ///   EXCEPTION_CONTINUE_EXECUTION (0) → resume original execution
 ///   EXCEPTION_CONTINUE_SEARCH (1)    → try next VEH handler
 ///   other                            → unhandled, terminate process
-pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
+pub fn exception_complete(processes: &mut alloc::vec::Vec<crate::syscalls::Process>, current_idx: usize, frame: &mut SyscallFrame) -> Outcome {
     let disposition = frame.r10 as u32;
+    let state = &mut processes[current_idx].state;
     let thread = &mut state.threads[state.current];
     match thread.exception_context.take() {
         Some(saved) => match disposition {
@@ -217,13 +218,13 @@ pub fn exception_complete(state: &mut ProcessState, frame: &mut SyscallFrame) ->
                     // dispatch must not touch `frame.rax`.
                     Outcome::Frame
                 } else {
-                    // No more handlers: terminate the process.
-                    crate::syscalls::process::exit_process(1)
+                    // No more handlers: terminate only this process.
+                    crate::syscalls::process::terminate_current_process(processes, current_idx, 1)
                 }
             }
             _ => {
-                // Unhandled: terminate the process with failure.
-                crate::syscalls::process::exit_process(1)
+                // Unhandled: terminate only this process.
+                crate::syscalls::process::terminate_current_process(processes, current_idx, 1)
             }
         },
         None => Outcome::Status(STATUS_INVALID_HANDLE),

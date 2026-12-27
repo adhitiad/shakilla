@@ -187,7 +187,6 @@ pub fn xgetbv(index: u32) -> u64 {
 
 /// Write to CR3 (page-table base). Exported for arch-level use; called via
 /// `read_cr3`/`write_cr3` in address-space switching code paths.
-#[allow(dead_code)]
 #[inline]
 pub unsafe fn write_cr3(value: u64) {
     asm!("mov cr3, {}", in(reg) value, options(nostack, preserves_flags));

@@ -45,15 +45,7 @@ pub enum DecodedFrame {
     },
 }
 
-fn clamp_u8(value: i32) -> u8 {
-    if value < 0 {
-        0
-    } else if value > 255 {
-        255
-    } else {
-        value as u8
-    }
-}
+use crate::usb::jpeg::color::clamp_u8;
 
 /// Decode a YUY2 (YUV 4:2:2) buffer into RGB24.
 ///

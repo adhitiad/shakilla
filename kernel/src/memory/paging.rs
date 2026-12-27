@@ -243,7 +243,12 @@ impl AddressSpace {
                 };
                 table = next;
             }
-            write_entry(table, index(va, 0), value);
+            let leaf_idx = index(va, 0);
+            let leaf = read_entry(table, leaf_idx);
+            if leaf & PAGE_PRESENT != 0 {
+                return Err(());
+            }
+            write_entry(table, leaf_idx, value);
         }
         self.invalidate(va);
         Ok(())
@@ -291,27 +296,6 @@ impl AddressSpace {
         true
     }
 
-    /// Find a free range of `size` bytes in `[start, end)` trying addresses in
-    /// increments of `step`.
-    pub fn find_free_region(
-        &self,
-        start: u64,
-        end: u64,
-        size: u64,
-        step: u64,
-    ) -> Option<u64> {
-        if size == 0 || step == 0 {
-            return None;
-        }
-        let mut va = start;
-        while va.checked_add(size)? <= end {
-            if self.is_range_free(va, size) {
-                return Some(va);
-            }
-            va = va.checked_add(step)?;
-        }
-        None
-    }
 
     /// Change the protection flags of an already mapped leaf page in this
     /// address space. Shared supervisor mappings and huge entries are refused.

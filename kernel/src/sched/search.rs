@@ -17,7 +17,7 @@ pub(crate) fn best_ready_thread(state: &ProcessState) -> Option<usize> {
         if !thread.is_ready() {
             continue;
         }
-        if best.is_none_or(|b| state.threads[b].priority >= thread.priority) {
+        if best.is_some_and(|b| state.threads[b].priority >= thread.priority) {
             continue;
         }
         best = Some(index);
@@ -42,7 +42,8 @@ pub(crate) fn find_any_ready_from(processes: &[Process], start: usize) -> Option
             continue;
         };
         let priority = state.threads[ti].priority;
-        if best.is_none_or(|(_, _, best_priority)| priority <= best_priority) {
+        // Pick highest priority; on tie keep earlier in round-robin scan.
+        if best.is_some_and(|(_, _, best_priority)| priority <= best_priority) {
             continue;
         }
         best = Some((pi, ti, priority));

@@ -86,7 +86,7 @@ static int test_tcp_socket(void) {
 
     /* Bind to localhost:9000 */
     addr.sin_family = AF_INET;
-    addr.sin_port = 0x1027; /* 9000 in network byte order */
+    addr.sin_port = 0x2823; /* 9000 in network byte order (htons(9000) on LE) */
     addr.sin_addr = 0x0100007F; /* 127.0.0.1 in network byte order */
     for (int i = 0; i < 8; i++) addr.sin_zero[i] = 0;
 

@@ -23,7 +23,7 @@ use crate::arch::syscall::SyscallFrame;
 use core::sync::atomic::Ordering;
 
 /// Copy the interrupted ring-3 context into the scheduler's frame format.
-fn interrupt_to_syscall(frame: &InterruptFrame) -> SyscallFrame {
+pub(crate) fn interrupt_to_syscall(frame: &InterruptFrame) -> SyscallFrame {
     SyscallFrame {
         r15: frame.r15,
         r14: frame.r14,
@@ -80,12 +80,13 @@ pub fn timer_preempt(frame: &mut InterruptFrame) {
     crate::sched::record_watchdog_tick();
 
     // Ring-0 interrupts (a syscall in progress) are never preempted: the
-    // kernel may hold scheduler locks or be mid-syscall.
-    if frame.cs & 3 == 3 {
-        // try_lock: another CPU may hold the process table inside a syscall,
-        // and the timer handler runs with interrupts disabled.
-        if let Some(mut processes) = super::PROCESSES.try_lock() {
+    // kernel may hold scheduler locks or be mid-syscall. Still wake expired
+    // timed waits so sleepers unblock even when the BSP was idle (ring 0).
+    if let Some(mut processes) = super::PROCESSES.try_lock() {
+        if frame.cs & 3 == 3 {
             rotate_locked(&mut processes, frame, 0);
+        } else {
+            crate::sched::wake_expired(&mut processes, crate::sched::ticks());
         }
     }
     reschedule_tick();

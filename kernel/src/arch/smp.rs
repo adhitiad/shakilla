@@ -27,7 +27,7 @@ use super::acpi::Topology;
 use super::interrupts::InterruptFrame;
 use super::syscall::SyscallFrame;
 use super::MAX_CPUS;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use trampoline::{identity_map_trampoline, prepare_trampoline, TRAMPOLINE_VECTOR};
 
 /// How long to wait for an AP to report online, in 100 Hz ticks.
@@ -35,6 +35,10 @@ const AP_START_TIMEOUT_TICKS: u64 = 3;
 
 /// APs that entered long mode and finished per-CPU initialization.
 static AP_ONLINE: AtomicUsize = AtomicUsize::new(0);
+
+/// Set by `halt_other_cpus` to tell every AP to halt forever after its next
+/// IPI. Used by `exit_process` to stop all APs before triggering QEMU exit.
+static HALT_ALL: AtomicBool = AtomicBool::new(false);
 
 /// Fixed IPI vector used for cross-CPU wakeups and the startup self-test.
 const AP_IPI_VECTOR: u8 = 0x40;
@@ -186,16 +190,27 @@ fn ap_ipi(frame: &mut InterruptFrame) {
     }
 }
 
-/// Poke every started AP once per tick. APs have no timer, so this broadcast
-/// is also what keeps a halted kernel wait loop (for example the stdin read's
-/// `hlt`) alive; it is deliberately not filtered by need.
-pub fn broadcast_reschedule() {
+fn send_ipi_to_aps() {
     for slot in CPU_APIC_IDS.iter() {
         let destination = slot.load(Ordering::Relaxed);
         if destination != u32::MAX {
             super::apic::send_fixed(destination, AP_IPI_VECTOR);
         }
     }
+}
+
+/// Poke every started AP once per tick. APs have no timer, so this broadcast
+/// is also what keeps a halted kernel wait loop (for example the stdin read's
+/// `hlt`) alive; it is deliberately not filtered by need.
+pub fn broadcast_reschedule() {
+    send_ipi_to_aps();
+}
+
+/// Tell every AP to halt after its next IPI wakeup. Used by `exit_process` to
+/// stop all APs before triggering QEMU exit via `isa-debug-exit`.
+pub fn halt_other_cpus() {
+    HALT_ALL.store(true, Ordering::SeqCst);
+    send_ipi_to_aps();
 }
 
 /// Idle loop: halt with interrupts enabled until the timer/IPI wakes this CPU,
@@ -210,6 +225,11 @@ pub fn idle_this_cpu(cpu: usize) -> ! {
     // executes kernel code.
     unsafe { super::write_cr3(boot_root()) };
     loop {
+        if HALT_ALL.load(Ordering::Relaxed) {
+            loop {
+                crate::arch::hlt();
+            }
+        }
         // SAFETY: ring 0 with the shared IDT loaded; `sti; hlt` atomically
         // enables interrupts and halts, so no wakeup can be lost.
         unsafe {

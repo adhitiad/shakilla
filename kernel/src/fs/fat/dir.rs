@@ -136,8 +136,16 @@ fn lfn_part(entry: &[u8]) -> Option<String> {
 fn name83_to_string(entry: &[u8]) -> String {
     let name = &entry[0..8];
     let ext = &entry[8..11];
-    let base: String = name.iter().filter(|&&b| b != 0x20).map(|&b| b as char).collect();
-    let ext_str: String = ext.iter().filter(|&&b| b != 0x20).map(|&b| b as char).collect();
+    let base: String = name
+        .iter()
+        .filter(|&&b| b != 0x20 && b != 0)
+        .map(|&b| b as char)
+        .collect();
+    let ext_str: String = ext
+        .iter()
+        .filter(|&&b| b != 0x20 && b != 0)
+        .map(|&b| b as char)
+        .collect();
     if ext_str.is_empty() { base } else { format!("{}.{}", base, ext_str) }
 }
 

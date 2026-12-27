@@ -156,6 +156,8 @@ pub(crate) fn run_native_capture(
     ]);
     // virtio-net device for network driver binding and packet I/O tests.
     cmd.args(["-device", "virtio-net-pci"]);
+    // virtio-gpu for TASK-15 gpu driver probe (headless).
+    cmd.args(["-device", "virtio-gpu-pci"]);
     // QEMU teaching device: the one emulated PCI function that signals MSI.
     cmd.args(["-device", "edu"]);
     cmd.args(&plan.extra_args);

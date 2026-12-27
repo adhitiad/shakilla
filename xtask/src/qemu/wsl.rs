@@ -153,7 +153,7 @@ fn run_wsl_capture_impl(plan: &QemuPlan, timeout_secs: u64, crash_after: Option<
     };
     let disk_drive = match &disk {
         Some(_) => {
-            " -drive format=raw,file=/tmp/shakilla-disk.img,cache=writethrough".to_string()
+            " -drive format=raw,file=/tmp/shakilla-disk.img,cache=none,aio=native".to_string()
         }
         None => String::new(),
     };
@@ -168,7 +168,7 @@ fn run_wsl_capture_impl(plan: &QemuPlan, timeout_secs: u64, crash_after: Option<
         None => String::new(),
     };
     let virtio_drive = match &virtio {
-        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=writethrough -device virtio-blk-pci,drive=vblk".to_string(),
+        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=none,aio=native -device virtio-blk-pci,drive=vblk".to_string(),
         None => String::new(),
     };
     let ahci = plan
@@ -290,9 +290,10 @@ PY
     } else {
         let src = if virtio_same_disk { "/tmp/shakilla-virtio.img" } else { "/tmp/shakilla-disk.img" };
         format!(
-            "sleep 2\n\
+            "sleep 5\n\
              sync; sync\n\
-             cp {src} {host_disk_wsl}\n"
+             dd if={src} of={host_disk_wsl} conv=fsync status=none\n\
+             sync; sync\n"
         )
     };
     let crash_check = match crash_after {
@@ -322,7 +323,7 @@ PY
          {usb_host} \\\n\
          -serial file:/tmp/shakilla-serial.log -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \\\n\
          -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\
-         -device virtio-net-pci \\\n\
+         -device virtio-net-pci -device virtio-gpu-pci \\\n\
          -device edu {extra} \\\n\
          </dev/null >/tmp/shakilla-qemu.err 2>&1 &\n\
          qemu_pid=$!\n\
@@ -387,7 +388,7 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         None => String::new(),
     };
     let disk_drive = match &disk_wsl {
-        Some(_) => " -drive format=raw,file=/tmp/shakilla-disk.img,cache=writethrough".to_string(),
+        Some(_) => " -drive format=raw,file=/tmp/shakilla-disk.img,cache=none".to_string(),
         None => String::new(),
     };
     let virtio_wsl = plan
@@ -400,7 +401,7 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         None => String::new(),
     };
     let virtio_drive = match &virtio_wsl {
-        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=writethrough -device virtio-blk-pci,drive=vblk".to_string(),
+        Some(_) => " -drive if=none,id=vblk,format=raw,file=/tmp/shakilla-virtio.img,cache=writeback -device virtio-blk-pci,drive=vblk".to_string(),
         None => String::new(),
     };
     let ahci_wsl = plan
@@ -438,7 +439,6 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
         .join(" ");
     let stdin_port = stdin::stdin_port();
     let stdin_chardev = stdin::chardev_arg(stdin_port);
-    let host_disk_wsl = disk_wsl.as_ref().map(|d| shell_quote(d)).unwrap_or_default();
     let smp = plan.smp;
     let script = format!(
         "#!/bin/bash\n\
@@ -451,12 +451,8 @@ pub(crate) fn run_interactive(plan: &QemuPlan) -> Result<()> {
          exec {WSL_QEMU} -m 256M -smp {smp} -serial stdio \
          -chardev {stdin_chardev} -serial chardev:charstdin {firmware_args}{disk_drive}{virtio_drive}{ahci_drive}{nvme_drive} \
          -device AC97,audiodev=snd0 -audiodev wav,id=snd0,path=/tmp/shakilla-audio.wav \\\n\
-         -device virtio-net-pci {extra}\n\
-         sleep 2\n\
-         sync; sync\n\
-         cp /tmp/shakilla-disk.img {} 2>/dev/null\n",
-        shell_quote(&image_wsl),
-        host_disk_wsl
+         -device virtio-net-pci -device virtio-gpu-pci {extra}\n",
+        shell_quote(&image_wsl)
     );
     let script_wsl = write_wsl_script("run-qemu.sh", &script)?;
     let status = wsl_script(&distro, &script_wsl)

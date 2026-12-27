@@ -67,7 +67,7 @@ pub fn map_image(space: &AddressSpace, pe: &Pe, base: u64) -> Result<(), &'stati
                 .map_err(|_| "loader: failed to copy section")?;
         }
 
-        let span = align_up(
+        let _span = align_up(
             section.virtual_size.max(section.size_of_raw_data) as u64,
             PAGE_SIZE,
         );
@@ -79,7 +79,7 @@ pub fn map_image(space: &AddressSpace, pe: &Pe, base: u64) -> Result<(), &'stati
             va + section.virtual_size.max(section.size_of_raw_data) as u64,
             PAGE_SIZE,
         ) / PAGE_SIZE;
-        let page_span = (end_page - start_page as u64) as usize;
+        let _page_span = (end_page - start_page as u64) as usize;
         let is_executable = section.characteristics & 0x2000_0000 != 0;
         let is_writable = section.characteristics & 0x8000_0000 != 0;
         let end_page_usize = end_page.min(page_count as u64) as usize;

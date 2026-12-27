@@ -14,6 +14,7 @@ mod build_info;
 mod console;
 mod drivers;
 mod fs;
+mod hw_inventory;
 mod input;
 mod loader;
 mod memory;
@@ -155,6 +156,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     } else {
         kprintln!("DRIVER_SUSPEND_RESUME_SKIP no-started-devices");
     }
+
+    // Boot-time hardware inventory (real detected sources only).
+    hw_inventory::print_inventory();
 
     // Initialize boot menu for device selection (TASK-51)
     // Shows menu when multiple storage devices are present.

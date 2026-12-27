@@ -48,9 +48,15 @@ pub fn query_performance_counter(state: &mut ProcessState, frame: &SyscallFrame)
 /// tick count; zero yields immediately. The calling thread blocks and the
 /// scheduler runs another thread until the deadline.
 pub fn delay_execution(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let interval = match user::read_u64(&state.space, frame.rdx) {
-        Ok(value) => value as i64,
-        Err(status) => return Outcome::Status(status),
+    // NULL interval is accepted as zero (no delay). Avoids rejecting a benign
+    // NULL pointer; we do not support indefinite alertable waits.
+    let interval = if frame.rdx == 0 {
+        0
+    } else {
+        match user::read_u64(&state.space, frame.rdx) {
+            Ok(value) => value as i64,
+            Err(status) => return Outcome::Status(status),
+        }
     };
     let now = TICKS.load(Ordering::Relaxed);
     let deadline = if interval < 0 {

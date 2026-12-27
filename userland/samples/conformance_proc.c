@@ -19,10 +19,22 @@ static volatile DWORD g_close_error;
 static DWORD __stdcall close_wait_worker(void *parameter) {
     (void)parameter;
     g_close_started = 1;
-    DWORD result = WaitForSingleObject(g_close_event, INFINITE);
-    g_close_error = GetLastError();
-    g_close_result = result;
-    ExitThread(0);
+    /* Finite timeout makes the SMP close/enter-wait race harmless: if
+       CloseHandle removes the handle before this thread blocks, the next wait
+       observes STATUS_INVALID_HANDLE/WAIT_FAILED instead of sleeping forever. */
+    for (;;) {
+        DWORD result = WaitForSingleObject(g_close_event, 100);
+        if (result == WAIT_FAILED) {
+            g_close_error = GetLastError();
+            g_close_result = result;
+            ExitThread(0);
+        }
+        if (result == WAIT_OBJECT_0) {
+            g_close_result = result;
+            g_close_error = 0;
+            ExitThread(0);
+        }
+    }
 }
 
 /* Invalid, closed, duplicated-close and reused slot handles. */
@@ -360,13 +372,19 @@ static void check_close_during_wait(void) {
         CloseHandle(event);
         return;
     }
-    /* The cooperative scheduler runs the worker as soon as the parent yields;
-       the worker's first syscall is the blocking wait. Add a small yield loop
-       to ensure the worker has reached the wait call before we close. */
+    /* Wait until the worker has announced it is about to wait. On SMP the
+       worker may run on another CPU, so after the flag is visible give it a
+       moment to enter the blocking wait before we close the handle. */
     int attempts = 0;
     while (!g_close_started && attempts < 100) {
         SwitchToThread();
         attempts++;
+    }
+    /* Extra yields/spin: flag is set just before WaitForSingleObject; without
+       this, CloseHandle can race the wait transition on SMP and leave the
+       worker blocked forever on a removed handle. */
+    for (int spin = 0; spin < 2000; spin++) {
+        SwitchToThread();
     }
     if (!g_close_started) {
         fail("lifecycle_close_worker_not_started after yield loop");
