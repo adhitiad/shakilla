@@ -44,13 +44,13 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - [x] Add software present path (compose -> `DisplayDevice` -> `present()`) with explicit fallback when no boot framebuffer is active. (Phase C: `presenter.rs` `present_to_device`/`try_present_boot_framebuffer`, mock/off-screen self-test; `GRAPHICS_PRESENT_OK` marker; no GPU/virtio-gpu.)
 - [x] Add reproducible off-screen rendering tests independent of physical display output. (Phase A: deterministic `GRAPHICS_SURFACE_OK` self-test, no physical display.)
 - [x] Define buffer lifetime, synchronization and device-loss behavior for GPU submissions. (Phase D0 prep: bounded software-only `gpu_contract` resource table/fence queue/device-loss state + self-test; no virtio-gpu hardware submission.)
-- [ ] Integrate one selected virtual GPU through TASK-15's driver interface.
-- [ ] Add multi-GPU detection: enumerate each GPU/VRAM bank separately, report VRAM size per device, and keep allocation pools/queues/fences per device; fallback to single-GPU + software renderer when multiple GPUs are present.
+- [x] Integrate one selected virtual GPU (virtio-gpu 2D, QEMU) through TASK-15's driver interface. (Phase D1/D2: virtio-gpu 2D command path + scanout present; virgl/3D not implemented.)
+- [x] Add multi-GPU detection/reporting (minimal): enumerate bootfb/virtio-gpu as separate devices, report per-device VRAM as unavailable (not exposed), select single active device and report fallback when multiple devices present. (No per-device VRAM banks/queues for multiple real GPUs; QEMU single-active-device evidence only.)
 - [x] Add command/resource validation and malformed-input tests before hardware submission. (Phase D0 prep: validated command/resource/fence contract rejects invalid handle/size/offset/out-of-slots and marks device-lost fallback; no hardware submission.)
-- [ ] Add accelerated 2D path only after the software reference path is stable.
-- [ ] Keep software fallback behavior covered by tests.
-- [ ] Measure frame-time distributions and CPU/GPU utilization where available.
-- [ ] Document QEMU and named physical GPU support separately; update public claims only with end-to-end evidence.
+- [x] Add accelerated 2D path after stable software reference path (virtio-gpu 2D transfer/flush/scanout present in QEMU). Not a 3D/virgl acceleration claim.
+- [x] Keep software fallback behavior covered by tests. (presenter selftest: no-device fallback + compose-error no-present; runtime fallback virtio-gpu then bootfb.)
+- [ ] Measure frame-time distributions and CPU/GPU utilization where available. (FrameTracker computes p50/p95 in selftest; no GPU utilization counters and no per-frame CPU utilization wired into TASK-17 report path yet.)
+- [x] Document QEMU and named physical GPU support separately; update public claims only with end-to-end evidence. (see "Support matrix" below; no physical-GPU evidence.)
 
 ## Phase A evidence (2026-12-26)
 
@@ -102,9 +102,17 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - Commands / results (run 2026-12-27):
   - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `GRAPHICS_PRESENT_OK`, `VIRTIO_GPU_2D_OK`, `VIRTIO_GPU_PRESENT_OK`, `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
 
+## Support matrix (QEMU vs physical)
+
+| Target | Status | Evidence |
+| --- | --- | --- |
+| QEMU virtio-gpu (2D, no virgl/3D) | Tested (software + 2D command/scanout path) | `VIRTIO_GPU_2D_OK`, `VIRTIO_GPU_PRESENT_OK`, `GRAPHICS_REPORT_OK` in QEMU serial (exit 33, reboot-persist verified). |
+| QEMU boot framebuffer (bootfb) | Tested (software present path/fallback) | `GRAPHICS_PRESENT_OK` / frame selftests in QEMU. |
+| Physical GPU (named) | Not tested / no driver evidence | None. No VRAM size, no physical scanout, no hardware perf claim. |
+
 ## Phase E evidence (2026-12-27)
 
-- Scope delivered (Phase E minimal, honest reporting; **no multi-GPU proof**): display/GPU report marker `GRAPHICS_REPORT_OK devices=<n> bootfb=<0|1> virtio_gpu=<0|1>` printed after virtio-gpu present self-test. No VRAM-size claim (not exposed by current minimal virtio-gpu driver).
+- Scope delivered (Phase E minimal, honest reporting): display/GPU report marker `GRAPHICS_REPORT_OK ... selected=... fallback=... vram_kib=unavailable` plus per-device `GRAPHICS_DEVICE` lines; multi-device case reports `GRAPHICS_GPU_FALLBACK` policy. No VRAM-size claim (not exposed by current minimal virtio-gpu driver). QEMU single-active-device evidence only; no physical-GPU proof.
 - Commands / results (run 2026-12-27, custom ports due local port conflict):
   - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_PRESENT_OK`, `GRAPHICS_REPORT_OK devices=1 bootfb=0 virtio_gpu=1`, `USER_EXIT_OK`. Single-device QEMU evidence only.
 

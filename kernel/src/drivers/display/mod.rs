@@ -56,16 +56,36 @@ pub fn register() {
     let _ = registry::register_driver(&bootfb::BOOT_FRAMEBUFFER_DRIVER);
 }
 
-/// Report detected display/GPU devices (honest, QEMU single-GPU expected).
+/// Report detected display/GPU devices (honest: QEMU evidence only).
 fn report() {
     let bootfb = bootfb::adopted_window().is_some();
     let virtio_gpu = crate::drivers::virtio::gpu::is_active();
     let total = (bootfb as usize) + (virtio_gpu as usize);
+    let selected = if virtio_gpu {
+        "virtio-gpu"
+    } else if bootfb {
+        "bootfb"
+    } else {
+        "none"
+    };
+    let fallback = if total > 1 { "single-gpu+software" } else { "software" };
+    // Per-device report: VRAM size not exposed by minimal bootfb/virtio-gpu path.
+    if bootfb {
+        crate::kprintln!("GRAPHICS_DEVICE name=bootfb kind=framebuffer vram_kib=unavailable active={}", (!virtio_gpu) as u8);
+    }
+    if virtio_gpu {
+        crate::kprintln!("GRAPHICS_DEVICE name=virtio-gpu kind=virtio-gpu-2d vram_kib=unavailable active=1");
+    }
+    if total > 1 {
+        crate::kprintln!("GRAPHICS_GPU_FALLBACK selected={} reason=multi-gpu-single-active", selected);
+    }
     crate::kprintln!(
-        "GRAPHICS_REPORT_OK devices={} bootfb={} virtio_gpu={}",
+        "GRAPHICS_REPORT_OK devices={} bootfb={} virtio_gpu={} selected={} fallback={} vram_kib=unavailable",
         total,
         bootfb as u8,
-        virtio_gpu as u8
+        virtio_gpu as u8,
+        selected,
+        fallback
     );
 }
 
