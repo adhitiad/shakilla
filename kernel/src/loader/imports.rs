@@ -111,6 +111,12 @@ pub fn resolve_imports(
                 return Err("imports: RVA outside image bounds");
             }
         }
+        let iat_end = (first_thunk as u64)
+            .checked_add(MAX_THUNKS as u64 * 8)
+            .ok_or("imports: IAT range overflow")?;
+        if iat_end > image_size {
+            return Err("imports: IAT range outside image bounds");
+        }
         let Some(module) = find_module(modules, dll_name) else {
             crate::kprintln!("[loader] missing imported DLL: {}", dll_name);
             return Err("imports: imported DLL is not loaded");

@@ -321,4 +321,6 @@ vme/{driver,registers}, irtio/pci, udio/driver,
 display/bootfb, lock_io/selftest, xtask/{bench,tls_fixture}, and most
 userland samples beyond the network/stdin/conformance-fs parts cited. Nothing
 was built or booted as part of the original read-only audit; fixes listed as
-verified above were boot-tested after the corresponding changes.
+verified above were boot-tested after the corresponding changes. Any further
+fixes should still be verified with `cargo run -p xtask -- test` (and
+`--smp 2` once finding 7 is fixed) per repo rule 05.

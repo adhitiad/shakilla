@@ -90,8 +90,9 @@ pub fn setup_tls_callbacks(
     if callbacks.is_empty() {
         return Ok(frame.rip);
     }
-    // Chain size is callbacks.len() qwords (N-1 callbacks + entry point).
-    // Bound it to one stack page before writing.
+    // The TLS callback chain is written to a single page of user stack
+    // (TLS_CALLBACK_STACK_SIZE = 4096 bytes = 512 entries). Reject callbacks
+    // that would overflow it.
     if callbacks.len() > TLS_CALLBACK_STACK_SIZE as usize / 8 {
         return Err("tls: too many callback entries for stack");
     }
