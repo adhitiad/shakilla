@@ -301,10 +301,12 @@ graphics layer (TASK-19):
   explicit `GpuError`, device-loss state/propagation) with a deterministic
   self-test. `register()` prints `GRAPHICS_GPU_CONTRACT_OK` (or
   `GRAPHICS_GPU_CONTRACT_FAIL <reason>`). No hardware submission/acceleration.
-- `drivers/virtio/gpu.rs` (Phase D1, QEMU virtio-gpu 2D): real controlq command
+- `drivers/virtio/gpu.rs` (Phase D1/D2, QEMU virtio-gpu 2D): real controlq command
   path (`GET_DISPLAY_INFO`, `RESOURCE_CREATE_2D`, `ATTACH_BACKING`,
   `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH`) with response
   validation; boot self-test prints `VIRTIO_GPU_2D_OK` / `VIRTIO_GPU_2D_FAIL`.
+  D2 adds fixed-scanout present (`try_present_frame`) used by presenter
+  fallback path; self-test marker `VIRTIO_GPU_PRESENT_OK`/`VIRTIO_GPU_PRESENT_FAIL`.
   2D only, no virgl/3D/accel.
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation

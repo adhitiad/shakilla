@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, Phase C software present/fallback path, Phase D0 software-only GPU contract validation prep, and Phase D1 virtio-gpu 2D command-path self-test landed; virgl/3D acceleration not started)
+- Status: In progress (Phase A-C software display path, Phase D0 software-only GPU contract prep, Phase D1 virtio-gpu 2D command-path self-test, and Phase D2 virtio-gpu 2D scanout present integration with fallback landed; virgl/3D acceleration not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -95,6 +95,12 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (0 warnings, 0 errors).
   - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 254 source files: OK`).
   - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_2D_OK` and `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
+
+## Phase D2 evidence (2026-12-27)
+
+- Scope delivered (Phase D2, virtio-gpu 2D scanout present integration; **no virgl/3D accel**): presenter composes into fixed 64x64 scratch and presents to virtio-gpu 2D scanout (`TRANSFER_TO_HOST_2D` + `RESOURCE_FLUSH`) when available; fallback path remains (`present_with_fallback` tries virtio-gpu then boot framebuffer). Real QEMU self-test marker `VIRTIO_GPU_PRESENT_OK` / `VIRTIO_GPU_PRESENT_FAIL <reason>`.
+- Commands / results (run 2026-12-27):
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `GRAPHICS_PRESENT_OK`, `VIRTIO_GPU_2D_OK`, `VIRTIO_GPU_PRESENT_OK`, `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
 
 ## Acceptance criteria
 
