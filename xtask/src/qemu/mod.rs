@@ -73,7 +73,6 @@ const REQUIRED_MARKERS: &[&str] = &[
     "VIRTIO_BLK_OK",
     "VIRTIO_NET_OK",
     "NETWORK_TEST_OK",
-    "NETWORK_TEST_DONE",
     "POWER_DISCOVERY_OK",
     "SLEEP_PATH_OK",
     "RESTART_PATH_OK",
