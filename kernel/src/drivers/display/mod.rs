@@ -19,6 +19,7 @@ pub mod buffer;
 pub mod compositor;
 pub mod contract;
 pub mod frame;
+pub mod gpu_contract;
 pub mod presenter;
 mod selftest;
 
