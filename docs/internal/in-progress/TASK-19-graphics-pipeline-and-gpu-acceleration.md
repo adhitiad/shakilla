@@ -1,7 +1,7 @@
 # TASK-19 — Graphics Pipeline and GPU Acceleration
 
 - Priority: P2
-- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, Phase C software present/fallback path, and Phase D0 software-only GPU contract validation prep landed; virtio-gpu/acceleration not started, gated on TASK-15)
+- Status: In progress (Phase A surface foundation, Phase B software compositor/frame lifecycle, Phase C software present/fallback path, Phase D0 software-only GPU contract validation prep, and Phase D1 virtio-gpu 2D command-path self-test landed; virgl/3D acceleration not started)
 - Depends on: TASK-14, TASK-15, TASK-17
 
 ## Objective
@@ -87,6 +87,14 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
   - `cargo run -p xtask -- test` (Task 3 rerun) — **NO BOOT EVIDENCE** (exit 1, env issue: monitor/stdin port conflict / WSL QEMU image lock on this machine; serial log empty). Not a code failure proof.
   - Prior boot evidence (Task 2, same code, 2026-12-27): `cargo run -p xtask -- test` **PASS** — QEMU exit 33, `GRAPHICS_GPU_CONTRACT_OK` present in serial, reboot-persist verified (`test passed: all markers present, exit code 33 (reboot-persist verified)`).
+
+## Phase D1 evidence (2026-12-27)
+
+- Scope delivered (Phase D1, virtio-gpu 2D command path on QEMU; **no virgl/3D accel**): extended `kernel/src/drivers/virtio/gpu.rs` with real 2D controlq commands: `RESOURCE_CREATE_2D` (B8G8R8A8_UNORM), `RESOURCE_ATTACH_BACKING` (1 DMA entry), `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH` (64x64 deterministic pattern). Responses validated (`RESP_OK_NODATA` / `RESP_OK_DISPLAY_INFO`); failure prints `VIRTIO_GPU_2D_FAIL <reason>`. Marker: `VIRTIO_GPU_2D_OK` (expected) / `VIRTIO_GPU_2D_FAIL` (failure) in xtask.
+- Commands / results (run 2026-12-27):
+  - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (0 warnings, 0 errors).
+  - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 254 source files: OK`).
+  - `cargo run -p xtask -- test` — **PASS** (QEMU exit 33, all markers present, reboot-persist verified). Serial included `VIRTIO_GPU_2D_OK` and `USER_EXIT_OK`. Not a GPU-acceleration/virgl claim.
 
 ## Acceptance criteria
 

@@ -300,8 +300,12 @@ graphics layer (TASK-19):
   fence validation contract (fixed-capacity resource table and fence queue,
   explicit `GpuError`, device-loss state/propagation) with a deterministic
   self-test. `register()` prints `GRAPHICS_GPU_CONTRACT_OK` (or
-  `GRAPHICS_GPU_CONTRACT_FAIL <reason>`). No virtio-gpu transport, hardware
-  submission, or acceleration; real GPU transport remains gated on TASK-15.
+  `GRAPHICS_GPU_CONTRACT_FAIL <reason>`). No hardware submission/acceleration.
+- `drivers/virtio/gpu.rs` (Phase D1, QEMU virtio-gpu 2D): real controlq command
+  path (`GET_DISPLAY_INFO`, `RESOURCE_CREATE_2D`, `ATTACH_BACKING`,
+  `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH`) with response
+  validation; boot self-test prints `VIRTIO_GPU_2D_OK` / `VIRTIO_GPU_2D_FAIL`.
+  2D only, no virgl/3D/accel.
 - GPU transport (command submission, fences, VRAM objects) is the next layer
   and is not implemented yet; TASK-19 owns composition and presentation
   policy above this contract.
@@ -410,7 +414,7 @@ tracks the device; an existing subsystem owns the hardware), **Registered**
 | xHCI | QEMU `qemu-xhci`, PCI class 0C/03/30 | PCI | `xhci` | Controller bring-up, command/event rings, device slots, Address Device, EP0 control transfers, USB device enumeration (`0x80\|slot` logical addresses), Configure Endpoint for HID interrupt-IN, polled interrupt-IN TRB ring and HID boot keyboard report decode | Bulk/isochronous endpoint rings, SuperSpeed devices, hotplug removal, physical hardware, verified USB mouse input | `XHCI_OK` (enumerates QEMU `usb-kbd` into slot 1); `XHCI_HID_INPUT_OK` (monitor `sendkey h` decoded); lifecycle Started | Tested-QEMU |
 | Display/GPU | firmware linear framebuffer (VBE/GOP window) | platform | `boot-framebuffer` | geometry validation, Rgb/Bgr/Gray, bounds-checked drawing, readback self-test | mode setting, double buffering, GPU acceleration | `FRAMEBUFFER_OK 1280x720` | Tested-QEMU |
 | QEMU VGA adapter | `1234:1111` | PCI | — | firmware owns the mode; pixels reachable through the boot framebuffer | PCI-level mode setting | none | Registered |
-| virtio-gpu | planned QEMU `virtio-gpu-pci` | PCI | — | — | 2D resource commands, 3D, fences | none | Planned |
+| virtio-gpu (2D) | QEMU `virtio-gpu-pci` | PCI (legacy virtio) | controlq | — (polled) | 3D/virgl, fences, cursor, multi-scanout, accel | `VIRTIO_GPU_2D_OK` / `VIRTIO_GPU_2D_FAIL` (D1 2D command path) | Working (QEMU 2D path) |
 | Physical GPU | — | PCI | — | — | vendor drivers, acceleration | none | Unsupported |
 | Audio (AC'97) | `8086:2415`, PCI class 04/01/00 | PCI | `ac97` | codec reset/ready, unmute, 48 kHz 16-bit stereo PCM out via BDL, tone playback | capture, variable rates, HDA, multiple streams, IRQ completion | `AUDIO_OK codec=0x8384` | Tested-QEMU |
 | ACPI power | FADT PM1a/PM1b, DSDT `_Sx_` | platform | arch power | reset register, S5 via `_S5_`, sleep-state enumeration (S1-S5), suspend/resume hooks | S1-S4 entry (no wake/restore path), S4 hibernation | `POWER_DISCOVERY_OK`; `[power]` S3/S4/S5 lines under BIOS and UEFI | Tested-QEMU |
