@@ -484,3 +484,11 @@ impl Default for FenceQueue {
         Self::new()
     }
 }
+
+mod submit;
+#[cfg_attr(not(test), allow(dead_code))]
+mod tests;
+
+#[allow(unused_imports)]
+pub(super) use submit::submit_command;
+pub(super) use tests::run as run_selftest;

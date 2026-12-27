@@ -44,6 +44,9 @@ pub fn register() {
     if presenter::run_selftest() {
         crate::kprintln!("GRAPHICS_PRESENT_OK");
     }
+    if gpu_contract::run_selftest() {
+        crate::kprintln!("GRAPHICS_GPU_CONTRACT_OK");
+    }
     let Some((addr, len)) = bootfb::adopted_window() else {
         return;
     };
