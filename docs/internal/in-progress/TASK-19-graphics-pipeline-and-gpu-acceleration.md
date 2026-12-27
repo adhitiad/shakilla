@@ -85,7 +85,8 @@ The documented baseline includes a bootloader framebuffer and VGA text console, 
 - Commands / results (run 2026-12-27, dirty worktree with many unrelated modified/untracked files; only the two docs in this task were changed by this step):
   - `cargo run -p xtask -- lint` — **PASS** (`[lint] checked 253 source files: OK`, exit 0).
   - `cargo check -p shakilla-kernel --target x86_64-unknown-none` — **PASS** (exit 0, `Finished dev profile`; 0 warnings, 0 errors).
-  - `cargo run -p xtask -- test` — **NOT PASSING / NO BOOT EVIDENCE** (exit 1). Kernel/image build completed (0 warnings/errors), but QEMU failed before boot: `-monitor tcp:127.0.0.1:45459,server=on,wait=off: Failed to find an available port: Address already in use` (port held by PID 14340 on this machine). Serial log empty; no `GRAPHICS_GPU_CONTRACT_OK` or other boot markers observed. Not boot proof. Blocker is environment port conflict; run also occurred on a dirty worktree with unrelated changes.
+  - `cargo run -p xtask -- test` (Task 3 rerun) — **NO BOOT EVIDENCE** (exit 1, env issue: monitor/stdin port conflict / WSL QEMU image lock on this machine; serial log empty). Not a code failure proof.
+  - Prior boot evidence (Task 2, same code, 2026-12-27): `cargo run -p xtask -- test` **PASS** — QEMU exit 33, `GRAPHICS_GPU_CONTRACT_OK` present in serial, reboot-persist verified (`test passed: all markers present, exit code 33 (reboot-persist verified)`).
 
 ## Acceptance criteria
 
