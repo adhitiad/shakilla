@@ -66,10 +66,56 @@ fn present_to_optional_device(
     Ok(true)
 }
 
+const VIRTIO_SCANOUT_W: usize = 64;
+const VIRTIO_SCANOUT_H: usize = 64;
+const VIRTIO_SCANOUT_BYTES: usize = VIRTIO_SCANOUT_W * VIRTIO_SCANOUT_H * 4;
+static VIRTIO_SCRATCH: spin::Mutex<[u8; VIRTIO_SCANOUT_BYTES]> = spin::Mutex::new([0u8; VIRTIO_SCANOUT_BYTES]);
+
+fn virtio_scanout_info() -> super::contract::SurfaceInfo {
+    super::contract::SurfaceInfo {
+        width: VIRTIO_SCANOUT_W,
+        height: VIRTIO_SCANOUT_H,
+        pitch: VIRTIO_SCANOUT_W * 4,
+        bytes_per_pixel: 4,
+        format: super::contract::PixelFormat::Rgb,
+        byte_len: VIRTIO_SCANOUT_BYTES,
+    }
+}
+
+/// Compose `layers` into a fixed 64x64 scratch surface and present to virtio-gpu.
+///
+/// Returns `Ok(false)` when no virtio-gpu device is active.
+pub fn try_present_virtio_gpu(layers: &[Layer<'_>]) -> Result<bool, DisplayError> {
+    let info = virtio_scanout_info();
+    let mut scratch = VIRTIO_SCRATCH.lock();
+    // Zero the bounded scratch buffer before composing.
+    for b in scratch.iter_mut() {
+        *b = 0;
+    }
+    {
+        let mut surface = super::contract::Surface::new(info, &mut scratch[..])?;
+        compositor::compose(&mut surface, layers)?;
+    }
+    crate::drivers::virtio::gpu::try_present_frame(info, &scratch[..])
+}
+
+/// Present to virtio-gpu first, then fall back to the boot framebuffer.
+#[allow(dead_code)] // Public API for future frame pump wiring.
+pub fn present_with_fallback(layers: &[Layer<'_>]) -> Result<bool, DisplayError> {
+    if try_present_virtio_gpu(layers)? {
+        return Ok(true);
+    }
+    try_present_boot_framebuffer(layers)
+}
+
 pub(super) fn run_selftest() -> bool {
     present_composes_and_presents()
         && compose_error_does_not_present()
         && fallback_when_no_device()
+}
+
+pub fn run_virtio_present_selftest() -> bool {
+    virtio_gpu_present_selftest()
 }
 
 fn fail(reason: &'static str) -> bool {
@@ -214,5 +260,50 @@ fn fallback_when_no_device() -> bool {
         Ok(false) => true,
         Ok(true) => fail("fallback-presented"),
         Err(_) => fail("fallback-error"),
+    }
+}
+
+fn virtio_gpu_present_selftest() -> bool {
+    let mut src = match super::buffer::SurfaceBuffer::new(make_info(2, 2)) {
+        Ok(buffer) => buffer,
+        Err(_) => {
+            crate::kprintln!("VIRTIO_GPU_PRESENT_FAIL src-alloc");
+            return false;
+        }
+    };
+    let color = super::contract::Rgb { r: 10, g: 200, b: 30 };
+    {
+        let mut surface = match src.as_surface() {
+            Ok(surface) => surface,
+            Err(_) => {
+                crate::kprintln!("VIRTIO_GPU_PRESENT_FAIL src-surface");
+                return false;
+            }
+        };
+        if surface.fill_rect(super::contract::Rect::new(0, 0, 2, 2), color).is_err() {
+            crate::kprintln!("VIRTIO_GPU_PRESENT_FAIL src-fill");
+            return false;
+        }
+    }
+    let layer = Layer {
+        info: src.info(),
+        bytes: src.as_bytes(),
+        src: super::contract::Rect::new(0, 0, 2, 2),
+        dst_x: 0,
+        dst_y: 0,
+    };
+    match try_present_virtio_gpu(&[layer]) {
+        Ok(true) => {
+            crate::kprintln!("VIRTIO_GPU_PRESENT_OK");
+            true
+        }
+        Ok(false) => {
+            crate::kprintln!("VIRTIO_GPU_PRESENT_FAIL no-device");
+            false
+        }
+        Err(_) => {
+            crate::kprintln!("VIRTIO_GPU_PRESENT_FAIL present-error");
+            false
+        }
     }
 }
