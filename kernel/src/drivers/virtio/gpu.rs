@@ -167,17 +167,18 @@ impl VirtioGpu {
         }
     }
 
-    fn write_at<T: Copy>(&mut self, offset: usize, value: T) {
+    fn write_at<T: Copy>(&mut self, offset: usize, value: T) -> Result<(), DriverError> {
         let size = core::mem::size_of::<T>();
         let buf = self.dma.as_mut_slice();
-        // Fixed command structs fit within the 4096-byte request buffer.
-        if offset + size > RESP_OFFSET {
-            return;
+        // Fixed command structs must fit in the request region before RESP_OFFSET.
+        if offset.checked_add(size).ok_or(DriverError::Internal("gpu-cmd-oob"))? > RESP_OFFSET {
+            return Err(DriverError::Internal("gpu-cmd-oob"));
         }
         // SAFETY: `T` is repr(C) plain data; offset+size is within the DMA buffer.
         unsafe {
             core::ptr::write_unaligned(buf.as_mut_ptr().add(offset) as *mut T, value);
         }
+        Ok(())
     }
 
     fn submit(&mut self, req_len: usize, expect: u32, label: &'static str) -> Result<(), DriverError> {
@@ -213,7 +214,7 @@ impl VirtioGpu {
 
     fn get_display_info(&mut self) -> Result<(), DriverError> {
         self.zero_req();
-        self.write_at(0, CtrlHdr { type_: CMD_GET_DISPLAY_INFO, ..CtrlHdr::default() });
+        self.write_at(0, CtrlHdr { type_: CMD_GET_DISPLAY_INFO, ..CtrlHdr::default() })?;
         self.submit(core::mem::size_of::<CtrlHdr>(), RESP_OK_DISPLAY_INFO, "gpu-display-info")
     }
 
@@ -240,7 +241,7 @@ impl VirtioGpu {
                 width: TEST_W,
                 height: TEST_H,
             },
-        );
+        )?;
         self.submit(core::mem::size_of::<ResourceCreate2d>(), RESP_OK_NODATA, "gpu-create-2d")?;
 
         self.zero_req();
@@ -251,11 +252,11 @@ impl VirtioGpu {
                 resource_id: TEST_RESOURCE_ID,
                 nr_entries: 1,
             },
-        );
+        )?;
         self.write_at(
             core::mem::size_of::<ResourceAttachBacking>(),
             MemEntry { addr: backing.phys_addr(), length: TEST_BYTES as u32, padding: 0 },
-        );
+        )?;
         let attach_len = core::mem::size_of::<ResourceAttachBacking>() + core::mem::size_of::<MemEntry>();
         self.submit(attach_len, RESP_OK_NODATA, "gpu-attach-backing")?;
 
@@ -269,7 +270,7 @@ impl VirtioGpu {
                 scanout_id: TEST_SCANOUT_ID,
                 resource_id: TEST_RESOURCE_ID,
             },
-        );
+        )?;
         self.submit(core::mem::size_of::<SetScanout>(), RESP_OK_NODATA, "gpu-set-scanout")?;
 
         self.zero_req();
@@ -282,7 +283,7 @@ impl VirtioGpu {
                 resource_id: TEST_RESOURCE_ID,
                 padding: 0,
             },
-        );
+        )?;
         self.submit(core::mem::size_of::<TransferToHost2d>(), RESP_OK_NODATA, "gpu-transfer")?;
 
         self.zero_req();
@@ -294,7 +295,7 @@ impl VirtioGpu {
                 resource_id: TEST_RESOURCE_ID,
                 padding: 0,
             },
-        );
+        )?;
         self.submit(core::mem::size_of::<ResourceFlush>(), RESP_OK_NODATA, "gpu-flush")
     }
 }
