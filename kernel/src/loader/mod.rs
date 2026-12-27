@@ -44,10 +44,21 @@ fn is_user_image_range(base: u64, size: u64) -> bool {
         && base.checked_add(size).is_some_and(|end| end <= USER_LIMIT)
 }
 
+fn find_free_image_base(space: &AddressSpace, vm: &VmList, size: u64) -> Option<u64> {
+    let mut va = FALLBACK_START;
+    while va.checked_add(size)? <= FALLBACK_END {
+        if vm.overlaps(va, size).is_none() && space.is_range_free(va, size) {
+            return Some(va);
+        }
+        va = va.checked_add(FALLBACK_STEP)?;
+    }
+    None
+}
+
 /// Register a loaded image's mapped range in the process VMA list so later
 /// reservations cannot reuse image addresses. Interior protections are
 /// per-section and stay authoritative in the page tables.
-pub fn register_image_region(
+fn register_image_region(
     vm: &mut VmList,
     space: &AddressSpace,
     image: &LoadedImage,
@@ -63,10 +74,25 @@ pub fn register_image_region(
     )
 }
 
-/// Load `data` into `space`, register it in `modules`, and return its base and
-/// entry point. `name` is the module base name used for import matching.
+/// Load the two system DLLs required by every user process.
+pub fn load_system_dlls(
+    space: &AddressSpace,
+    vm: &mut VmList,
+    ntdll_data: &'static [u8],
+    kernel32_data: &'static [u8],
+    modules: &mut Vec<LoadedModule>,
+) -> Result<(LoadedImage, LoadedImage), &'static str> {
+    let ntdll = load_image(space, vm, ntdll_data, "ntdll.dll", modules)?;
+    let kernel32 = load_image(space, vm, kernel32_data, "kernel32.dll", modules)?;
+    Ok((ntdll, kernel32))
+}
+
+/// Load `data` into `space`, register it in `modules` and the VMA list, and
+/// return its base and entry point. `name` is the module base name used for
+/// import matching.
 pub fn load_image(
     space: &AddressSpace,
+    vm: &mut VmList,
     data: &'static [u8],
     name: &str,
     modules: &mut Vec<LoadedModule>,
@@ -78,16 +104,12 @@ pub fn load_image(
     let preferred = pe.image_base()?;
     let base = if preferred % PAGE_SIZE == 0
         && is_user_image_range(preferred, image_size)
+        && vm.overlaps(preferred, image_size).is_none()
         && space.is_range_free(preferred, image_size)
     {
         preferred
     } else {
-        match space.find_free_region(
-            FALLBACK_START,
-            FALLBACK_END,
-            image_size,
-            FALLBACK_STEP,
-        ) {
+        match find_free_image_base(space, vm, image_size) {
             Some(address) => address,
             None => {
                 crate::kprintln!("[loader] no free address range for {}", name);
@@ -113,17 +135,19 @@ pub fn load_image(
         .checked_add(pe.entry_rva()? as u64)
         .ok_or("loader: entry RVA overflow")?;
     let is_dll = pe.is_dll();
+    let image = LoadedImage {
+        base,
+        entry,
+        size_of_image,
+        is_dll,
+    };
+    register_image_region(vm, space, &image).map_err(|_| "loader: failed to register image VMA")?;
     modules.push(LoadedModule {
         name: String::from(name),
         base,
         pe,
     });
-    Ok(LoadedImage {
-        base,
-        entry,
-        size_of_image,
-        is_dll,
-    })
+    Ok(image)
 }
 
 /// Resolve an exported function from an already loaded module by DLL base name

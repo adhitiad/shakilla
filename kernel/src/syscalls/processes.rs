@@ -36,51 +36,33 @@ const MAX_PROCESSES: usize = 64;
 /// kernel state changes. Failures after the address space is allocated
 /// destroy it, and failures after the handle table entries are installed
 /// remove both handles, so a failed call leaves no orphan resources.
+fn validate_create_process_args(
+    space: &AddressSpace,
+    frame: &SyscallFrame,
+) -> Result<(u64, u64, u32, u64, u64), i32> {
+    let handle_ptr = frame.r10;
+    let image_path_ptr = frame.rdx;
+    let creation_flags = frame.r8 as u32;
+    let pid_ptr = frame.r9;
+    user::check_range(space, handle_ptr, 8, true)?;
+    user::check_range(space, pid_ptr, 4, true)?;
+    let thread_handle_ptr = user::stack_arg(space, frame, 5)?;
+    if thread_handle_ptr != 0 {
+        user::check_range(space, thread_handle_ptr, 8, true)?;
+    }
+    Ok((handle_ptr, image_path_ptr, creation_flags, pid_ptr, thread_handle_ptr))
+}
+
 pub fn create_process(
     processes: &mut Vec<Process>,
     current_idx: usize,
     frame: &SyscallFrame,
 ) -> Outcome {
-    let handle_ptr = frame.r10;
-    let image_path_ptr = frame.rdx;
-    let creation_flags = frame.r8 as u32;
-    let pid_ptr = frame.r9 as *mut u32;
-
-    // Validate all output pointers before allocating anything.
-    if let Err(status) = user::check_range(
-        &processes[current_idx].state.space,
-        handle_ptr,
-        8,
-        true,
-    ) {
-        return Outcome::Status(status);
-    }
-    if let Err(status) = user::check_range(
-        &processes[current_idx].state.space,
-        pid_ptr as u64,
-        4,
-        true,
-    ) {
-        return Outcome::Status(status);
-    }
-    let thread_handle_ptr = match user::stack_arg(
-        &processes[current_idx].state.space,
-        frame,
-        5,
-    ) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
-    };
-    if thread_handle_ptr != 0 {
-        if let Err(status) = user::check_range(
-            &processes[current_idx].state.space,
-            thread_handle_ptr,
-            8,
-            true,
-        ) {
-            return Outcome::Status(status);
-        }
-    }
+    let (handle_ptr, image_path_ptr, creation_flags, pid_ptr, thread_handle_ptr) =
+        match validate_create_process_args(&processes[current_idx].state.space, frame) {
+            Ok(v) => v,
+            Err(status) => return Outcome::Status(status),
+        };
 
     if creation_flags & !CREATE_PROCESS_SUSPENDED != 0 {
         return Outcome::Status(STATUS_NOT_SUPPORTED);
@@ -119,21 +101,11 @@ pub fn create_process(
     };
     let mut vm = VmList::new();
     let mut modules: Vec<LoadedModule> = Vec::new();
-    for (data, name) in [(ntdll_data, "ntdll.dll"), (kernel32_data, "kernel32.dll")] {
-        match loader::load_image(&space, data, name, &mut modules) {
-            Ok(image) => {
-                if loader::register_image_region(&mut vm, &space, &image).is_err() {
-                    teardown::destroy_space(&space);
-                    return Outcome::Status(STATUS_NO_MEMORY);
-                }
-            }
-            Err(_) => {
-                teardown::destroy_space(&space);
-                return Outcome::Status(STATUS_INVALID_PARAMETER);
-            }
-        }
+    if loader::load_system_dlls(&space, &mut vm, ntdll_data, kernel32_data, &mut modules).is_err() {
+        teardown::destroy_space(&space);
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    let image = match loader::load_image(&space, image_data, &image_name, &mut modules) {
+    let image = match loader::load_image(&space, &mut vm, image_data, &image_name, &mut modules) {
         Ok(image) => image,
         Err(_) => {
             teardown::destroy_space(&space);
@@ -143,10 +115,6 @@ pub fn create_process(
     if image.entry == 0 {
         teardown::destroy_space(&space);
         return Outcome::Status(STATUS_INVALID_PARAMETER);
-    }
-    if loader::register_image_region(&mut vm, &space, &image).is_err() {
-        teardown::destroy_space(&space);
-        return Outcome::Status(STATUS_NO_MEMORY);
     }
 
     // Allocate the PID. The process table is never indexed by handle values;

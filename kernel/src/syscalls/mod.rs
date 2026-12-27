@@ -216,19 +216,24 @@ pub fn dispatch(frame: &mut SyscallFrame) {
     // (FMASK clears IF), which is the contract of `drain_deferred`.
     crate::drivers::framework::irq::drain_deferred();
     let cpu = crate::arch::syscall::cpu_index();
-    let mut processes = lock_processes();
 
-    // Poll USB for port events and interrupt transfer completions. This keeps
-    // USB enumeration and HID input polling alive on each syscall. It runs
-    // under the process table lock because the controller state is shared
-    // between CPUs and not otherwise protected.
+    // Poll USB for port events and interrupt transfer completions outside the
+    // process table lock so a slow USB/UVT transfer doesn't stall every other
+    // CPU's syscall. USB state is internally synchronized, so polling outside
+    // the process lock is safe.
     crate::usb::usb_poll();
 
+    // Decode/encode/draw outside the process-table lock; only the small FS
+    // write below takes that lock (audit #40).
+    let prepared_uvc = crate::usb::uvc_consumer::prepare_pending();
+    let mut processes = lock_processes();
     let mut current_idx = CURRENT_PROCESS[cpu].load(Ordering::Relaxed);
-
-    // Deliver any frames assembled by `usb_poll` to the running process's
-    // writable filesystem and the VGA preview.
-    crate::usb::uvc_consumer::consume_pending(&mut processes[current_idx].state.writable_fs);
+    if let Some(prepared) = prepared_uvc {
+        crate::usb::uvc_consumer::commit_pending(
+            &mut processes[current_idx].state.writable_fs,
+            prepared,
+        );
+    }
 
     let outcome = match frame.rax as u32 {
         SSN_NT_TERMINATE_PROCESS => {
@@ -321,8 +326,7 @@ pub fn dispatch(frame: &mut SyscallFrame) {
             exceptions::remove_vectored_exception_handler(state, frame)
         }
         SSN_NT_EXCEPTION_COMPLETE => {
-            let state = &mut processes[current_idx].state;
-            exceptions::exception_complete(state, frame)
+            exceptions::exception_complete(&mut processes, current_idx, frame)
         }
         SSN_NT_CREATE_PROCESS => {
             processes::create_process(&mut processes, current_idx, frame)

@@ -448,3 +448,15 @@ where
     }
 }
 
+
+/// Counts (total, started, failed) for boot inventory.
+pub fn device_state_counts() -> (usize, usize, usize) {
+    let registry = REGISTRY.lock();
+    let mut started = 0usize;
+    let mut failed = 0usize;
+    for e in &registry.devices {
+        if e.state == DeviceState::Started { started += 1; }
+        if e.state == DeviceState::Failed { failed += 1; }
+    }
+    (registry.devices.len(), started, failed)
+}

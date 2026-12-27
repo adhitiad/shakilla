@@ -167,6 +167,11 @@ impl Driver for VirtioGpuDriver {
     }
 }
 
+/// Returns true when a virtio-gpu device is initialized.
+pub fn is_active() -> bool {
+    INSTANCE.lock().is_some()
+}
+
 pub fn try_present_frame(
     info: crate::drivers::display::contract::SurfaceInfo,
     pixels: &[u8],

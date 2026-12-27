@@ -138,7 +138,7 @@ impl VirtioBlk {
     ///
     /// This path reuses descriptor chain 0 and must not overlap asynchronous
     /// submissions; callers either drain the queue or hold the driver lock.
-    fn request(
+    pub(crate) fn request(
         &mut self,
         kind: u32,
         sector: u64,
@@ -449,6 +449,18 @@ pub fn benchmark_read(lba: u64) -> Result<[u8; SECTOR_SIZE], &'static str> {
     controller.read_sector_cached(lba)
 }
 
+/// Read a sector bypassing the read-ahead cache. Used for volume reads after
+/// writes, to guarantee we see freshly written data rather than stale cache.
+pub fn benchmark_read_raw(lba: u64) -> Result<[u8; SECTOR_SIZE], &'static str> {
+    let mut instance = INSTANCE.lock();
+    let Some(ref mut controller) = *instance else {
+        return Err("no-controller");
+    };
+    let mut buf = [0u8; SECTOR_SIZE];
+    controller.request(REQ_IN, lba, &mut buf).map_err(|_| "read-error")?;
+    Ok(buf)
+}
+
 /// Write a sector for benchmark testing. Returns Ok(()) or Err(error_string).
 pub fn benchmark_write(lba: u64, sector: &mut [u8; SECTOR_SIZE]) -> Result<(), &'static str> {
     let mut instance = INSTANCE.lock();
@@ -456,6 +468,15 @@ pub fn benchmark_write(lba: u64, sector: &mut [u8; SECTOR_SIZE]) -> Result<(), &
         return Err("no-controller");
     };
     controller.write_sector_cached(lba, sector)
+}
+
+/// Flush the virtio-blk device write cache. Returns Ok(()) or Err(error_string).
+pub fn benchmark_flush() -> Result<(), &'static str> {
+    let mut instance = INSTANCE.lock();
+    let Some(ref mut controller) = *instance else {
+        return Err("no-controller");
+    };
+    controller.flush().map_err(|_| "flush-error")
 }
 
 /// Read-ahead metrics snapshot for benchmarks.

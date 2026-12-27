@@ -23,18 +23,17 @@ pub fn tls(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             if state.tls_slots >= MAX_TLS_SLOTS {
                 return Outcome::Status(STATUS_NO_MEMORY);
             }
-            if let Err(status) = user::check_range(&state.space, argument, 8, true) {
+            let new_slot = state.tls_slots;
+            // Write slot index before committing so a bad output pointer does not
+            // consume a TLS slot.
+            if let Err(status) = user::write_u64(&state.space, argument, new_slot as u64) {
                 return Outcome::Status(status);
             }
-            let new_slot = state.tls_slots;
             state.tls_slots += 1;
             for thread in state.threads.iter_mut() {
                 thread.tls.push(None);
             }
-            match user::write_u64(&state.space, argument, new_slot as u64) {
-                Ok(()) => Outcome::Status(STATUS_SUCCESS),
-                Err(status) => Outcome::Status(status),
-            }
+            Outcome::Status(STATUS_SUCCESS)
         }
         TLS_FREE => {
             if slot >= state.tls_slots {

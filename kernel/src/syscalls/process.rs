@@ -5,6 +5,41 @@ use crate::arch::syscall::SyscallFrame;
 use crate::sched::thread::ThreadState;
 use shakilla_abi::*;
 
+/// Terminate the faulting user-mode process after an unhandled exception.
+/// Schedules another runnable thread/process when possible; ends the run only
+/// when no other work remains (via `terminate_current_process`).
+pub fn terminate_from_unhandled_exception(frame: &mut crate::arch::interrupts::InterruptFrame) -> ! {
+    let cpu = crate::arch::syscall::cpu_index();
+    let mut processes = super::lock_processes();
+    let mut current_idx = super::CURRENT_PROCESS[cpu].load(core::sync::atomic::Ordering::Relaxed);
+    let mut user_frame = super::preempt::interrupt_to_syscall(frame);
+    let outcome = terminate_current_process(&mut processes, current_idx, 1);
+    match outcome {
+        super::Outcome::Scheduled => {
+            match crate::sched::schedule(&mut processes, &mut current_idx, &mut user_frame, cpu) {
+                crate::sched::ScheduleResult::Switched(root) => unsafe { crate::arch::write_cr3(root) },
+                crate::sched::ScheduleResult::Idle => {
+                    drop(processes);
+                    crate::arch::smp::idle_this_cpu(cpu);
+                }
+                crate::sched::ScheduleResult::Same => {}
+            }
+            super::CURRENT_PROCESS[cpu].store(current_idx, core::sync::atomic::Ordering::Relaxed);
+            let state = &processes[current_idx].state;
+            let teb = state.threads[state.current].teb;
+            let root = state.space.root;
+            drop(processes);
+            crate::arch::smp::resume_user_frame(root, &user_frame, cpu, teb);
+        }
+        _ => {
+            // `terminate_current_process` exits the whole run when no other work
+            // remains; this is only a defensive fallback.
+            drop(processes);
+            crate::arch::smp::idle_this_cpu(cpu);
+        }
+    }
+}
+
 /// End the whole run. Status 0 prints `USER_EXIT_OK` and asks QEMU for exit
 /// code 33; any other status prints `USER_EXIT_FAILURE` and asks for 35.
 pub fn exit_process(exit_status: u32) -> ! {
@@ -22,9 +57,13 @@ pub fn exit_process(exit_status: u32) -> ! {
     crate::memory::print_snapshot("exit");
     if exit_status == 0 {
         crate::kprintln!("USER_EXIT_OK");
+        // On SMP, halt all APs before triggering QEMU exit so the BSP's
+        // isa-debug-exit write is not raced by another CPU still running.
+        crate::arch::smp::halt_other_cpus();
         crate::qemu::exit_qemu(crate::qemu::QEMU_EXIT_SUCCESS);
     }
     crate::kprintln!("USER_EXIT_FAILURE exit={:#x}", exit_status);
+    crate::arch::smp::halt_other_cpus();
     crate::qemu::exit_qemu(crate::qemu::QEMU_EXIT_FAILURE);
 }
 
@@ -68,6 +107,11 @@ pub fn terminate_current_process(
             thread.state = ThreadState::Exited;
             thread.wait = None;
         }
+        // Clear the owner so the scheduler doesn't think this exited process
+        // is still running on a CPU. Without this, terminate_current_process
+        // sees owner.is_some() and returns Scheduled instead of ending the run,
+        // leaving the CPU idle forever.
+        process.state.owner = None;
     }
     crate::sched::wake::wake_waiters(processes);
     // A ready thread is runnable now; a blocked thread with a deadline is

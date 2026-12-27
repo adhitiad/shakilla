@@ -61,7 +61,7 @@ impl BlockDevice for VirtioBlkBlock {
     }
 
     fn read_sector(&mut self, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Result<(), BlockError> {
-        let data = crate::drivers::virtio::blk::benchmark_read(lba).map_err(|_| BlockError::DeviceError)?;
+        let data = crate::drivers::virtio::blk::benchmark_read_raw(lba).map_err(|_| BlockError::DeviceError)?;
         buf.copy_from_slice(&data);
         Ok(())
     }
@@ -69,6 +69,10 @@ impl BlockDevice for VirtioBlkBlock {
     fn write_sector(&mut self, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), BlockError> {
         let mut tmp = *buf;
         crate::drivers::virtio::blk::benchmark_write(lba, &mut tmp).map_err(|_| BlockError::DeviceError)
+    }
+
+    fn flush(&mut self) -> Result<(), BlockError> {
+        crate::drivers::virtio::blk::benchmark_flush().map_err(|_| BlockError::DeviceError)
     }
 }
 
@@ -122,6 +126,8 @@ mod cmd {
     pub const IDENTIFY_DEVICE: u8 = 0xEC;
     pub const READ_SECTORS: u8 = 0x20;
     pub const WRITE_SECTORS: u8 = 0x30;
+    pub const READ_SECTORS_EXT: u8 = 0x24;
+    pub const WRITE_SECTORS_EXT: u8 = 0x34;
     pub const FLUSH_CACHE: u8 = 0xE7;
 }
 
@@ -138,6 +144,7 @@ mod status {
 pub struct AtaPio {
     sector_count: u64,
     identified: bool,
+    lba48: bool,
     drive_sel: u8,
 }
 
@@ -152,6 +159,7 @@ impl AtaPio {
         Self {
             sector_count: 0,
             identified: false,
+            lba48: false,
             drive_sel,
         }
     }
@@ -214,8 +222,9 @@ impl AtaPio {
             return Err(BlockError::NotReady);
         }
         self.sector_count = sectors;
-        self.identified = true;
+        self.lba48 = lba48;
         self.drive_sel = drive;
+        self.identified = true;
         Ok(())
     }
 
@@ -281,13 +290,39 @@ impl BlockDevice for AtaPio {
             return Err(BlockError::OutOfRange);
         }
 
-        // LBA28 (cukup untuk disk uji kecil). LBA48 dapat ditambahkan nanti.
-        unsafe { outb(regs::SECTOR_COUNT, 1) };
-        unsafe { outb(regs::LBA_LOW, lba as u8) };
-        unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
-        unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
-        unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
-        unsafe { outb(regs::COMMAND, cmd::READ_SECTORS) };
+        // LBA28 supports only 28-bit addresses; reject out-of-range LBA on
+        // non-LBA48 drives instead of silently wrapping into drive/head bits.
+        let use_lba48 = if lba >= (1u64 << 28) {
+            if !self.lba48 {
+                return Err(BlockError::OutOfRange);
+            }
+            true
+        } else {
+            self.lba48
+        };
+
+        if use_lba48 {
+            // LBA48: send 48-bit LBA in two 8-byte register writes
+            unsafe { outb(regs::SECTOR_COUNT, 0) };
+            unsafe { outb(regs::LBA_LOW, (lba >> 24) as u8) };   // LBA bits 24-31
+            unsafe { outb(regs::LBA_MID, (lba >> 32) as u8) };   // LBA bits 32-39
+            unsafe { outb(regs::LBA_HIGH, (lba >> 40) as u8) };  // LBA bits 40-47
+            unsafe { outb(regs::DRIVE_HEAD, 0x40 | self.drive_sel) };
+            unsafe { outb(regs::SECTOR_COUNT, 1) };
+            unsafe { outb(regs::LBA_LOW, lba as u8) };          // LBA bits 0-7
+            unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };    // LBA bits 8-15
+            unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };  // LBA bits 16-23
+            unsafe { outb(regs::DRIVE_HEAD, 0x40 | self.drive_sel) };
+            unsafe { outb(regs::COMMAND, cmd::READ_SECTORS_EXT) };
+        } else {
+            // LBA28: 28-bit LBA in CHS-compatible register layout
+            unsafe { outb(regs::SECTOR_COUNT, 1) };
+            unsafe { outb(regs::LBA_LOW, lba as u8) };
+            unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
+            unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
+            unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
+            unsafe { outb(regs::COMMAND, cmd::READ_SECTORS) };
+        }
 
         self.wait_drq()?;
         let st = unsafe { inb(regs::STATUS) };
@@ -311,12 +346,39 @@ impl BlockDevice for AtaPio {
             return Err(BlockError::OutOfRange);
         }
 
-        unsafe { outb(regs::SECTOR_COUNT, 1) };
-        unsafe { outb(regs::LBA_LOW, lba as u8) };
-        unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
-        unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
-        unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
-        unsafe { outb(regs::COMMAND, cmd::WRITE_SECTORS) };
+        // LBA28 supports only 28-bit addresses; reject out-of-range LBA on
+        // non-LBA48 drives instead of silently wrapping into drive/head bits.
+        let use_lba48 = if lba >= (1u64 << 28) {
+            if !self.lba48 {
+                return Err(BlockError::OutOfRange);
+            }
+            true
+        } else {
+            self.lba48
+        };
+
+        if use_lba48 {
+            // LBA48: send 48-bit LBA in two 8-byte register writes
+            unsafe { outb(regs::SECTOR_COUNT, 0) };
+            unsafe { outb(regs::LBA_LOW, (lba >> 24) as u8) };   // LBA bits 24-31
+            unsafe { outb(regs::LBA_MID, (lba >> 32) as u8) };   // LBA bits 32-39
+            unsafe { outb(regs::LBA_HIGH, (lba >> 40) as u8) };  // LBA bits 40-47
+            unsafe { outb(regs::DRIVE_HEAD, 0x40 | self.drive_sel) };
+            unsafe { outb(regs::SECTOR_COUNT, 1) };
+            unsafe { outb(regs::LBA_LOW, lba as u8) };           // LBA bits 0-7
+            unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };    // LBA bits 8-15
+            unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };  // LBA bits 16-23
+            unsafe { outb(regs::DRIVE_HEAD, 0x40 | self.drive_sel) };
+            unsafe { outb(regs::COMMAND, cmd::WRITE_SECTORS_EXT) };
+        } else {
+            // LBA28: 28-bit LBA in CHS-compatible register layout
+            unsafe { outb(regs::SECTOR_COUNT, 1) };
+            unsafe { outb(regs::LBA_LOW, lba as u8) };
+            unsafe { outb(regs::LBA_MID, (lba >> 8) as u8) };
+            unsafe { outb(regs::LBA_HIGH, (lba >> 16) as u8) };
+            unsafe { outb(regs::DRIVE_HEAD, self.drive_sel | ((lba >> 24) as u8)) };
+            unsafe { outb(regs::COMMAND, cmd::WRITE_SECTORS) };
+        }
 
         // After WRITE SECTORS, wait for DRQ (drive ready to receive data),
         // not just !BSY. Writing data before DRQ is set would go to the wrong

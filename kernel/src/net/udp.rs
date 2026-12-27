@@ -62,10 +62,7 @@ impl UdpHeader {
             }
         }
 
-        while sum > 0xFFFF {
-            sum = (sum & 0xFFFF) + (sum >> 16);
-        }
-        (!sum) as u16
+        super::fold_checksum(sum)
     }
 }
 

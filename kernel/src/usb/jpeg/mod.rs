@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 
 mod bitreader;
-mod color;
+pub(crate) mod color;
 mod idct;
 mod parser;
 mod scan;

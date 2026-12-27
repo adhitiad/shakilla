@@ -11,6 +11,7 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use spin::Mutex;
 
 use crate::drivers::vga;
@@ -74,34 +75,19 @@ impl UvcFrameConsumer {
         self.stats
     }
 
-    /// Save and display one decoded frame, advancing the capture ring.
+    /// Save and display one decoded frame (convenience wrapper used by selftest).
     pub fn consume(
         &mut self,
         writable_fs: &mut WritableFs,
         frame: DecodedFrame,
     ) -> Result<SavedCapture, &'static str> {
-        match self.store_and_display(writable_fs, frame) {
-            Ok(saved) => {
-                self.stats.consumed += 1;
-                self.stats.stored += 1;
-                if saved.displayed {
-                    self.stats.displayed += 1;
-                }
-                self.next_slot = (self.next_slot + 1) % self.slots;
-                Ok(saved)
-            }
-            Err(error) => {
-                self.stats.failed += 1;
-                Err(error)
-            }
-        }
+        let prepared = self.prepare(frame)?;
+        self.commit(writable_fs, prepared)
     }
 
-    fn store_and_display(
-        &self,
-        writable_fs: &mut WritableFs,
-        frame: DecodedFrame,
-    ) -> Result<SavedCapture, &'static str> {
+    /// Reserve the next capture slot and return its path/data/display state.
+    fn prepare(&mut self, frame: DecodedFrame) -> Result<PreparedCapture, &'static str> {
+        let slot = self.next_slot;
         let (data, extension, rgb) = match frame {
             DecodedFrame::Rgb(rgb) => {
                 let bmp = encode_bmp24(rgb.width, rgb.height, &rgb.pixels)?;
@@ -112,45 +98,67 @@ impl UvcFrameConsumer {
             DecodedFrame::Encoded { data } => (data, "raw", None),
         };
 
-        // `WritableFs::create_or_open` expects the full Windows path; it
-        // normalizes it to the internal `UVC/FRAME_NNNN.EXT` key.
-        let path = format!(
-            "{}/frame_{:04}.{}",
-            CAPTURE_PREFIX, self.next_slot, extension
-        );
-        let (index, _created) = writable_fs
-            .create_or_open(&path, CREATE_ALWAYS)
-            .map_err(|_| "UVC consumer: writable filesystem rejected capture path")?;
-        let written = writable_fs.write_at(index, 0, &data);
-        if written != data.len() {
-            return Err("UVC consumer: capture write was truncated");
-        }
-
+        let path = format!("{}/frame_{:04}.{}", CAPTURE_PREFIX, slot, extension);
         let displayed = if let Some(rgb) = rgb {
             vga::draw_rgb_preview(rgb.width, rgb.height, &rgb.pixels).is_ok()
         } else {
             false
         };
+        Ok(PreparedCapture { path, data, displayed })
+    }
 
+    fn commit(&mut self, writable_fs: &mut WritableFs, prepared: PreparedCapture) -> Result<SavedCapture, &'static str> {
+        let (index, _created) = writable_fs
+            .create_or_open(&prepared.path, CREATE_ALWAYS)
+            .map_err(|_| "UVC consumer: writable filesystem rejected capture path")?;
+        let written = writable_fs.write_at(index, 0, &prepared.data);
+        if written != prepared.data.len() {
+            self.stats.failed += 1;
+            return Err("UVC consumer: capture write was truncated");
+        }
+        self.stats.consumed += 1;
+        self.stats.stored += 1;
+        if prepared.displayed {
+            self.stats.displayed += 1;
+        }
+        self.next_slot = (self.next_slot + 1) % self.slots;
         Ok(SavedCapture {
-            path,
+            path: prepared.path,
             index,
-            bytes: data.len(),
-            displayed,
+            bytes: prepared.data.len(),
+            displayed: prepared.displayed,
         })
     }
+
+    fn fail(&mut self) {
+        self.stats.failed += 1;
+    }
+}
+
+/// Capture data prepared outside the process-table lock.
+pub struct PreparedCapture {
+    path: String,
+    data: Vec<u8>,
+    displayed: bool,
 }
 
 /// Global consumer used by the syscall poll hook.
 static CONSUMER: Mutex<UvcFrameConsumer> = Mutex::new(UvcFrameConsumer::new(UVC_CAPTURE_SLOTS));
 
-/// Drain every frame queued by `uvc_poll` into `writable_fs` and the VGA
-/// preview, logging only the first capture or first error to keep the serial
-/// log bounded at video frame rates.
-pub fn consume_pending(writable_fs: &mut WritableFs) {
+/// Take one queued frame and do decode/encode/display work outside the process
+/// table lock. Returns prepared bytes/path for a later `commit_pending`.
+pub fn prepare_pending() -> Option<Result<PreparedCapture, &'static str>> {
+    let frame = uvc_take_decoded_frame()?;
     let mut consumer = CONSUMER.lock();
-    while let Some(frame) = uvc_take_decoded_frame() {
-        match consumer.consume(writable_fs, frame) {
+    Some(consumer.prepare(frame))
+}
+
+/// Commit a prepared capture into the process writable FS. This is the only
+/// step that needs `&mut WritableFs` and should run under the process lock.
+pub fn commit_pending(writable_fs: &mut WritableFs, prepared: Result<PreparedCapture, &'static str>) {
+    let mut consumer = CONSUMER.lock();
+    match prepared {
+        Ok(capture) => match consumer.commit(writable_fs, capture) {
             Ok(saved) => {
                 if consumer.stats().stored == 1 {
                     crate::kprintln!(
@@ -165,6 +173,12 @@ pub fn consume_pending(writable_fs: &mut WritableFs) {
                 if consumer.stats().failed == 1 {
                     crate::kprintln!("[UVC] Consumer error: {}", error);
                 }
+            }
+        },
+        Err(error) => {
+            consumer.fail();
+            if consumer.stats().failed == 1 {
+                crate::kprintln!("[UVC] Consumer error: {}", error);
             }
         }
     }

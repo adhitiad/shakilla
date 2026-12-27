@@ -85,7 +85,7 @@ fn sample(
         .ok_or("JPEG: component sample out of bounds")
 }
 
-fn clamp_u8(value: i32) -> u8 {
+pub(crate) fn clamp_u8(value: i32) -> u8 {
     if value < 0 {
         0
     } else if value > 255 {

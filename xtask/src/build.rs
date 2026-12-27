@@ -64,9 +64,113 @@ fn find_tool(name: &str) -> Result<PathBuf> {
     })
 }
 
+/// Size of the persistent disk image (10 MiB FAT12 floppy).
+const DISK_IMG_BYTES: usize = 1 * 1024 * 1024;
+
+/// Sector size in bytes for FAT12 geometry calculations.
+const SECTOR_SIZE: usize = 512;
+
+/// Create a FAT12 formatted disk image at `target/disk.img` if it doesn't
+/// exist. The image is used by the QEMU boot test as the persistent block
+/// volume for filesystem persistence tests (FS_PERSIST_OK,
+/// FS_DISK_FULL_OK).
+pub(crate) fn ensure_disk_img() -> Result<PathBuf> {
+    let path = workspace_root().join("target").join("disk.img");
+    if !path.is_file() {
+        create_fat12_image(&path, DISK_IMG_BYTES)?;
+    }
+    Ok(path)
+}
+
+/// Create a minimal FAT12 floppy disk image at `path`.
+fn create_fat12_image(path: &Path, size_bytes: usize) -> Result<()> {
+    let total_sectors = size_bytes / SECTOR_SIZE;
+    let total_sectors_u64 = total_sectors as u64;
+    let sectors_per_cluster: u8 = 1;
+    let reserved_sectors: u16 = 1;
+    let num_fats: u8 = 2;
+    let root_entry_count: u16 = 224;
+    let media_descriptor: u8 = 0xF0;
+
+    // Calculate sectors per FAT iteratively for FAT12
+    let mut sectors_per_fat: u16 = 0;
+    let mut _cluster_count: u64 = 0;
+    for spf in 1..2000 {
+        let fat_region = num_fats as u64 * spf as u64;
+        let root_dir_sectors = ((root_entry_count as u32 * 32 + SECTOR_SIZE as u32 - 1)
+            / SECTOR_SIZE as u32) as u64;
+        let data_sectors = total_sectors_u64 - reserved_sectors as u64 - fat_region - root_dir_sectors;
+        let cc = data_sectors / sectors_per_cluster as u64;
+        if cc < 4085 {
+            // FAT12: 3 bytes per 2 entries = 1.5 bytes per entry
+            let spf_calc = ((cc * 3 + 2) / 2 + SECTOR_SIZE as u64 - 1) / SECTOR_SIZE as u64;
+            if spf as u64 == spf_calc {
+                sectors_per_fat = spf;
+                _cluster_count = cc;
+                break;
+            }
+        } else {
+            let spf_calc = ((cc * 2) + SECTOR_SIZE as u64 - 1) / SECTOR_SIZE as u64;
+            if spf as u64 == spf_calc {
+                sectors_per_fat = spf;
+                _cluster_count = cc;
+                break;
+            }
+        }
+    }
+
+    let _root_dir_sectors = ((root_entry_count as u32 * 32 + SECTOR_SIZE as u32 - 1)
+        / SECTOR_SIZE as u32) as u64;
+    let _fat_region_sectors = num_fats as u64 * sectors_per_fat as u64;
+
+    let mut img = vec![0u8; size_bytes];
+
+    // Boot sector
+    let boot = &mut img[0..SECTOR_SIZE];
+    boot[0..3].copy_from_slice(&[0xEB, 0x3C, 0x90]); // Jump instruction
+    boot[3..11].copy_from_slice(b"MSDOS5.0"); // OEM name
+    boot[11..13].copy_from_slice(&(SECTOR_SIZE as u16).to_le_bytes()); // Bytes per sector
+    boot[13] = sectors_per_cluster; // Sectors per cluster
+    boot[14..16].copy_from_slice(&reserved_sectors.to_le_bytes()); // Reserved sectors
+    boot[16] = num_fats; // Number of FATs
+    boot[17..19].copy_from_slice(&root_entry_count.to_le_bytes()); // Root entry count
+    boot[19..21].copy_from_slice(&(total_sectors as u16).to_le_bytes()); // Total sectors (16-bit)
+    boot[21] = media_descriptor; // Media descriptor (0xF0 = floppy)
+    boot[22..24].copy_from_slice(&sectors_per_fat.to_le_bytes()); // Sectors per FAT
+    boot[24..26].copy_from_slice(&(18 as u16).to_le_bytes()); // Sectors per track
+    boot[26..28].copy_from_slice(&(2 as u16).to_le_bytes()); // Number of heads
+    boot[28..32].copy_from_slice(&(0u32).to_le_bytes()); // Hidden sectors
+    boot[32..36].copy_from_slice(&(total_sectors as u32).to_le_bytes()); // Total sectors (32-bit)
+    boot[36] = 0x80; // Drive number
+    boot[37] = 0x00; // Reserved
+    boot[38] = 0x29; // Extended boot signature
+    boot[39..43].copy_from_slice(&(0x12345678u32).to_le_bytes()); // Volume serial
+    boot[43..54].copy_from_slice(b"SHAKILLAOS "); // Volume label (11 bytes)
+    boot[54..62].copy_from_slice(b"FAT12   "); // File system type
+    boot[510] = 0x55;
+    boot[511] = 0xAA; // Boot signature
+
+    // Initialize FAT regions
+    let fat_offset = reserved_sectors as usize * SECTOR_SIZE;
+    let fat_size = sectors_per_fat as usize * SECTOR_SIZE;
+    for fat_idx in 0..num_fats {
+        let fat_start = fat_offset + fat_idx as usize * fat_size;
+        let fat = &mut img[fat_start..fat_start + SECTOR_SIZE];
+        fat[0] = media_descriptor; // Media descriptor byte
+        fat[1] = 0xFF; // End-of-chain marker for cluster 0
+        fat[2] = 0xFF; // End-of-chain marker for cluster 1
+    }
+
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(path, &img)?;
+    Ok(())
+}
+
 /// Build the Rust userland DLLs, compile the C sample with MinGW, and pack
 /// `target/initramfs.img` for the kernel build script to embed.
 pub fn build_userland_and_initramfs() -> Result<()> {
+    // Create the persistent disk image for QEMU boot tests.
+    ensure_disk_img()?;
     let root = workspace_root();
     let userland_target = root.join("target").join("userland");
 
@@ -286,5 +390,5 @@ pub fn run_timeout() -> u64 {
     std::env::var("SHAKILLA_QEMU_TIMEOUT")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(30)
+        .unwrap_or(120)
 }

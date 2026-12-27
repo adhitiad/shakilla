@@ -81,41 +81,25 @@ pub fn start() -> ! {
     let mut vm = VmList::new();
     let mut modules: Vec<LoadedModule> = Vec::new();
 
-    let ntdll = match loader::load_image(&space, ntdll_data, "ntdll.dll", &mut modules) {
-        Ok(image) => image,
+    let (ntdll, kernel32) = match loader::load_system_dlls(
+        &space,
+        &mut vm,
+        ntdll_data,
+        kernel32_data,
+        &mut modules,
+    ) {
+        Ok(images) => images,
         Err(error) => fatal(error),
     };
-    if loader::register_image_region(&mut vm, &space, &ntdll).is_err() {
-        fatal("failed to register the ntdll image region");
-    }
-    crate::kprintln!(
-        "[loader] ntdll.dll base={:#x} size={:#x}",
-        ntdll.base,
-        ntdll.size_of_image
-    );
+    crate::kprintln!("[loader] ntdll.dll base={:#x} size={:#x}", ntdll.base, ntdll.size_of_image);
+    crate::kprintln!("[loader] kernel32.dll base={:#x} size={:#x}", kernel32.base, kernel32.size_of_image);
 
-    let kernel32 = match loader::load_image(&space, kernel32_data, "kernel32.dll", &mut modules) {
-        Ok(image) => image,
-        Err(error) => fatal(error),
-    };
-    if loader::register_image_region(&mut vm, &space, &kernel32).is_err() {
-        fatal("failed to register the kernel32 image region");
-    }
-    crate::kprintln!(
-        "[loader] kernel32.dll base={:#x} size={:#x}",
-        kernel32.base,
-        kernel32.size_of_image
-    );
-
-    let exe = match loader::load_image(&space, exe_data, "hello.exe", &mut modules) {
+    let exe = match loader::load_image(&space, &mut vm, exe_data, "hello.exe", &mut modules) {
         Ok(image) => image,
         Err(error) => fatal(error),
     };
     if exe.is_dll || exe.entry == 0 {
         fatal("Apps/hello.exe is not an executable with an entry point");
-    }
-    if loader::register_image_region(&mut vm, &space, &exe).is_err() {
-        fatal("failed to register the hello.exe image region");
     }
     crate::kprintln!(
         "[loader] hello.exe base={:#x} entry={:#x} size={:#x}",

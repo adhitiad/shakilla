@@ -91,6 +91,12 @@ impl Volume<AnyBlock> {
         if name.is_empty() {
             return Ok(None);
         }
+        // Subdirectories are not supported on the FAT volume (deferred to
+        // TASK-28). Paths containing a path separator fall through to the
+        // writable in-memory filesystem instead.
+        if name.contains('/') {
+            return Ok(None);
+        }
         let loc = match find_entry_location(&mut self.device, &self.geometry, &name)? {
             Some(l) => l,
             None => return Ok(None),
@@ -116,10 +122,26 @@ impl Volume<AnyBlock> {
         if name.is_empty() {
             return Err(BlockError::NotReady);
         }
+        // Subdirectories are not supported on the FAT volume (deferred to
+        // TASK-28). Paths containing a path separator fall through to the
+        // writable in-memory filesystem instead.
+        if name.contains('/') {
+            return Err(BlockError::NotReady);
+        }
         if find_entry_location(&mut self.device, &self.geometry, &name)?.is_some() {
             return self.replace_existing(&name);
         }
         self.create_new(&name)
+    }
+
+    /// Cek apakah berkas sudah ada pada volume. Digunakan untuk deteksi
+    /// collision CREATE_NEW sebelum mencoba menciptakan berkas baru.
+    pub fn contains(&mut self, path: &str) -> Result<bool, BlockError> {
+        let name = normalize_volume_path(path);
+        if name.is_empty() || name.contains('/') {
+            return Ok(false);
+        }
+        Ok(find_entry_location(&mut self.device, &self.geometry, &name)?.is_some())
     }
 
     /// Baca hingga `buffer.len()` byte dari `offset` ke `buffer`.
@@ -177,14 +199,25 @@ impl Volume<AnyBlock> {
                 cur_cluster >= 0xFFF8
             };
             if eoc {
-                cur_cluster = 0xFFFF_FFFF;
                 break;
             }
         }
-        if cur_cluster < 2 || cur_cluster == 0xFFFF_FFFF {
-            cur_cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
-            write_fat_entry(&mut self.device, &self.geometry, cluster, FAT_EOC)?;
-            file.first_cluster = cluster;
+        // If we reached end of chain during skipping (i.e. we advanced past
+        // the starting cluster), allocate a new cluster and link it to the
+        // last cluster in the chain. When skip_clusters == 0 we are writing
+        // from the file's first cluster which was already allocated above,
+        // so there is no need to allocate another one.
+        if skip_clusters > 0 && cur_cluster >= 2 {
+            let next = read_fat_entry(&mut self.device, &self.geometry, cur_cluster)?;
+            let eoc = if self.geometry.fat12 {
+                next >= 0xFF8
+            } else {
+                next >= 0xFFF8
+            };
+            if eoc {
+                cur_cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
+                write_fat_entry(&mut self.device, &self.geometry, cur_cluster, FAT_EOC)?;
+            }
         }
 
         let mut written = 0usize;
@@ -331,7 +364,9 @@ impl Volume<AnyBlock> {
             let units: Vec<u16> = name.encode_utf16().collect();
             let chunks: Vec<Vec<u16>> = units.chunks(13).map(|c| c.to_vec()).collect();
             let lfn_count = chunks.len();
-            let mut offset = slot.1;
+            // Start writing LFN entries at slot.1 - 32 (the slot before the 8.3
+            // entry), so the last LFN entry is not overwritten by the 8.3 entry.
+            let mut offset = slot.1.checked_sub(32).ok_or(BlockError::NotReady)?;
             for (idx, chunk) in chunks.iter().enumerate().rev() {
                 let seq = (lfn_count - idx) as u8;
                 let last = idx == lfn_count - 1;

@@ -75,9 +75,9 @@ fn resolve_function(
     }
     // A function RVA inside the export directory is a forwarder string, which
     // this milestone does not implement.
-    if function_rva >= tables.export_rva
-        && function_rva < tables.export_rva + tables.export_size
-    {
+    let export_end = (tables.export_rva as u64).saturating_add(tables.export_size as u64);
+    let function_rva64 = function_rva as u64;
+    if function_rva64 >= tables.export_rva as u64 && function_rva64 < export_end {
         return Err("exports: forwarded exports are not supported");
     }
     Ok(Some(tables.base + function_rva as u64))

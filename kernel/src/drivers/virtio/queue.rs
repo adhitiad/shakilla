@@ -79,6 +79,22 @@ impl VirtQueue {
         self.rings.phys_addr()
     }
 
+    pub fn size(&self) -> u16 {
+        self.size
+    }
+
+    pub fn desc_addr(&self) -> u64 {
+        self.rings.phys_addr()
+    }
+
+    pub fn avail_addr(&self) -> u64 {
+        self.rings.phys_addr() + self.avail_offset as u64
+    }
+
+    pub fn used_addr(&self) -> u64 {
+        self.rings.phys_addr() + self.used_offset as u64
+    }
+
     fn base(&mut self) -> *mut u8 {
         self.rings.as_mut_slice().as_mut_ptr()
     }

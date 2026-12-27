@@ -469,6 +469,10 @@ pub extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
             frame.r8, frame.r9, frame.r10, frame.r11, frame.r12, frame.r13, frame.r14, frame.r15
         ));
 
+        if from_user {
+            // Terminate only the faulting process; other processes may continue.
+            crate::syscalls::process::terminate_from_unhandled_exception(frame);
+        }
         crate::qemu::exit_qemu(crate::qemu::QEMU_EXIT_FAILURE);
     }
 }

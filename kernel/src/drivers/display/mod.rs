@@ -56,6 +56,26 @@ pub fn register() {
     let _ = registry::register_driver(&bootfb::BOOT_FRAMEBUFFER_DRIVER);
 }
 
+/// Report detected display/GPU devices (honest, QEMU single-GPU expected).
+fn report() {
+    let bootfb = bootfb::adopted_window().is_some();
+    let virtio_gpu = crate::drivers::virtio::gpu::is_active();
+    let total = (bootfb as usize) + (virtio_gpu as usize);
+    crate::kprintln!(
+        "GRAPHICS_REPORT_OK devices={} bootfb={} virtio_gpu={}",
+        total,
+        bootfb as u8,
+        virtio_gpu as u8
+    );
+}
+
+/// Run virtio-gpu present selftest after GPU driver bind.
+pub fn run_virtio_present_selftest() -> bool {
+    let ok = presenter::run_virtio_present_selftest();
+    report();
+    ok
+}
+
 /// Clear the framebuffer to prevent VRAM data remanence on shutdown.
 pub fn clear_framebuffer() {
     use contract::Rgb;
