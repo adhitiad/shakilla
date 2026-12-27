@@ -7,10 +7,7 @@ use super::{handles as ht, user, Outcome, ProcessState};
 use crate::arch::syscall::SyscallFrame;
 use shakilla_abi::*;
 use alloc::string::String;
-use alloc::vec::Vec;
 
-const OBJECT_ATTRIBUTES_SIZE: usize = 0x30;
-const UNICODE_STRING_SIZE: usize = 0x10;
 const MAX_PATH_BYTES: usize = 512;
 const IMAGE_PREFIX: &str = "C:/Shakilla/";
 
@@ -35,23 +32,12 @@ fn read_wstr(space: &crate::memory::paging::AddressSpace, va: u64, max_units: us
     if va == 0 || max_units == 0 || max_units > 0x10000 {
         return Err(STATUS_INVALID_PARAMETER);
     }
-    let bytes = max_units * 2;
-    user::check_range(space, va, bytes, false)?;
-    let mut units = Vec::with_capacity(max_units);
-    for index in 0..max_units {
-        let unit = space
-            .read_u16(va + index as u64 * 2)
-            .map_err(|_| STATUS_ACCESS_VIOLATION)?;
-        if unit == 0 {
-            break;
-        }
-        units.push(unit);
-    }
-    let text: String = units
+    let units = user::read_wstr(space, va, max_units)?;
+    let end = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    Ok(units[..end]
         .iter()
         .map(|&unit| char::from_u32(unit as u32).unwrap_or('\u{FFFD}'))
-        .collect();
-    Ok(text)
+        .collect())
 }
 
 /// Map a Windows path such as `C:\Shakilla\Data\sample.txt` to an initramfs
@@ -108,30 +94,20 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     if let Err(status) = user::check_range(&state.space, iosb_ptr, 16, true) {
         return Outcome::Status(status);
     }
-    if let Err(status) =
-        user::check_range(&state.space, object_attributes, OBJECT_ATTRIBUTES_SIZE, false)
-    {
-        return Outcome::Status(status);
-    }
-    let name_va = match state.space.read_u64(object_attributes + 0x10) {
+    let name_va = match user::read_u64(&state.space, object_attributes + 0x10) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_va == 0 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    if let Err(status) =
-        user::check_range(&state.space, name_va, UNICODE_STRING_SIZE, false)
-    {
-        return Outcome::Status(status);
-    }
-    let name_length = match state.space.read_u16(name_va) {
+    let name_length = match user::read_u16(&state.space, name_va) {
         Ok(value) => value as usize,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
-    let name_buffer = match state.space.read_u64(name_va + 8) {
+    let name_buffer = match user::read_u64(&state.space, name_va + 8) {
         Ok(value) => value,
-        Err(_) => return Outcome::Status(STATUS_ACCESS_VIOLATION),
+        Err(status) => return Outcome::Status(status),
     };
     if name_length == 0 || name_length > MAX_PATH_BYTES * 2 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
@@ -214,6 +190,8 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                         iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
                         iosb[8..16].copy_from_slice(&(1u64).to_le_bytes()); // Information = created?
                         if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                            ht::remove(&mut state.handles, handle);
+                            state.volume_files[index] = None;
                             return Outcome::Status(status);
                         }
                         return Outcome::Status(STATUS_SUCCESS);
@@ -262,6 +240,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
                     iosb[8..16].copy_from_slice(&(if created { 1u64 } else { 0u64 }).to_le_bytes()); // Information = created?
                     if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                        ht::remove(&mut state.handles, handle);
                         return Outcome::Status(status);
                     }
                     return Outcome::Status(STATUS_SUCCESS);
@@ -306,6 +285,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             let mut iosb = [0u8; 16];
             iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
             if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                ht::remove(&mut state.handles, handle);
                 return Outcome::Status(status);
             }
             return Outcome::Status(STATUS_SUCCESS);
@@ -340,6 +320,8 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     let mut iosb = [0u8; 16];
                     iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
                     if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                        ht::remove(&mut state.handles, handle);
+                        state.volume_files[index] = None;
                         return Outcome::Status(status);
                     }
                     return Outcome::Status(STATUS_SUCCESS);
@@ -374,6 +356,7 @@ pub fn create_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                 let mut iosb = [0u8; 16];
                 iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
                 if let Err(status) = user::write_bytes(&state.space, iosb_ptr, &iosb) {
+                    ht::remove(&mut state.handles, handle);
                     return Outcome::Status(status);
                 }
                 Outcome::Status(STATUS_SUCCESS)

@@ -49,6 +49,8 @@ pub enum Handle {
     /// Index into `ProcessState::registry`.
     #[allow(dead_code)] // Key index is stored for the hierarchical registry (TASK-06).
     Registry(usize),
+    /// Global socket table index owned by this process.
+    Socket(u32),
 }
 
 /// Maximum number of kernel-created handles per process. Every
@@ -201,4 +203,12 @@ impl FileObject {
             FileBacking::Volume(_index) => 0, // size resolved via volume_files in callers
         }
     }
+}
+
+/// Count live socket handles in a process table (for per-process quota).
+pub fn count_sockets(table: &[HandleSlot]) -> usize {
+    table
+        .iter()
+        .filter(|slot| matches!(slot.object, Some(Handle::Socket(_))))
+        .count()
 }

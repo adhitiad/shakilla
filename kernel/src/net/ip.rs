@@ -44,7 +44,7 @@ impl IpHeader {
         }
     }
 
-    /// Calculate IPv4 header checksum (RFC 791).
+    /// Calculate IPv4 header checksum (RFC 791) over all header words.
     #[allow(dead_code)]
     pub fn checksum(&self) -> u16 {
         let bytes = unsafe {
@@ -56,16 +56,12 @@ impl IpHeader {
 
         let mut sum: u32 = 0;
         let mut i = 0;
-        while i < bytes.len() {
-            if i == 10 {
-                // Skip checksum field
-                i += 2;
-                continue;
-            }
-            if i + 1 < bytes.len() {
-                sum += u32::from(bytes[i]) << 8 | u32::from(bytes[i + 1]);
-            }
+        while i + 1 < bytes.len() {
+            sum += u32::from(bytes[i]) << 8 | u32::from(bytes[i + 1]);
             i += 2;
+        }
+        if i < bytes.len() {
+            sum += u32::from(bytes[i]) << 8;
         }
         super::fold_checksum(sum)
     }
@@ -121,7 +117,7 @@ pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
     }
 
     let header: IpHeader = unsafe {
-        core::ptr::read(packet.as_ptr() as *const IpHeader)
+        core::ptr::read_unaligned(packet.as_ptr() as *const IpHeader)
     };
 
     if !header.validate_checksum() {
@@ -133,6 +129,10 @@ pub fn receive_packet(packet: &mut [u8]) -> Result<IpHeader, DriverError> {
         return Err(DriverError::Internal("ip-invalid-ihl"));
     }
 
+    let total_len = u16::from_be(header.total_length) as usize;
+    if total_len < ihl || total_len > packet.len() {
+        return Err(DriverError::Internal("ip-total-length-invalid"));
+    }
     if ihl > packet.len() {
         return Err(DriverError::Internal("ip-header-overflow"));
     }

@@ -3,86 +3,100 @@
 
 //! Socket API syscall handlers.
 //!
-//! NT-style socket syscalls: NtCreateSocket, NtBindSocket, NtListenSocket,
-//! NtConnectSocket, NtSend, NtReceive, NtCloseSocket.
+//! Socket handles are process-owned handle table entries (`Handle::Socket`).
+//! Syscalls return NTSTATUS; create/recv/send use out pointers for handles and
+//! byte counts so status and values are not mixed.
 
 use super::super::net::socket;
-use super::{user, Outcome, ProcessState, SyscallFrame};
+use super::{handles as ht, user, Outcome, ProcessState, SyscallFrame};
 use shakilla_abi::*;
 
-/// Extract pointer-size pairs from syscall arguments.
-/// Windows x64 syscall ABI: RAX = SSN, R10 = arg1, RDX = arg2, R8 = arg3,
-/// R9 = arg4. Args 5+ are on the user stack at [RSP + 0x28].
-struct SyscallArgs {
-    arg1: u64,
-    arg2: u64,
-    arg3: u64,
-    #[allow(dead_code)] // Reserved for args 4+; kept for ABI symmetry.
-    _arg4: u64,
+fn socket_id(state: &ProcessState, handle: u64) -> Result<u32, i32> {
+    match ht::get(&state.handles, handle as usize) {
+        Some(ht::Handle::Socket(id)) => Ok(*id),
+        Some(_) | None => Err(STATUS_INVALID_HANDLE),
+    }
 }
 
-impl SyscallArgs {
-    fn from_frame(frame: &SyscallFrame) -> Self {
-        Self {
-            arg1: frame.r10,
-            arg2: frame.rdx,
-            arg3: frame.r8,
-            _arg4: frame.r9,
+const MAX_SOCKETS_PER_PROCESS: usize = 64;
+
+fn socket_count(state: &ProcessState) -> usize {
+    ht::count_sockets(&state.handles)
+}
+
+/// NtCreateSocket(SocketHandleOut, Family, Type, Protocol) -> NTSTATUS
+pub fn create_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
+    let out_ptr = frame.r10;
+    let family = frame.rdx as u16;
+    let socktype = frame.r8 as i32;
+    let protocol = frame.r9 as i32;
+    if let Err(status) = user::check_range(&state.space, out_ptr, 8, true) {
+        return Outcome::Status(status);
+    }
+    if socket_count(state) >= MAX_SOCKETS_PER_PROCESS {
+        return Outcome::Status(STATUS_NO_MEMORY);
+    }
+    let id = match socket::create_socket(family, socktype, protocol) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    let handle = match ht::allocate(&mut state.handles) {
+        Some(handle) => handle,
+        None => {
+            let _ = socket::close(id);
+            return Outcome::Status(STATUS_NO_MEMORY);
         }
+    };
+    if !ht::set(&mut state.handles, handle, ht::Handle::Socket(id)) {
+        let _ = socket::close(id);
+        return Outcome::Status(STATUS_NO_MEMORY);
     }
+    if let Err(status) = user::write_u64(&state.space, out_ptr, handle as u64) {
+        ht::remove(&mut state.handles, handle);
+        let _ = socket::close(id);
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
 }
 
-/// NtCreateSocket(family, socktype, protocol) -> socket_handle
-pub fn create_socket(frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let family = args.arg1 as u16;
-    let socktype = args.arg2 as i32;
-    let protocol = args.arg3 as i32;
-
-    let result = socket::create_socket(family, socktype, protocol);
-    Outcome::Status(result)
-}
-
-/// NtBindSocket(socket, addr, addr_len) -> NTSTATUS
+/// NtBindSocket(SocketHandle, Addr, AddrLen) -> NTSTATUS
 pub fn bind_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-    let addr_ptr = args.arg2 as u64;
-    let addr_len = args.arg3 as i32;
-
+    let socket = match socket_id(state, frame.r10) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    let addr_ptr = frame.rdx;
+    let addr_len = frame.r8 as i32;
     if addr_len <= 0 || addr_len > 256 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    // Validate the user buffer before dereferencing it in ring 0.
     if let Err(status) = user::check_range(&state.space, addr_ptr, addr_len as usize, false) {
         return Outcome::Status(status);
     }
     let mut buf = alloc::vec![0u8; addr_len as usize];
-    if state.space.read_bytes(addr_ptr, &mut buf).is_err() {
-        return Outcome::Status(STATUS_ACCESS_VIOLATION);
+    if let Err(status) = user::copy_from_user(&state.space, addr_ptr, &mut buf) {
+        return Outcome::Status(status);
     }
-
-    let result = socket::bind(socket, &buf, addr_len);
-    Outcome::Status(result)
+    Outcome::Status(socket::bind(socket, &buf, addr_len))
 }
 
-/// NtListenSocket(socket, backlog) -> NTSTATUS
-pub fn listen_socket(frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-    let backlog = args.arg2 as i32;
-
-    let result = socket::listen(socket, backlog);
-    Outcome::Status(result)
+/// NtListenSocket(SocketHandle, Backlog) -> NTSTATUS
+pub fn listen_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
+    let socket = match socket_id(state, frame.r10) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    Outcome::Status(socket::listen(socket, frame.rdx as i32))
 }
 
-/// NtConnectSocket(socket, addr, addr_len) -> NTSTATUS
+/// NtConnectSocket(SocketHandle, Addr, AddrLen) -> NTSTATUS
 pub fn connect_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-    let addr_ptr = args.arg2 as u64;
-    let addr_len = args.arg3 as i32;
-
+    let socket = match socket_id(state, frame.r10) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    let addr_ptr = frame.rdx;
+    let addr_len = frame.r8 as i32;
     if addr_len <= 0 || addr_len > 256 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
@@ -90,68 +104,82 @@ pub fn connect_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Out
         return Outcome::Status(status);
     }
     let mut buf = alloc::vec![0u8; addr_len as usize];
-    if state.space.read_bytes(addr_ptr, &mut buf).is_err() {
-        return Outcome::Status(STATUS_ACCESS_VIOLATION);
+    if let Err(status) = user::copy_from_user(&state.space, addr_ptr, &mut buf) {
+        return Outcome::Status(status);
     }
-
-    let result = socket::connect(socket, &buf, addr_len);
-    Outcome::Status(result)
+    Outcome::Status(socket::connect(socket, &buf, addr_len))
 }
 
-/// NtSend(socket, buf, len) -> bytes_sent or NTSTATUS
+/// NtSend(SocketHandle, Buf, Len, BytesSentOut) -> NTSTATUS
 pub fn send(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-    let buf_ptr = args.arg2 as u64;
-    let len = args.arg3 as i32;
-
+    let socket = match socket_id(state, frame.r10) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    let buf_ptr = frame.rdx;
+    let len = frame.r8 as i32;
+    let out_ptr = frame.r9;
     if len <= 0 || len > 65536 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    // Validate and copy the user buffer into kernel memory before the net
-    // layer touches it — never dereference a user pointer in ring 0.
+    if let Err(status) = user::check_range(&state.space, out_ptr, 4, true) {
+        return Outcome::Status(status);
+    }
     if let Err(status) = user::check_range(&state.space, buf_ptr, len as usize, false) {
         return Outcome::Status(status);
     }
     let mut buf = alloc::vec![0u8; len as usize];
-    if state.space.read_bytes(buf_ptr, &mut buf).is_err() {
-        return Outcome::Status(STATUS_ACCESS_VIOLATION);
+    if let Err(status) = user::copy_from_user(&state.space, buf_ptr, &mut buf) {
+        return Outcome::Status(status);
     }
-
-    let result = socket::send(socket, &buf, len);
-    Outcome::Status(result)
+    let sent = match socket::send(socket, &buf, len) {
+        Ok(sent) => sent,
+        Err(status) => return Outcome::Status(status),
+    };
+    if let Err(status) = user::write_u32(&state.space, out_ptr, sent as u32) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
 }
 
-/// NtReceive(socket, buf, len) -> bytes_received or NTSTATUS
+/// NtReceive(SocketHandle, Buf, Len, BytesReceivedOut) -> NTSTATUS
 pub fn receive(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-    let buf_ptr = args.arg2 as u64;
-    let len = args.arg3 as i32;
-
+    let socket = match socket_id(state, frame.r10) {
+        Ok(id) => id,
+        Err(status) => return Outcome::Status(status),
+    };
+    let buf_ptr = frame.rdx;
+    let len = frame.r8 as i32;
+    let out_ptr = frame.r9;
     if len <= 0 || len > 65536 {
         return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
-    // Validate the user buffer is writable, then stage through a kernel
-    // buffer so the net layer never writes through a raw user pointer.
+    if let Err(status) = user::check_range(&state.space, out_ptr, 4, true) {
+        return Outcome::Status(status);
+    }
     if let Err(status) = user::check_range(&state.space, buf_ptr, len as usize, true) {
         return Outcome::Status(status);
     }
     let mut buf = alloc::vec![0u8; len as usize];
-    let result = socket::recv(socket, &mut buf, len);
-    if result > 0 {
-        if state.space.write_bytes(buf_ptr, &buf[..result as usize]).is_err() {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
-        }
+    let received = match socket::recv(socket, &mut buf, len) {
+        Ok(received) => received,
+        Err(status) => return Outcome::Status(status),
+    };
+    if let Err(status) = user::copy_to_user(&state.space, buf_ptr, &buf[..received as usize]) {
+        return Outcome::Status(status);
     }
-    Outcome::Status(result)
+    if let Err(status) = user::write_u32(&state.space, out_ptr, received as u32) {
+        return Outcome::Status(status);
+    }
+    Outcome::Status(STATUS_SUCCESS)
 }
 
-/// NtCloseSocket(socket) -> NTSTATUS
-pub fn close_socket(frame: &mut SyscallFrame) -> Outcome {
-    let args = SyscallArgs::from_frame(frame);
-    let socket = args.arg1 as i32;
-
-    let result = socket::close(socket);
-    Outcome::Status(result)
+/// NtCloseSocket(SocketHandle) -> NTSTATUS
+pub fn close_socket(state: &mut ProcessState, frame: &mut SyscallFrame) -> Outcome {
+    let handle = frame.r10 as usize;
+    match ht::remove(&mut state.handles, handle) {
+        Some(ht::Handle::Socket(id)) => Outcome::Status(socket::close(id)),
+        Some(_) => Outcome::Status(STATUS_INVALID_HANDLE),
+        None => Outcome::Status(STATUS_INVALID_HANDLE),
+    }
 }

@@ -114,6 +114,8 @@ impl VmList {
                 return Err(VmError::WrongOrigin);
             }
         }
+        // Transaction: mutate page tables first; only mutate VMA after all
+        // mappings succeed. Mapping failure rolls back mapped pages only.
         let mut mapped = 0u64;
         while mapped < size {
             let va = base + mapped;
@@ -132,6 +134,9 @@ impl VmList {
         self.split_at(base);
         self.split_at(base + size);
         let (first, last) = self.covered(base, size)?;
+        debug_assert!(self.areas[first..last]
+            .iter()
+            .all(|a| a.state == VmState::Reserved && a.kind == VmKind::Private));
         for area in &mut self.areas[first..last] {
             area.state = VmState::Committed;
             area.protect = protect;
@@ -242,7 +247,7 @@ impl VmList {
                             let _ = space.protect_page(*done_va, old_flags);
                         }
                     }
-                    return Err(VmError::WrongState);
+                    return Err(VmError::PageTable);
                 }
                 changed.push((va, area.protect));
                 va += PAGE_SIZE;
@@ -304,6 +309,12 @@ impl VmList {
     /// Remove a fixed region (and any split segments of its reservation).
     /// Page tables are left untouched; callers unmap the pages themselves.
     pub fn remove_fixed(&mut self, base: u64) {
+        debug_assert!(
+            self.areas
+                .iter()
+                .all(|area| area.reservation != base || area.kind != VmKind::Private),
+            "remove_fixed must not remove Private allocator regions"
+        );
         self.areas.retain(|area| area.reservation != base);
     }
 

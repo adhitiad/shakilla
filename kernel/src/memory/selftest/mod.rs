@@ -30,6 +30,7 @@ pub fn run() -> Result<(), &'static str> {
     super::fastmem::run_benchmark();
     frames::basic_checks()?;
     paging::isolation_and_permissions()?;
+    paging::user_copy_revalidates_mid_range()?;
     vm::region_semantics()?;
     bench::run()?;
 

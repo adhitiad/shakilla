@@ -346,3 +346,64 @@ pub fn lifecycle_stress(baseline_free: usize) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// Per-page revalidation: a range that becomes invalid mid-way must fail at the
+/// invalid page (no check-then-copy window).
+pub fn user_copy_revalidates_mid_range() -> Result<(), &'static str> {
+    use shakilla_abi::STATUS_ACCESS_VIOLATION;
+    let kernel_root = crate::arch::read_cr3();
+    let space = AddressSpace::new(kernel_root).ok_or("usercopy: space allocation failed")?;
+    let va = 0x0000_0000_4100_0000u64;
+    let pa0 = space
+        .map_new_page(va, PAGE_USER | PAGE_WRITABLE | PAGE_NX)
+        .ok_or("usercopy: map page0 failed")?;
+    let pa1 = space
+        .map_new_page(va + PAGE_SIZE, PAGE_USER | PAGE_WRITABLE | PAGE_NX)
+        .ok_or("usercopy: map page1 failed")?;
+    space
+        .write_bytes(va + PAGE_SIZE - 8, &[0x11u8; 8])
+        .map_err(|_| "usercopy: seed page0 failed")?;
+    space
+        .write_bytes(va + PAGE_SIZE, &[0x22u8; 24])
+        .map_err(|_| "usercopy: seed page1 failed")?;
+
+    let mut out = [0u8; 32];
+    crate::syscalls::user::copy_from_user(&space, va + PAGE_SIZE - 8, &mut out)
+        .map_err(|_| "usercopy: valid cross-page read failed")?;
+    if out[..8] != [0x11u8; 8] || out[8..32] != [0x22u8; 24] {
+        return Err("usercopy: cross-page read content mismatch");
+    }
+
+    // Simulate a mapping change after the first page would have been checked by
+    // an old check-then-copy implementation.
+    if space.unmap_page(va + PAGE_SIZE) != Some(pa1) {
+        return Err("usercopy: unmap page1 mismatch");
+    }
+    let err = crate::syscalls::user::copy_from_user(&space, va + PAGE_SIZE - 8, &mut out)
+        .err()
+        .ok_or("usercopy: unmapped second page was readable")?;
+    if err != STATUS_ACCESS_VIOLATION {
+        return Err("usercopy: wrong error for unmapped page");
+    }
+
+    // Write path: read-only second page must fail at access time.
+    let pa1b = space
+        .map_new_page(va + PAGE_SIZE, PAGE_USER | PAGE_NX)
+        .ok_or("usercopy: remap readonly page1 failed")?;
+    let err = crate::syscalls::user::copy_to_user(&space, va + PAGE_SIZE - 8, &[0x33u8; 32])
+        .err()
+        .ok_or("usercopy: readonly second page was writable")?;
+    if err != STATUS_ACCESS_VIOLATION {
+        return Err("usercopy: wrong error for readonly page");
+    }
+
+    // Cleanup.
+    if space.unmap_page(va + PAGE_SIZE) != Some(pa1b) {
+        return Err("usercopy: cleanup page1 mismatch");
+    }
+    if space.unmap_page(va) != Some(pa0) {
+        return Err("usercopy: cleanup page0 mismatch");
+    }
+    teardown::destroy_space(&space);
+    Ok(())
+}

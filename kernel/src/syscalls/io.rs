@@ -66,8 +66,8 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
                     let count = ((length - offset) as usize).min(CHUNK_SIZE);
                     let source = buffer_va + offset;
                     let mut chunk = [0u8; CHUNK_SIZE];
-                    if state.space.read_bytes(source, &mut chunk[..count]).is_err() {
-                        return Outcome::Status(STATUS_ACCESS_VIOLATION);
+                    if let Err(status) = user::copy_from_user(&state.space, source, &mut chunk[..count]) {
+                        return Outcome::Status(status);
                     }
                     let file_handle = ht::get_mut(&mut state.handles, handle as usize);
                     match file_handle {
@@ -161,8 +161,8 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     while offset < length {
         let count = ((length - offset) as usize).min(CHUNK_SIZE);
         let source = buffer_va + offset;
-        if state.space.read_bytes(source, &mut chunk[..count]).is_err() {
-            return Outcome::Status(STATUS_ACCESS_VIOLATION);
+        if let Err(status) = user::copy_from_user(&state.space, source, &mut chunk[..count]) {
+            return Outcome::Status(status);
         }
         crate::console::write_bytes(&chunk[..count]);
         offset += count as u64;
@@ -181,7 +181,7 @@ pub fn write_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
 pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     let handle = frame.r10;
     if handle == HANDLE_STDIN as u64 {
-        return read_stdin(state, frame);
+        return Outcome::Status(STATUS_INVALID_PARAMETER);
     }
     let readable = match ht::get(&state.handles, handle as usize) {
         Some(ht::Handle::File(file)) => file.readable,
@@ -280,40 +280,63 @@ pub fn read_file(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     Outcome::Status(STATUS_SUCCESS)
 }
 
-/// Blocking read from COM2 serial input. QEMU feeds bytes through a chardev
-/// socket attached to COM2; this function polls COM2's line status register
-/// and halts while waiting. Interrupts stay enabled so IRQ0 (timer) can fire.
-fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
-    let iosb_va = match user::stack_arg(&state.space, frame, 5) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
+/// Blocking read from COM2 serial input.
+///
+/// The process table lock is released while waiting so other CPUs can still
+/// dispatch syscalls. This process stays owned by the current CPU, so it is
+/// not reaped or scheduled elsewhere during the wait. COM2 polling is
+/// serialized with a small lock so CPUs do not race on the same byte.
+static STDIN_POLL_LOCK: spin::Mutex<()> = spin::Mutex::new(());
+
+pub fn read_stdin_blocking(
+    processes: spin::MutexGuard<'static, alloc::vec::Vec<super::Process>>,
+    current_idx: usize,
+    frame: &SyscallFrame,
+) -> (Outcome, spin::MutexGuard<'static, alloc::vec::Vec<super::Process>>, usize) {
+    let (buffer_va, iosb_va, length, pid) = {
+        let process = &processes[current_idx];
+        let state = &process.state;
+        let iosb_va = match user::stack_arg(&state.space, frame, 5) {
+            Ok(value) => value,
+            Err(status) => return (Outcome::Status(status), processes, current_idx),
+        };
+        let buffer_va = match user::stack_arg(&state.space, frame, 6) {
+            Ok(value) => value,
+            Err(status) => return (Outcome::Status(status), processes, current_idx),
+        };
+        // `Length` is a 32-bit parameter; mask the slot (TASK-05).
+        let length = match user::stack_arg_u32(&state.space, frame, 7) {
+            Ok(value) => value as u64,
+            Err(status) => return (Outcome::Status(status), processes, current_idx),
+        };
+        if length > MAX_WRITE {
+            return (Outcome::Status(STATUS_INVALID_PARAMETER), processes, current_idx);
+        }
+        if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, true) {
+            return (Outcome::Status(status), processes, current_idx);
+        }
+        if let Err(status) =
+            user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true)
+        {
+            return (Outcome::Status(status), processes, current_idx);
+        }
+        (buffer_va, iosb_va, length, process.pid)
     };
-    let buffer_va = match user::stack_arg(&state.space, frame, 6) {
-        Ok(value) => value,
-        Err(status) => return Outcome::Status(status),
-    };
-    // `Length` is a 32-bit parameter; mask the slot (TASK-05).
-    let length = match user::stack_arg_u32(&state.space, frame, 7) {
-        Ok(value) => value as u64,
-        Err(status) => return Outcome::Status(status),
-    };
-    // Zero length succeeds immediately with zero bytes read, matching the
-    // other read paths and the documented Win32 behaviour (TASK-05).
-    if length > MAX_WRITE {
-        return Outcome::Status(STATUS_INVALID_PARAMETER);
-    }
-    if let Err(status) = user::check_range(&state.space, buffer_va, length as usize, true) {
-        return Outcome::Status(status);
-    }
-    if let Err(status) = user::check_range(&state.space, iosb_va, IO_STATUS_BLOCK_SIZE, true) {
-        return Outcome::Status(status);
-    }
 
     let mut buffer = alloc::vec![0u8; length as usize];
     let mut read = 0usize;
     let start_tick = crate::arch::interrupts::TICKS.load(Ordering::Relaxed);
-    // SAFETY: COM2 is a fixed legacy port; reading LSR/RDR is safe. IRQ0 is
-    // enabled so the PIT tick keeps running while we halt waiting for input.
+
+    // Release the process table lock while waiting for input. The process is
+    // owned by this CPU, so it cannot be scheduled away or reaped.
+    drop(processes);
+
+    // Wait for input without holding PROCESSES. The stdin poll lock prevents
+    // two CPUs from consuming the same COM2 byte.
+    let poll_guard = STDIN_POLL_LOCK.lock();
+    let mut timeout = false;
+    // SAFETY: COM2 is a fixed legacy port; reading LSR/RDR is safe. IRQs
+    // stay enabled so PIT ticks advance while we halt.
     unsafe {
         core::arch::asm!("sti", options(nomem, nostack));
         while read < buffer.len() {
@@ -323,41 +346,40 @@ fn read_stdin(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
             } else {
                 let now = crate::arch::interrupts::TICKS.load(Ordering::Relaxed);
                 if now.wrapping_sub(start_tick) >= STDIN_READ_TIMEOUT_TICKS {
-                    // Input never arrived within the bound: fail the read
-                    // quickly (STATUS_IO_ERROR) so `ReadFile` fails and the
-                    // guest prints the detectable `STDIN_FAIL` marker instead
-                    // of waiting until the global QEMU timeout kills the
-                    // machine. This makes the stdin test deterministic across
-                    // both QEMU execution paths.
-                    core::arch::asm!("cli", options(nomem, nostack));
-                    crate::kprintln!(
-                        "[stdin] read timeout after {} ticks, {} of {} bytes read",
-                        STDIN_READ_TIMEOUT_TICKS,
-                        read,
-                        buffer.len()
-                    );
-                    return Outcome::Status(STATUS_IO_ERROR);
+                    timeout = true;
+                    break;
                 }
-                // USB HID reports arrive asynchronously from the host
-                // controllers; poll them while the process waits for COM2 so
-                // keyboard input is delivered even while blocked here.
                 crate::usb::usb_poll();
                 crate::arch::hlt();
             }
         }
         core::arch::asm!("cli", options(nomem, nostack));
     }
+    drop(poll_guard);
 
+    // Reacquire process table lock and re-resolve the process index.
+    let mut processes = super::lock_processes();
+    let idx = super::find_process_index(&processes, pid).unwrap_or(current_idx);
+    if timeout {
+        crate::kprintln!(
+            "[stdin] read timeout after {} ticks, {} of {} bytes read",
+            STDIN_READ_TIMEOUT_TICKS,
+            read,
+            buffer.len()
+        );
+        return (Outcome::Status(STATUS_IO_ERROR), processes, idx);
+    }
+    let state = &mut processes[idx].state;
     if let Err(status) = user::write_bytes(&state.space, buffer_va, &buffer[..read]) {
-        return Outcome::Status(status);
+        return (Outcome::Status(status), processes, idx);
     }
     let mut iosb = [0u8; IO_STATUS_BLOCK_SIZE];
     iosb[0..4].copy_from_slice(&(STATUS_SUCCESS as u32).to_le_bytes());
     iosb[8..16].copy_from_slice(&(read as u64).to_le_bytes());
     if let Err(status) = user::write_bytes(&state.space, iosb_va, &iosb) {
-        return Outcome::Status(status);
+        return (Outcome::Status(status), processes, idx);
     }
-    Outcome::Status(STATUS_SUCCESS)
+    (Outcome::Status(STATUS_SUCCESS), processes, idx)
 }
 
 /// `NtClose(Handle)` — closes table handles; standard handles are accepted.
@@ -378,10 +400,15 @@ pub fn close_handle(state: &mut ProcessState, frame: &SyscallFrame) -> Outcome {
     }
     // Free the volume_files slot so a CreateFile/CloseFile loop cannot leak
     // kernel memory (audit finding 15).
-    if let Some(ht::Handle::File(ht::FileObject { backing: ht::FileBacking::Volume(index), .. })) =
-        &removed
+    if let Some(ht::Handle::File(ht::FileObject {
+        backing: ht::FileBacking::Volume(index),
+        ..
+    })) = &removed
     {
         state.volume_files[*index] = None;
+    }
+    if let Some(ht::Handle::Socket(id)) = &removed {
+        let _ = crate::net::socket::close(*id);
     }
     for thread in &mut state.threads {
         if thread.state != crate::sched::thread::ThreadState::Blocked {

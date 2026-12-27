@@ -28,6 +28,12 @@ YYYY-MM-DD` heading that matches its git tag exactly.
 
 ## [Unreleased]
 
+### Changed
+
+- Socket syscalls (`NtCreateSocket..NtCloseSocket`, SSN `0x1F..0x25`) now use
+  NT-style contracts: NTSTATUS return, process-owned socket handles, and out
+  pointers for created handle/byte counts; docs synced.
+
 ### Added
 
 - TASK-14 Phase A virtual-memory areas (VMA) and allocator semantics:

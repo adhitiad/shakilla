@@ -176,6 +176,18 @@ impl Volume<AnyBlock> {
         if buffer.is_empty() {
             return Ok(0);
         }
+        if offset > file.size as u64 {
+            let mut gap = file.size as u64;
+            let zero = [0u8; SECTOR_SIZE];
+            while gap < offset {
+                let n = ((offset - gap) as usize).min(zero.len());
+                let wrote = self.write(file, gap, &zero[..n])?;
+                if wrote == 0 {
+                    return Err(BlockError::DeviceError);
+                }
+                gap += wrote as u64;
+            }
+        }
         let new_end = offset + buffer.len() as u64;
         let sector_bytes =
             (self.geometry.sectors_per_cluster as usize) * SECTOR_SIZE;
@@ -224,6 +236,7 @@ impl Volume<AnyBlock> {
         let mut buf_offset = 0;
         let mut cur_offset_in_cluster = offset % (sector_bytes as u64);
         let mut cc = cur_cluster;
+        let mut pending_link: Option<(u32, u32)> = None;
         while buf_offset < buffer.len() {
             let sector = cluster_to_sector(&self.geometry, cc);
             let mut sector_bufs: Vec<[u8; SECTOR_SIZE]> = Vec::new();
@@ -248,6 +261,12 @@ impl Volume<AnyBlock> {
                 sector_arr.copy_from_slice(&cluster_buf[off..off + SECTOR_SIZE]);
                 self.device.write_sector(sector + s, &sector_arr)?;
             }
+            self.device.flush()?;
+            if let Some((prev, newc)) = pending_link.take() {
+                // Link only after new cluster data is durable.
+                write_fat_entry(&mut self.device, &self.geometry, prev, newc)?;
+                self.device.flush()?;
+            }
             written += take;
             buf_offset += take;
             cur_offset_in_cluster = 0;
@@ -261,8 +280,10 @@ impl Volume<AnyBlock> {
                 if next < 2 || eoc {
                     let new_cluster =
                         find_free_cluster(&mut self.device, &self.geometry, 2)?;
-                    write_fat_entry(&mut self.device, &self.geometry, cc, new_cluster)?;
+                    // Reserve new cluster as EOC before linking it into the live chain.
                     write_fat_entry(&mut self.device, &self.geometry, new_cluster, FAT_EOC)?;
+                    self.device.flush()?;
+                    pending_link = Some((cc, new_cluster));
                     cc = new_cluster;
                 } else {
                     cc = next;
@@ -297,8 +318,8 @@ impl Volume<AnyBlock> {
         let Some(loc) = find_entry_location(&mut self.device, &self.geometry, name)? else {
             return self.create_new(name);
         };
+        let old_cluster = loc.entry.first_cluster;
         // Allocate new cluster chain first; then switch dir entry in place.
-        // Old cluster chain is leaked on crash (minimal limitation, no free-chain walk).
         let cluster = find_free_cluster(&mut self.device, &self.geometry, 2)?;
         write_fat_entry(&mut self.device, &self.geometry, cluster, FAT_EOC)?;
         self.device.flush()?;
@@ -315,6 +336,8 @@ impl Volume<AnyBlock> {
         e[31] = 0;
         self.device.write_sector(loc.sector, &buf)?;
         self.device.flush()?;
+        // Free old chain after new dir entry is durable.
+        self.free_chain(old_cluster)?;
         Ok(OpenFile {
             first_cluster: cluster,
             offset: 0,
@@ -322,6 +345,20 @@ impl Volume<AnyBlock> {
             directory: false,
             name: name.to_string(),
         })
+    }
+
+    fn free_chain(&mut self, mut cluster: u32) -> Result<(), BlockError> {
+        let max = self.geometry.cluster_count + 2;
+        let mut seen = 0u32;
+        while cluster >= 2 && cluster < max && seen <= max {
+            let next = read_fat_entry(&mut self.device, &self.geometry, cluster)?;
+            write_fat_entry(&mut self.device, &self.geometry, cluster, 0)?;
+            let eoc = if self.geometry.fat12 { next >= 0xFF8 } else { next >= 0xFFF8 };
+            if eoc || next < 2 { break; }
+            cluster = next;
+            seen += 1;
+        }
+        self.device.flush()
     }
 
     fn create_new(&mut self, name: &str) -> Result<OpenFile, BlockError> {
@@ -332,6 +369,13 @@ impl Volume<AnyBlock> {
 
         let needs = needs_lfn(name);
         let name83 = if needs { to_83(name) } else { name.to_string() };
+        let lfn_units: Vec<u16> = if needs { name.encode_utf16().collect() } else { Vec::new() };
+        let lfn_chunks: Vec<Vec<u16>> = if needs {
+            lfn_units.chunks(13).map(|c| c.to_vec()).collect()
+        } else {
+            Vec::new()
+        };
+        let needed_slots = 1 + lfn_chunks.len();
         let checksum = if needs {
             let mut tmp = [0u8; SECTOR_SIZE];
             write_dir_entry_83(&mut tmp, 0, &name83, 0, 0, false)?;
@@ -340,38 +384,33 @@ impl Volume<AnyBlock> {
             0
         };
 
-        let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty()).collect();
-        let (parent_cluster, _) = if parts.len() > 1 {
-            let parent_path = parts[..parts.len() - 1].join("/");
-            let parent_loc = find_entry_location(&mut self.device, &self.geometry, &parent_path)?;
-            match parent_loc {
-                Some(l) if l.entry.directory => (l.entry.first_cluster, parts.last().copied().unwrap_or("")),
-                _ => (0, parts.last().copied().unwrap_or("")),
-            }
-        } else {
-            (0, parts.last().copied().unwrap_or(""))
-        };
-
-        let slot = match find_dir_slot(&mut self.device, &self.geometry, parent_cluster)? {
+        // Root-only volume (subdirs rejected by open/create). Keep behavior explicit.
+        if name.contains('/') {
+            return Err(BlockError::NotReady);
+        }
+        let parent_cluster = 0u32;
+        let slot = match find_dir_slot(&mut self.device, &self.geometry, parent_cluster, needed_slots)? {
             Some(s) => s,
             None => return Err(BlockError::NotReady),
         };
+        // slot.1 is the 8.3 entry offset (end of contiguous run).
+        let run_start = slot.1
+            .checked_sub((needed_slots - 1) * 32)
+            .ok_or(BlockError::NotReady)?;
 
         let mut buf = [0u8; SECTOR_SIZE];
         self.device.read_sector(slot.0, &mut buf)?;
 
         if needs {
-            let units: Vec<u16> = name.encode_utf16().collect();
-            let chunks: Vec<Vec<u16>> = units.chunks(13).map(|c| c.to_vec()).collect();
-            let lfn_count = chunks.len();
-            // Start writing LFN entries at slot.1 - 32 (the slot before the 8.3
-            // entry), so the last LFN entry is not overwritten by the 8.3 entry.
-            let mut offset = slot.1.checked_sub(32).ok_or(BlockError::NotReady)?;
-            for (idx, chunk) in chunks.iter().enumerate().rev() {
-                let seq = (lfn_count - idx) as u8;
-                let last = idx == lfn_count - 1;
-                write_lfn_entry(&mut buf, offset, seq, last, chunk, checksum)?;
-                offset = offset.checked_sub(32).ok_or(BlockError::NotReady)?;
+            // LFN entries are stored before 8.3: first on disk is highest seq
+            // (LAST flag), last before 8.3 is seq 1.
+            let n = lfn_chunks.len();
+            let mut offset = run_start;
+            for seq in (1..=n).rev() {
+                let chunk = &lfn_chunks[seq - 1];
+                let last = seq == n;
+                write_lfn_entry(&mut buf, offset, seq as u8, last, chunk, checksum)?;
+                offset += 32;
             }
         }
         write_dir_entry_83(
@@ -399,7 +438,7 @@ impl Volume<AnyBlock> {
         let name83 = to_83(&file.name);
         let loc = match find_entry_location(&mut self.device, &self.geometry, &name83)? {
             Some(l) => l,
-            None => return Ok(()),
+            None => return Err(BlockError::DeviceError),
         };
         let mut buf = [0u8; SECTOR_SIZE];
         self.device.read_sector(loc.sector, &mut buf)?;

@@ -92,13 +92,11 @@ impl<'a> StringArena<'a> {
         let buffer = self.cursor;
         let mut offset = 0u64;
         for unit in text.encode_utf16() {
-            self.space
-                .write_u16(buffer + offset, unit)
+            crate::syscalls::user::write_u16(self.space,buffer + offset, unit)
                 .map_err(|_| "failed to write user string")?;
             offset += 2;
         }
-        self.space
-            .write_u16(buffer + offset, 0)
+        crate::syscalls::user::write_u16(self.space,buffer + offset, 0)
             .map_err(|_| "failed to write string terminator")?;
         self.cursor += bytes as u64;
         Ok(UnicodeStringInfo {
@@ -114,17 +112,13 @@ fn write_unicode_string_header(
     at: u64,
     info: UnicodeStringInfo,
 ) -> Result<(), &'static str> {
-    space
-        .write_u16(at, info.length)
+    crate::syscalls::user::write_u16(space,at, info.length)
         .map_err(|_| "failed to write UNICODE_STRING.Length")?;
-    space
-        .write_u16(at + 2, info.maximum_length)
+    crate::syscalls::user::write_u16(space,at + 2, info.maximum_length)
         .map_err(|_| "failed to write UNICODE_STRING.MaximumLength")?;
-    space
-        .write_u32(at + 4, 0)
+    crate::syscalls::user::write_u32(space,at + 4, 0)
         .map_err(|_| "failed to write UNICODE_STRING padding")?;
-    space
-        .write_u64(at + 8, info.buffer)
+    crate::syscalls::user::write_u64(space,at + 8, info.buffer)
         .map_err(|_| "failed to write UNICODE_STRING.Buffer")?;
     Ok(())
 }
@@ -166,56 +160,42 @@ pub fn setup_process(
 
     // Initial return address slot so RSP % 16 == 8 at the PE entry point.
     let initial_rsp = STACK_TOP - 8;
-    space
-        .write_u64(initial_rsp, 0)
+    crate::syscalls::user::write_u64(space,initial_rsp, 0)
         .map_err(|_| "failed to initialize user stack")?;
 
     // TEB
-    space
-        .write_u64(TEB_ADDR + TEB_STACK_BASE, STACK_TOP)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_STACK_BASE, STACK_TOP)
         .map_err(|_| "failed to write TEB.StackBase")?;
-    space
-        .write_u64(TEB_ADDR + TEB_STACK_LIMIT, STACK_BASE)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_STACK_LIMIT, STACK_BASE)
         .map_err(|_| "failed to write TEB.StackLimit")?;
-    space
-        .write_u64(TEB_ADDR + TEB_SELF, TEB_ADDR)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_SELF, TEB_ADDR)
         .map_err(|_| "failed to write TEB.Self")?;
-    space
-        .write_u64(TEB_ADDR + TEB_UNIQUE_PROCESS, process_id)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_UNIQUE_PROCESS, process_id)
         .map_err(|_| "failed to write TEB.ClientId.UniqueProcess")?;
-    space
-        .write_u64(TEB_ADDR + TEB_UNIQUE_THREAD, thread_id)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_UNIQUE_THREAD, thread_id)
         .map_err(|_| "failed to write TEB.ClientId.UniqueThread")?;
-    space
-        .write_u64(TEB_ADDR + TEB_PEB, PEB_ADDR)
+    crate::syscalls::user::write_u64(space,TEB_ADDR + TEB_PEB, PEB_ADDR)
         .map_err(|_| "failed to write TEB.ProcessEnvironmentBlock")?;
 
     // PEB
-    space
-        .write_u64(PEB_ADDR + PEB_IMAGE_BASE, exe_base)
+    crate::syscalls::user::write_u64(space,PEB_ADDR + PEB_IMAGE_BASE, exe_base)
         .map_err(|_| "failed to write PEB.ImageBaseAddress")?;
-    space
-        .write_u64(PEB_ADDR + PEB_PROCESS_PARAMETERS, PARAMS_ADDR)
+    crate::syscalls::user::write_u64(space,PEB_ADDR + PEB_PROCESS_PARAMETERS, PARAMS_ADDR)
         .map_err(|_| "failed to write PEB.ProcessParameters")?;
 
     // RTL_USER_PROCESS_PARAMETERS
-    space
-        .write_u32(PARAMS_ADDR + PARAMS_MAX_LENGTH, 0x400)
+    crate::syscalls::user::write_u32(space,PARAMS_ADDR + PARAMS_MAX_LENGTH, 0x400)
         .map_err(|_| "failed to write ProcessParameters")?;
-    space
-        .write_u32(PARAMS_ADDR + PARAMS_LENGTH, 0x400)
+    crate::syscalls::user::write_u32(space,PARAMS_ADDR + PARAMS_LENGTH, 0x400)
         .map_err(|_| "failed to write ProcessParameters")?;
-    space
-        .write_u64(PARAMS_ADDR + PARAMS_STD_INPUT, shakilla_abi::HANDLE_STDIN as u64)
+    crate::syscalls::user::write_u64(space,PARAMS_ADDR + PARAMS_STD_INPUT, shakilla_abi::HANDLE_STDIN as u64)
         .map_err(|_| "failed to write ProcessParameters")?;
-    space
-        .write_u64(
+    crate::syscalls::user::write_u64(space,
             PARAMS_ADDR + PARAMS_STD_OUTPUT,
             shakilla_abi::HANDLE_STDOUT as u64,
         )
         .map_err(|_| "failed to write ProcessParameters")?;
-    space
-        .write_u64(
+    crate::syscalls::user::write_u64(space,
             PARAMS_ADDR + PARAMS_STD_ERROR,
             shakilla_abi::HANDLE_STDERR as u64,
         )

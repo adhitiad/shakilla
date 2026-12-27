@@ -86,7 +86,7 @@ pub(crate) fn ensure_disk_img() -> Result<PathBuf> {
 fn create_fat12_image(path: &Path, size_bytes: usize) -> Result<()> {
     let total_sectors = size_bytes / SECTOR_SIZE;
     let total_sectors_u64 = total_sectors as u64;
-    let sectors_per_cluster: u8 = 1;
+    let sectors_per_cluster: u8 = 4;
     let reserved_sectors: u16 = 1;
     let num_fats: u8 = 2;
     let root_entry_count: u16 = 224;
@@ -161,6 +161,69 @@ fn create_fat12_image(path: &Path, size_bytes: usize) -> Result<()> {
         fat[2] = 0xFF; // End-of-chain marker for cluster 1
     }
 
+    // Pre-create a long-LFN file for end-to-end volume read tests.
+    // sectors_per_cluster > 1 is exercised by the FAT geometry above.
+    let long_name = "LONGNAME_MULTIENTRY_TEST_FILE.TXT";
+    let short_name = b"LONGNA~1TXT"; // 11-byte 8.3
+    let file_data = b"LFN_MULTI_CLUSTER_OK";
+    // place file in first data cluster (cluster 2)
+    let root_dir_sectors = ((root_entry_count as u32 * 32 + SECTOR_SIZE as u32 - 1)
+        / SECTOR_SIZE as u32) as usize;
+    let data_start_sector = reserved_sectors as usize + (num_fats as usize * sectors_per_fat as usize) + root_dir_sectors;
+    let cluster2_off = data_start_sector * SECTOR_SIZE;
+    img[cluster2_off..cluster2_off + file_data.len()].copy_from_slice(file_data);
+    // FAT entry for cluster 2 = EOC
+    for fat_idx in 0..num_fats {
+        let fat_start = fat_offset + fat_idx as usize * fat_size;
+        let off = fat_start + 3; // cluster 2 entry in FAT12 (offset 3)
+        // cluster 2 is even: low 12 bits at bytes 3..4
+        let existing = u16::from_le_bytes([img[off], img[off + 1]]);
+        let val = (existing & 0xF000) | 0x0FFF;
+        let bytes = val.to_le_bytes();
+        img[off] = bytes[0];
+        img[off + 1] = bytes[1];
+    }
+    // root dir entry: LFN entries then 8.3
+    let root_off = (reserved_sectors as usize + (num_fats as usize * sectors_per_fat as usize)) * SECTOR_SIZE;
+    let name_units: Vec<u16> = long_name.encode_utf16().collect();
+    let chunks: Vec<Vec<u16>> = name_units.chunks(13).map(|c| c.to_vec()).collect();
+    // checksum of short name
+    let mut sum: u8 = 0;
+    for &b in short_name.iter() {
+        sum = ((sum & 1) << 7).wrapping_add(sum >> 1).wrapping_add(b);
+    }
+    let checksum = sum;
+    let n = chunks.len();
+    let mut entry_off = root_off;
+    for seq in (1..=n).rev() {
+        let chunk = &chunks[seq - 1];
+        let mut e = [0u8; 32];
+        e[0] = if seq == n { 0x40 | (seq as u8) } else { seq as u8 };
+        e[11] = 0x0F;
+        e[13] = checksum;
+        let slots = [(1usize,5usize),(14,6),(28,2)];
+        let mut ui = 0usize;
+        for (start,count) in slots {
+            for j in 0..count {
+                let v = if ui < chunk.len() { chunk[ui] } else if ui == chunk.len() { 0x0000 } else { 0xFFFF };
+                let b = v.to_le_bytes();
+                e[start + j*2] = b[0];
+                e[start + j*2 + 1] = b[1];
+                ui += 1;
+            }
+        }
+        img[entry_off..entry_off+32].copy_from_slice(&e);
+        entry_off += 32;
+    }
+    // 8.3 entry
+    let mut e = [0u8; 32];
+    e[0..11].copy_from_slice(short_name);
+    e[11] = 0x20; // archive
+    e[26..28].copy_from_slice(&2u16.to_le_bytes()); // first cluster
+    let sz = file_data.len() as u32;
+    e[28..32].copy_from_slice(&sz.to_le_bytes());
+    img[entry_off..entry_off+32].copy_from_slice(&e);
+
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(path, &img)?;
     Ok(())
@@ -208,6 +271,16 @@ pub fn build_userland_and_initramfs() -> Result<()> {
         .arg(&import_lib);
     run_command(&mut cmd, "dlltool (kernel32 import library)")?;
 
+    let ntdll_import_lib = samples_dir.join("libntdll.a");
+    let ntdll_def_file = root.join("crates").join("wincompat").join("ntdll").join("ntdll.def");
+    let dlltool = find_tool("dlltool")?;
+    let mut cmd = Command::new(dlltool);
+    cmd.args(["-m", "i386:x86-64", "-k", "-d"])
+        .arg(&ntdll_def_file)
+        .arg("-l")
+        .arg(&ntdll_import_lib);
+    run_command(&mut cmd, "dlltool (ntdll import library)")?;
+
     let gcc = find_tool("gcc")?;
     let samples = root.join("userland").join("samples");
     let sample_source = samples.join("hello.c");
@@ -244,7 +317,8 @@ pub fn build_userland_and_initramfs() -> Result<()> {
     .arg(&conformance_net_source)
     .arg(&conformance_vol_source)
     .arg(format!("-L{}", samples_dir.display()))
-    .arg("-lkernel32");
+    .arg("-lkernel32")
+    .arg("-lntdll");
     run_command(&mut cmd, "gcc (sample hello.exe)")?;
 
     let ntdll_data = std::fs::read(&ntdll)?;

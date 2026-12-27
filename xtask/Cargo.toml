@@ -11,4 +11,4 @@ clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 # Internal workspace crate (MIT, dependency-free): lets the TLS fixture
 # generator self-validate its output with the same parser the kernel uses.
-shakilla-pe = { path = "../crates/pe" }
+shakilla-pe = { version = "0.0.1-alpha", path = "../crates/pe" }

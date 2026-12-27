@@ -14,7 +14,7 @@ the current status.
 | --- | --- | --- |
 | 1. Standalone `no_std` kernel | `kernel/` (arch, memory, scheduler, syscalls) | Implemented: paging, frame allocator, kernel heap, cooperative/syscall-bound scheduler, spinlocks. Synchronization covers events and thread/process waits; mutexes and richer object semantics are missing. |
 | 2. PE/COFF loader | `crates/pe/` + `kernel/src/loader/` | Implemented for PE32+ x86_64: header validation, section mapping, base relocations, import resolution by name/ordinal, TLS-callback invocation (`loader/tls.rs`, verified end-to-end by the hand-built `Apps/tls_fixture.exe` — see the PE loader section). Forwarded exports, delay-load imports, bound imports and API sets are not implemented (images advertising them are rejected). |
-| 3. NT/Win32 compatibility | `crates/wincompat/ntdll`, `crates/wincompat/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x1C`, console/files/thread/memory/TLS/event/VEH/process APIs, generation-tagged handle tables and process/thread lifecycle (TASK-06). `kernelbase`, APCs, object reference counting and most Win32 surface are missing. |
+| 3. NT/Win32 compatibility | `crates/wincompat/ntdll`, `crates/wincompat/kernel32`, `kernel/src/syscalls/` | Implemented subset: Shakilla SSNs `0x00..0x25` (with reserved gaps documented in ABI), console/files/thread/memory/TLS/event/VEH/process APIs, generation-tagged handle tables and process/thread lifecycle (TASK-06). `kernelbase`, APCs, object reference counting and most Win32 surface are missing. |
 | 4. ABI and execution environment | `kernel/src/arch/`, `kernel/src/win/environment.rs`, `kernel/src/sched/` | Implemented: Microsoft x64 ABI (`extern "system"`), TEB/PEB/`RTL_USER_PROCESS_PARAMETERS`, per-thread stacks/TEBs, ring-3 entry and `SYSRET`. SEH/unwind and full PEB coverage are missing; TLS-callback invocation is verified end-to-end (TASK-04 fixture image, `TLS_CALLBACK_OK` marker). |
 
 Per-subsystem status with its evidence, last verified commit and review cadence
@@ -453,12 +453,19 @@ process: 16384 handles (`win/handles.rs`), 256 TLS slots, 64 processes
 | `0x1C` | `NtQueryValueKey` | `(KeyHandle, ValueName, Class, Buffer, Length, ResultLength*)` | Reads a value back from an in-memory registry key; the byte count is written to the `PULONG ResultLength` argument. Not exercised by the automated test suite. |
 | `0x1D` | `NtSetInformationFile` | `(FileHandle, IoStatusBlock*, FileInformation*, Length, FileInformationClass)` | Supports `FilePositionInformation` (class 4, 8 bytes): sets the absolute read/write byte offset of an opened file handle (seek). All other classes return `STATUS_INVALID_INFO_CLASS`; short buffers return `STATUS_BUFFER_TOO_SMALL`. Not exercised by the automated test suite directly; exercised through `kernel32!SetFilePointer` and the persistence conformance checks (`FS_PERSIST_OK`, `FS_DISK_FULL_OK`). |
 | `0x1E` | `NtSetThreadPriority` | `(ThreadHandle, BasePriority)` | Shakilla's simplified native form of `NtSetInformationThread(ThreadPriority)`: sets a thread's base priority in the Windows 0..31 space (clamped) for either `CURRENT_THREAD` or a generation-tagged thread handle in the caller's table. The scheduler selects the highest-priority Ready thread; a lower-priority thread never preempts a higher-priority one. Exercised through `kernel32!SetThreadPriority` by `hello:PRIORITY_OK`. |
+|  x1F | NtCreateSocket | (SocketHandleOut*, Family, Type, Protocol) | Creates a process-owned socket handle (AF_INET, SOCK_STREAM/SOCK_DGRAM; protocol 0 or matching TCP/UDP). On success writes the handle to SocketHandleOut and returns STATUS_SUCCESS. Implemented but not covered by the automated QEMU marker suite. |
+|  x20 | NtBindSocket | (SocketHandle, Addr, AddrLen) | Binds a socket handle to a local IPv4 port (copies AddrLen bytes from user; 1..=256). No port-conflict check yet. |
+|  x21 | NtListenSocket | (SocketHandle, Backlog) | Minimal listen stub: requires bound non-zero local TCP socket; rejects UDP. No accept queue. |
+|  x22 | NtConnectSocket | (SocketHandle, Addr, AddrLen) | Stores remote IPv4/port and assigns ephemeral local port if needed. No TCP handshake/state machine yet. |
+|  x23 | NtSend | (SocketHandle, Buf, Len, BytesSentOut*) | Sends UDP datagram through the net stack; TCP returns STATUS_NOT_SUPPORTED. On success writes sent byte count to BytesSentOut. |
+|  x24 | NtReceive | (SocketHandle, Buf, Len, BytesReceivedOut*) | Non-blocking receive stub: returns STATUS_SUCCESS with 0 bytes (no inbound queue/demux yet). |
+|  x25 | NtCloseSocket | (SocketHandle) | Closes a socket handle and its global socket slot. NtClose also accepts socket handles. |
 
 The registry syscalls share one flat, per-process store: case-insensitive
 normalized UTF-16 paths mapping to UTF-16 values, bounded to 1024 keys and 256
 UTF-16 units per path/value. There is no persistence and no Win32 wrapper.
 
-`crates/abi/src/lib.rs` holds the SSNs, NTSTATUS values, handle constants and
+`crates/abi/src/lib.rs` holds the SSNs (including the socket API `0x1F..0x25`), NTSTATUS values, handle constants and
 shared structures; `ntdll.dll` exports a naked syscall stub for every SSN,
 including `NtTerminateProcessEx` (`0x18`) since the K-fix batch.
 

@@ -86,28 +86,46 @@ pub fn init() {
     // Initialize ICMP handlers
 }
 
-/// Process ICMP packet and return echo reply header if ECHO_REQUEST.
+/// Process ICMP packet and return an echo-reply payload when valid.
 #[allow(dead_code)]
-pub fn process_packet(packet: &[u8]) -> Option<(IcmpHeader, [u8; 32])> {
-    if packet.len() < IcmpHeader::SIZE {
+pub fn process_packet(packet: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+    if packet.len() < 8 {
         return None;
     }
-
-    let header: IcmpHeader = unsafe {
-        core::ptr::read(packet.as_ptr() as *const IcmpHeader)
-    };
-
-    match header.type_code {
-        types::ECHO_REQUEST => {
-            // Prepare echo reply
-            let mut reply_data = [0u8; 32];
-            reply_data[0] = types::ECHO_REPLY;
-            reply_data[1] = header.code;
-            let checksum = header.calculate_checksum();
-            reply_data[2] = (checksum >> 8) as u8;
-            reply_data[3] = checksum as u8;
-            Some((header, reply_data))
-        }
-        _ => None,
+    if packet[0] != types::ECHO_REQUEST || packet[1] != 0 {
+        return None;
     }
+    // Verify checksum over full ICMP message.
+    let mut sum: u32 = 0;
+    let mut i = 0usize;
+    while i + 1 < packet.len() {
+        sum += u32::from(packet[i]) << 8 | u32::from(packet[i + 1]);
+        i += 2;
+    }
+    if i < packet.len() {
+        sum += u32::from(packet[i]) << 8;
+    }
+    if super::fold_checksum(sum) != 0 {
+        return None;
+    }
+    let mut reply = alloc::vec![0u8; packet.len()];
+    reply.copy_from_slice(packet);
+    reply[0] = types::ECHO_REPLY;
+    reply[1] = 0;
+    reply[2] = 0;
+    reply[3] = 0;
+    // Checksum over reply (type changed, checksum zeroed).
+    let mut csum: u32 = 0;
+    let mut j = 0usize;
+    while j + 1 < reply.len() {
+        csum += u32::from(reply[j]) << 8 | u32::from(reply[j + 1]);
+        j += 2;
+    }
+    if j < reply.len() {
+        csum += u32::from(reply[j]) << 8;
+    }
+    let checksum = super::fold_checksum(csum);
+    reply[2] = (checksum >> 8) as u8;
+    reply[3] = (checksum & 0xFF) as u8;
+    Some(reply)
 }

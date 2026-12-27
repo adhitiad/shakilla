@@ -11,4 +11,4 @@ crate-type = ["cdylib"]
 test = false
 
 [dependencies]
-shakilla-abi = { path = "../../abi" }
+shakilla-abi = { version = "0.0.1-alpha", path = "../../abi" }

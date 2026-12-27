@@ -17,7 +17,7 @@ fn status_from_vm_error(error: VmError) -> i32 {
         VmError::InvalidRange | VmError::NotFound | VmError::WrongState | VmError::WrongOrigin => {
             STATUS_INVALID_PARAMETER
         }
-        VmError::Conflict => STATUS_CONFLICTING_ADDRESSES,
+        VmError::Conflict | VmError::PageTable => STATUS_CONFLICTING_ADDRESSES,
         VmError::OutOfMemory => STATUS_NO_MEMORY,
     }
 }

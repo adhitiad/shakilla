@@ -183,22 +183,42 @@ pub fn find_entry_location<B: BlockDevice>(
         let mut found: Option<DirEntryLocation> = None;
         let mut sector = cur_sector;
         let mut sectors_read: u64 = 0;
+        let mut lfn_parts: Vec<String> = Vec::new();
         while sectors_read < max_sectors {
             let mut buf = [0u8; SECTOR_SIZE];
             dev.read_sector(sector, &mut buf)?;
             for i in (0..SECTOR_SIZE).step_by(32) {
                 if buf[i] == 0x00 {
+                    lfn_parts.clear();
                     break;
                 }
                 if buf[i] == 0xE5 {
+                    lfn_parts.clear();
                     continue;
                 }
                 let attr = buf[i + 11];
-                if attr == crate::fs::fat::bpb::ATTR_LFN || attr & crate::fs::fat::bpb::ATTR_VOLUME_ID != 0 {
+                if attr == crate::fs::fat::bpb::ATTR_LFN {
+                    if let Some(p) = lfn_part(&buf[i..]) {
+                        lfn_parts.push(p);
+                    }
+                    continue;
+                }
+                if attr & crate::fs::fat::bpb::ATTR_VOLUME_ID != 0 {
+                    lfn_parts.clear();
                     continue;
                 }
                 let name83 = name83_to_string(&buf[i..i + 11]);
-                if name83.eq_ignore_ascii_case(*part) {
+                let lfn_name = if !lfn_parts.is_empty() {
+                    lfn_parts.reverse();
+                    let combined = lfn_parts.join("");
+                    lfn_parts.clear();
+                    Some(combined)
+                } else {
+                    None
+                };
+                let matched = name83.eq_ignore_ascii_case(*part)
+                    || lfn_name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(*part));
+                if matched {
                     let directory = attr & crate::fs::fat::bpb::ATTR_DIRECTORY != 0;
                     let first_cluster =
                         (u16::from_le_bytes([buf[i + 26], buf[i + 27]]) as u32)
@@ -244,12 +264,16 @@ pub fn find_entry_location<B: BlockDevice>(
     Ok(None)
 }
 
-/// Cari slot kosong di root directory atau subdirectory, mengembalikan (sektor, offset).
+/// Cari run slot kosong kontigu (untuk 8.3 + LFN). Mengembalikan
+/// (sektor, offset_entri_83) tempat `needed` entri berurutan berakhir di
+/// offset_entri_83 dan semuanya kosong.
 pub fn find_dir_slot<B: BlockDevice>(
     dev: &mut B,
     geometry: &FatGeometry,
     first_cluster: u32,
+    needed: usize,
 ) -> Result<Option<(u64, usize)>, BlockError> {
+    let needed = needed.max(1);
     let sector = if first_cluster == 0 {
         geometry.first_root_sector
     } else {
@@ -266,9 +290,22 @@ pub fn find_dir_slot<B: BlockDevice>(
     while sectors_read < max_sectors {
         let mut buf = [0u8; SECTOR_SIZE];
         dev.read_sector(cur_sector, &mut buf)?;
+        let mut run = 0usize;
         for i in (0..SECTOR_SIZE).step_by(32) {
-            if buf[i] == 0x00 || buf[i] == 0xE5 {
-                return Ok(Some((cur_sector, i)));
+            let free = buf[i] == 0x00 || buf[i] == 0xE5;
+            if free {
+                run += 1;
+                if run >= needed {
+                    return Ok(Some((cur_sector, i)));
+                }
+                if buf[i] == 0x00 {
+                    // Rest of directory is free; contiguous from here onward.
+                    // But our run may have started earlier; if not enough, there is no
+                    // later non-free entry in this sector to extend.
+                    // Continue counting in case needed is larger.
+                }
+            } else {
+                run = 0;
             }
         }
         cur_sector += 1;

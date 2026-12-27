@@ -210,6 +210,54 @@ pub fn run(space: &AddressSpace) -> Result<(), &'static str> {
     if frame::free_frames() != baseline {
         return Err("vm property: frame baseline not restored");
     }
+    merge_split_boundaries(space)?;
+    Ok(())
+}
+
+fn merge_split_boundaries(space: &AddressSpace) -> Result<(), &'static str> {
+    let mut list = VmList::new();
+    let a = WINDOW + 0x1000_0000;
+    let b = a + PAGE_SIZE;
+    let c = b + PAGE_SIZE;
+    // Adjacent reservations must not merge (different reservation id).
+    list.reserve(space, a, PAGE_SIZE, PAGE_READWRITE, VmKind::Private)
+        .map_err(|_| "vm merge: reserve a failed")?;
+    list.reserve(space, b, PAGE_SIZE, PAGE_READWRITE, VmKind::Private)
+        .map_err(|_| "vm merge: reserve b failed")?;
+    if list.areas().len() != 2 {
+        return Err("vm merge: adjacent reservations merged");
+    }
+    list.release(space, a).map_err(|_| "vm merge: release a failed")?;
+    list.release(space, b).map_err(|_| "vm merge: release b failed")?;
+
+    // Same reservation: split by decommit then merge by recommit.
+    list.reserve(space, a, PAGE_SIZE * 2, PAGE_READWRITE, VmKind::Private)
+        .map_err(|_| "vm merge: reserve ab failed")?;
+    list.commit(space, a, PAGE_SIZE * 2, PAGE_READWRITE).map_err(|_| "vm merge: commit ab failed")?;
+    if list.areas().len() != 1 {
+        return Err("vm merge: contiguous same-reservation did not coalesce");
+    }
+    list.decommit(space, b, PAGE_SIZE).map_err(|_| "vm split: decommit middle failed")?;
+    if list.areas().len() != 2 {
+        return Err("vm split: decommit did not split");
+    }
+    list.commit(space, b, PAGE_SIZE, PAGE_READWRITE).map_err(|_| "vm split: recommit failed")?;
+    if list.areas().len() != 1 {
+        return Err("vm merge: recommit did not merge");
+    }
+    // Different protect must not merge (separate reservation for c).
+    list.reserve(space, c, PAGE_SIZE, PAGE_READWRITE, VmKind::Private)
+        .map_err(|_| "vm merge: reserve c failed")?;
+    list.commit(space, c, PAGE_SIZE, PAGE_READONLY).map_err(|_| "vm merge: commit c failed")?;
+    if list.areas().len() != 2 {
+        return Err("vm merge: different protect/reservation merged");
+    }
+    // Cleanup.
+    list.release(space, a).map_err(|_| "vm merge: release ab failed")?;
+    list.release(space, c).map_err(|_| "vm merge: release c failed")?;
+    if !list.is_empty() {
+        return Err("vm merge: cleanup not empty");
+    }
     Ok(())
 }
 

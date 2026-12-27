@@ -115,5 +115,6 @@ publishing):
 - [ ] Reproducibility limits are recorded in
       [reproducibility.md](reproducibility.md); no release claims bit-for-bit
       reproducibility.
+- [ ] Release artifacts are signed (cosign/minisign/GPG) and provenance/attestation is published; SHA256SUMS alone is not a signature.
 - [ ] The workflow has been exercised on a disposable prerelease tag before the
       first real release.

@@ -159,23 +159,24 @@ impl TcpConnection {
         (self.cwnd as u32 > unacked) && (self.window as u32 > unacked)
     }
 
-    /// Slow start increases cwnd by 1 segment per ACK.
+    /// Slow start / congestion avoidance (RFC 5681-ish, simplified).
+    /// Not wired to RX/TX yet.
     #[allow(dead_code)]
     pub fn ack_received(&mut self, seg_len: usize) {
+        let mss = (seg_len as u32).max(1);
         match self.state {
             TcpState::Established => {
-                // Congested: cwnd increased past ssthresh
                 if self.cwnd >= self.ssthresh {
-                    // Congestion avoidance: increase cwnd by 1 segment per RTT
-                    self.cwnd += (seg_len as u32 * seg_len as u32) as u32 / self.window as u32;
+                    // Congestion avoidance: approx +MSS per RTT.
+                    self.cwnd = self.cwnd.saturating_add((mss.saturating_mul(mss)) / self.cwnd.max(1));
                 } else {
-                    // Slow start: increase cwnd by 1 segment
-                    self.cwnd += 1;
+                    // Slow start: +MSS per ACK.
+                    self.cwnd = self.cwnd.saturating_add(mss);
                 }
             }
             TcpState::SynReceived => {
                 self.state = TcpState::Established;
-                self.cwnd = 1;
+                self.cwnd = mss;
             }
             _ => {}
         }

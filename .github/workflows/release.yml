@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo install cargo-about --locked --features cli
+          cargo install cargo-about --locked --version 0.9.3 --features cli
           cargo fetch
           cargo about generate THIRD-PARTY-NOTICES.hbs -o THIRD-PARTY-NOTICES.md
 
