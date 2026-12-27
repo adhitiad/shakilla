@@ -26,7 +26,6 @@ const RESP_OFFSET: usize = 512;
 const WAIT_SPINS: u32 = 20_000_000;
 const PFN_ADDRESS_LIMIT: u64 = 1 << 44;
 const MAX_QUEUE_SIZE: u16 = 256;
-
 const CMD_GET_DISPLAY_INFO: u32 = 0x0100;
 const CMD_RESOURCE_CREATE_2D: u32 = 0x0101;
 const CMD_SET_SCANOUT: u32 = 0x0103;
@@ -37,12 +36,6 @@ const RESP_OK_NODATA: u32 = 0x1100;
 const RESP_OK_DISPLAY_INFO: u32 = 0x1101;
 const FORMAT_B8G8R8A8_UNORM: u32 = 1;
 
-const SCANOUT_W: u32 = 64;
-const SCANOUT_H: u32 = 64;
-const SCANOUT_BYTES: usize = (SCANOUT_W * SCANOUT_H * 4) as usize;
-const SCANOUT_RESOURCE_ID: u32 = 1;
-const SCANOUT_ID: u32 = 0;
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct CtrlHdr { type_: u32, flags: u32, fence_id: u64, ctx_id: u32, ring_idx: u8, padding: [u8; 3] }
@@ -51,12 +44,7 @@ pub struct VirtioGpuDriver;
 pub static VIRTIO_GPU_DRIVER: VirtioGpuDriver = VirtioGpuDriver;
 static INSTANCE: Mutex<Option<VirtioGpu>> = Mutex::new(None);
 
-struct VirtioGpu {
-    transport: VirtioTransport,
-    queue: VirtQueue,
-    dma: DmaBuffer,
-    backing: DmaBuffer,
-}
+struct VirtioGpu { transport: VirtioTransport, queue: VirtQueue, dma: DmaBuffer, scanout_fb: Option<DmaBuffer>, scanout_ready: bool }
 
 impl VirtioGpu {
     fn init(mut transport: VirtioTransport, max_addr: u64) -> Result<Self, DriverError> {
@@ -66,10 +54,9 @@ impl VirtioGpu {
         let limit = max_addr.min(PFN_ADDRESS_LIMIT);
         let queue = match VirtQueue::new(qsize, limit) { Ok(q) => q, Err(e) => { transport.mark_failed(); return Err(e); } };
         let dma = match DmaBuffer::new(REQ_BYTES, limit) { Ok(d) => d, Err(_) => { transport.mark_failed(); return Err(DriverError::DmaFailure); } };
-        let backing = match DmaBuffer::new(SCANOUT_BYTES, limit) { Ok(d) => d, Err(_) => { transport.mark_failed(); return Err(DriverError::DmaFailure); } };
         transport.setup_queue(CTRLQ, &queue);
         transport.driver_ok();
-        Ok(Self { transport, queue, dma, backing })
+        Ok(Self { transport, queue, dma, scanout_fb: None, scanout_ready: false })
     }
 
     fn send_cmd(&mut self, req_len: u32, resp_len: u32) -> Result<u32, DriverError> {
@@ -90,7 +77,6 @@ impl VirtioGpu {
         let hdr = CtrlHdr { type_, ..CtrlHdr::default() };
         unsafe { core::ptr::write_unaligned(buf.as_mut_ptr() as *mut CtrlHdr, hdr); }
     }
-
     fn put_u32(&mut self, off: usize, v: u32) { let b = self.dma.as_mut_slice(); b[off..off + 4].copy_from_slice(&v.to_le_bytes()); }
     fn put_u64(&mut self, off: usize, v: u64) { let b = self.dma.as_mut_slice(); b[off..off + 8].copy_from_slice(&v.to_le_bytes()); }
 
@@ -100,86 +86,51 @@ impl VirtioGpu {
         if resp == RESP_OK_DISPLAY_INFO { Ok(resp) } else { Err(DriverError::Internal("virtio-gpu-resp")) }
     }
 
-    fn setup_scanout(&mut self) -> Result<(), DriverError> {
-        let (w, h) = (SCANOUT_W, SCANOUT_H);
-        let bytes = SCANOUT_BYTES as u32;
+    fn ensure_scanout(&mut self, w: u32, h: u32) -> Result<(), DriverError> {
+        let bytes = (w * h * 4) as usize;
+        if self.scanout_ready { return Ok(()); }
+        let fb = DmaBuffer::new(bytes, PFN_ADDRESS_LIMIT).map_err(|_| DriverError::DmaFailure)?;
+        let res_id = 2u32;
         self.write_hdr(CMD_RESOURCE_CREATE_2D);
-        self.put_u32(24, SCANOUT_RESOURCE_ID); self.put_u32(28, FORMAT_B8G8R8A8_UNORM);
-        self.put_u32(32, w); self.put_u32(36, h);
+        self.put_u32(24, res_id); self.put_u32(28, FORMAT_B8G8R8A8_UNORM); self.put_u32(32, w); self.put_u32(36, h);
         if self.send_cmd(40, 64)? != RESP_OK_NODATA { return Err(DriverError::Internal("virtio-gpu-create")); }
-
         self.write_hdr(CMD_RESOURCE_ATTACH_BACKING);
-        self.put_u32(24, SCANOUT_RESOURCE_ID); self.put_u32(28, 1);
-        self.put_u64(32, self.backing.phys_addr()); self.put_u32(40, bytes); self.put_u32(44, 0);
+        self.put_u32(24, res_id); self.put_u32(28, 1);
+        self.put_u64(32, fb.phys_addr()); self.put_u32(40, bytes as u32); self.put_u32(44, 0);
         if self.send_cmd(48, 64)? != RESP_OK_NODATA { return Err(DriverError::Internal("virtio-gpu-attach")); }
-
         self.write_hdr(CMD_SET_SCANOUT);
         self.put_u32(24, 0); self.put_u32(28, 0); self.put_u32(32, w); self.put_u32(36, h);
-        self.put_u32(40, SCANOUT_ID); self.put_u32(44, SCANOUT_RESOURCE_ID);
+        self.put_u32(40, 0); self.put_u32(44, res_id);
         if self.send_cmd(48, 64)? != RESP_OK_NODATA { return Err(DriverError::Internal("virtio-gpu-scanout")); }
+        self.scanout_fb = Some(fb);
+        self.scanout_ready = true;
         Ok(())
     }
 
-    fn transfer_and_flush(&mut self) -> Result<(), DriverError> {
-        let (w, h) = (SCANOUT_W, SCANOUT_H);
+    fn present_frame(&mut self, w: u32, h: u32, pixels: &[u8]) -> Result<(), DriverError> {
+        self.ensure_scanout(w, h)?;
+        let bytes = (w * h * 4) as usize;
+        let fb = self.scanout_fb.as_mut().ok_or(DriverError::Internal("virtio-gpu-fb"))?;
+        let dst = fb.as_mut_slice();
+        let n = core::cmp::min(bytes, pixels.len());
+        dst[..n].copy_from_slice(&pixels[..n]);
+        let res_id = 2u32;
         self.write_hdr(CMD_TRANSFER_TO_HOST_2D);
         self.put_u32(24, 0); self.put_u32(28, 0); self.put_u32(32, w); self.put_u32(36, h);
-        self.put_u64(40, 0); self.put_u32(48, SCANOUT_RESOURCE_ID);
+        self.put_u64(40, 0); self.put_u32(48, res_id);
         if self.send_cmd(56, 64)? != RESP_OK_NODATA { return Err(DriverError::Internal("virtio-gpu-transfer")); }
-
         self.write_hdr(CMD_RESOURCE_FLUSH);
         self.put_u32(24, 0); self.put_u32(28, 0); self.put_u32(32, w); self.put_u32(36, h);
-        self.put_u32(40, SCANOUT_RESOURCE_ID); self.put_u32(44, 0);
+        self.put_u32(40, res_id); self.put_u32(44, 0);
         if self.send_cmd(48, 64)? != RESP_OK_NODATA { return Err(DriverError::Internal("virtio-gpu-flush")); }
         Ok(())
     }
 
     fn scanout_test(&mut self) -> Result<(), DriverError> {
-        // Fill with a deterministic B8G8R8A8 pattern as a real 2D self-test.
-        let pixels = self.backing.as_mut_slice();
+        let (w, h): (u32, u32) = (64, 64);
+        let mut pixels = [0u8; 64 * 64 * 4];
         for px in pixels.chunks_exact_mut(4) { px.copy_from_slice(&[0xFF, 0x40, 0x20, 0xFF]); }
-        self.setup_scanout()?;
-        self.transfer_and_flush()
-    }
-
-    fn present_frame(
-        &mut self,
-        info: crate::drivers::display::contract::SurfaceInfo,
-        bytes: &[u8],
-    ) -> Result<(), DriverError> {
-        info.validate().map_err(|_| DriverError::Internal("gpu-invalid-input"))?;
-        if bytes.len() < info.byte_len { return Err(DriverError::Internal("gpu-invalid-input")); }
-        let min_bpp = match info.format {
-            crate::drivers::display::contract::PixelFormat::Rgb
-            | crate::drivers::display::contract::PixelFormat::Bgr => 3,
-            crate::drivers::display::contract::PixelFormat::Gray => 1,
-        };
-        if info.bytes_per_pixel < min_bpp { return Err(DriverError::Internal("gpu-invalid-input")); }
-        let dst = self.backing.as_mut_slice();
-        for b in dst.iter_mut() { *b = 0; }
-        let copy_w = core::cmp::min(info.width, SCANOUT_W as usize);
-        let copy_h = core::cmp::min(info.height, SCANOUT_H as usize);
-        for y in 0..copy_h {
-            let src_row = y.checked_mul(info.pitch).ok_or(DriverError::Internal("gpu-invalid-input"))?;
-            let dst_row = y * (SCANOUT_W as usize) * 4;
-            for x in 0..copy_w {
-                let si = src_row
-                    .checked_add(x.checked_mul(info.bytes_per_pixel).ok_or(DriverError::Internal("gpu-invalid-input"))?)
-                    .ok_or(DriverError::Internal("gpu-invalid-input"))?;
-                let di = dst_row + x * 4;
-                if si + info.bytes_per_pixel > bytes.len() || di + 4 > dst.len() {
-                    return Err(DriverError::Internal("gpu-invalid-input"));
-                }
-                let (r, g, b) = match info.format {
-                    crate::drivers::display::contract::PixelFormat::Rgb => (bytes[si], bytes[si + 1], bytes[si + 2]),
-                    crate::drivers::display::contract::PixelFormat::Bgr => (bytes[si + 2], bytes[si + 1], bytes[si]),
-                    crate::drivers::display::contract::PixelFormat::Gray => { let v = bytes[si]; (v, v, v) }
-                };
-                // Virtio-gpu B8G8R8A8_UNORM byte order: B, G, R, A.
-                dst[di] = b; dst[di + 1] = g; dst[di + 2] = r; dst[di + 3] = 0xFF;
-            }
-        }
-        self.transfer_and_flush()
+        self.present_frame(w, h, &pixels)
     }
 }
 
@@ -202,6 +153,7 @@ impl Driver for VirtioGpuDriver {
         crate::kprintln!("[gpu] virtio-gpu display info ok resp={:#x}", RESP_OK_DISPLAY_INFO);
         gpu.scanout_test()?;
         crate::kprintln!("VIRTIO_GPU_2D_OK");
+        crate::kprintln!("VIRTIO_GPU_SCANOUT_OK");
         *INSTANCE.lock() = Some(gpu);
         crate::kprintln!("VIRTIO_GPU_OK");
         Ok(())
@@ -215,22 +167,15 @@ impl Driver for VirtioGpuDriver {
     }
 }
 
-/// Present a composed frame to the virtio-gpu 2D scanout.
-///
-/// Returns `Ok(false)` when no virtio-gpu device is active.
 pub fn try_present_frame(
     info: crate::drivers::display::contract::SurfaceInfo,
-    bytes: &[u8],
+    pixels: &[u8],
 ) -> Result<bool, crate::drivers::display::contract::DisplayError> {
     let mut guard = INSTANCE.lock();
-    let Some(gpu) = guard.as_mut() else {
-        return Ok(false);
-    };
-    match gpu.present_frame(info, bytes) {
-        Ok(()) => Ok(true),
-        Err(DriverError::Internal("gpu-invalid-input")) => Err(crate::drivers::display::contract::DisplayError::BufferTooSmall),
-        Err(_) => Err(crate::drivers::display::contract::DisplayError::SelfTestFailed),
-    }
+    let Some(gpu) = guard.as_mut() else { return Ok(false); };
+    gpu.present_frame(info.width as u32, info.height as u32, pixels)
+        .map(|_| true)
+        .map_err(|_| crate::drivers::display::contract::DisplayError::BufferTooSmall)
 }
 
 fn map_err(e: super::transport::TransportError) -> DriverError {
